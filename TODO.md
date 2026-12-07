@@ -23,3 +23,9 @@
   - Description: Anchor/AnchorUITests/AnchorUITests.swift holds only Xcode's template tests, testExample and testLaunchPerformance, which launch the app and assert nothing. They take about six minutes per test pass on the CI runner, and testExample has failed there with "does not have a process ID". Delete both test methods so the UI test target has no tests, and confirm ./scripts/xcode-test.sh still passes and reports its time.
   - File: `Anchor/AnchorUITests/AnchorUITests.swift`
   <!-- id: ee54e6ea-14ce-4519-8b45-1c22765859f3 -->
+
+- [ ] **[MEDIUM]** Restore the widget mockup and stop runs deleting mockups
+  - Type: bug
+  - Description: PR #9 deleted docs/mockups/widget.html and removed the sentence in project.md that referenced it, before the widget had been checked on screen and before its streak line was built. Restore both from the commit before 24f8249. In CLAUDE.md, change the mockups rule so that a run never deletes a mockup; only Robert deletes one, after confirming the surface on screen.
+  - File: `docs/mockups/widget.html`, `project.md`, `CLAUDE.md`
+  <!-- id: 88c97b65-49db-4d1b-a78e-efb22b7cb3e4 -->
