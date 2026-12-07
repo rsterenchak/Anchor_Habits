@@ -12,17 +12,17 @@ If `routine-base.md` is "how Claude runs work in general," this file is "how Cla
 
 **Description:** (fill in a one-line description)
 
-**Stack:** none (no build)
+**Stack:** Swift, SwiftUI, WidgetKit and SwiftData, built with Xcode on macOS
 
 ---
 
 ## Working directories
 
-- **Source code:** ``
-- **Tests:** `tests/`
+- **Source code:** `Anchor/`
+- **Tests:** `Anchor/AnchorTests/`
 - **Build output:** `n/a` (typically `dist/` or `build/`)
 
-When the user references a file by bare name (e.g. `main.js`), it lives in `/`. When they reference a test file (e.g. `main.test.js`), it lives in `tests//`.
+When the user references a file by bare name (e.g. `AnchorStore.swift`), it lives under `Anchor/`, in the folder for its target; `CLAUDE.md` lists the folders. When they reference a test file (e.g. `AnchorStoreTests.swift`), it lives in `Anchor/AnchorTests/`.
 
 ---
 
@@ -35,13 +35,15 @@ none
 
 **Run tests:**
 ```
-none
+./scripts/xcode-test.sh
 ```
+Builds both schemes and runs the `Anchor` test plan on an iPhone simulator it picks at run time. Needs macOS with Xcode. Exits non-zero on any failure.
 
 **Build:**
 ```
-none
+xcodebuild build -project Anchor/Anchor.xcodeproj -scheme Anchor -destination "generic/platform=iOS Simulator" CODE_SIGN_IDENTITY=- CODE_SIGNING_REQUIRED=NO DEVELOPMENT_TEAM= && xcodebuild build -project Anchor/Anchor.xcodeproj -scheme AnchorWidgetExtension -destination "generic/platform=iOS Simulator" CODE_SIGN_IDENTITY=- CODE_SIGNING_REQUIRED=NO DEVELOPMENT_TEAM=
 ```
+This is the build `scripts/xcode-test.sh` wraps, with a generic simulator destination in place of the simulator the script picks. The test command already runs it, so a run does not need both.
 
 **Deploy target:** none (backlog/storage repo)
 
@@ -57,15 +59,11 @@ Preview URL: `none`
 
 ## Project-specific conventions
 
-> Fill this section with anything about this project that diverges from the universal discipline in `routine-base.md`. Examples of what might go here:
->
-> - **Data layer routing:** "All data-model mutations must go through `/dataLayer.js`. Direct localStorage writes are prohibited."
-> - **Code style:** "This project uses tabs, not spaces. ESLint and Prettier configs are authoritative."
-> - **Test patterns:** "Tests use Vitest with jsdom. Mock browser APIs at the module level, not inline."
-> - **Known fragile files:** "/legacy.js is in active rewrite — changes there require extra care."
-> - **Files that look similar but aren't:** "Don't confuse `helpers.js` (general utilities) with `helpers-internal.js` (private to the data layer)."
->
-> If nothing project-specific exists, write "No project-specific conventions beyond the universal discipline in routine-base.md."
+`CLAUDE.md` at the repository root is authoritative for this project's conventions. Read it before changing code. In particular:
+
+- **iOS 17 floor.** The app and the widget both target iOS 17.0. See "Platform limits" in `CLAUDE.md`.
+- **App Group.** The app and the widget are separate processes and share data only through the App Group `group.com.rsterenchak.anchor`. See "Platform limits" in `CLAUDE.md`.
+- **Shared folder.** Code both targets need lives in `Anchor/Shared/`, with isolation marked explicitly. See "Project layout" in `CLAUDE.md`.
 
 ---
 
