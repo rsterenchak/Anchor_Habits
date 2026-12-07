@@ -4,35 +4,39 @@
 //
 //  Created by Robert Sterenchak on 12/6/26.
 //
-//  Plumbing only: one line read from the shared store. Not the real widget
-//  layout.
+//  Plumbing only: the count, the next habit with a Done button, and Undo,
+//  all through the shared store. Not the real widget layout.
 //
 
 import WidgetKit
 import SwiftUI
+import AppIntents
 
-struct ProgressEntry: TimelineEntry {
+struct StatusEntry: TimelineEntry {
     let date: Date
     /// Nil when the shared store could not be read.
-    let progress: DayProgress?
+    let status: DayStatus?
 }
 
 struct Provider: TimelineProvider {
-    func placeholder(in context: Context) -> ProgressEntry {
-        ProgressEntry(date: .now, progress: DayProgress(done: 0, total: 0))
+    func placeholder(in context: Context) -> StatusEntry {
+        StatusEntry(
+            date: .now,
+            status: DayStatus(progress: DayProgress(done: 0, total: 0), nextHabit: nil, canUndo: false)
+        )
     }
 
-    func getSnapshot(in context: Context, completion: @escaping @Sendable (ProgressEntry) -> Void) {
+    func getSnapshot(in context: Context, completion: @escaping @Sendable (StatusEntry) -> Void) {
         Task { @MainActor in
             completion(Self.currentEntry())
         }
     }
 
-    func getTimeline(in context: Context, completion: @escaping @Sendable (Timeline<ProgressEntry>) -> Void) {
+    func getTimeline(in context: Context, completion: @escaping @Sendable (Timeline<StatusEntry>) -> Void) {
         Task { @MainActor in
             let entry = Self.currentEntry()
-            // "Today" changes at midnight, so read again then. The app also
-            // reloads the timeline whenever a check-off changes.
+            // "Today" changes at midnight, so read again then. The timeline
+            // also reloads after each button tap and each write in the app.
             let calendar = Calendar.current
             let midnight = calendar.date(byAdding: .day, value: 1, to: calendar.startOfDay(for: entry.date))
                 ?? entry.date.addingTimeInterval(3600)
@@ -40,15 +44,15 @@ struct Provider: TimelineProvider {
         }
     }
 
-    /// Reads today's count from the App Group store.
+    /// Reads today's status from the App Group store.
     ///
     /// Opens a new container for each read, so a widget process that stays
     /// alive between reloads never answers from objects it cached earlier.
     @MainActor
-    private static func currentEntry(now: Date = .now) -> ProgressEntry {
-        let progress = try? AnchorStore(container: AnchorPersistence.makeContainer())
-            .progress(on: DayKey.string(for: now))
-        return ProgressEntry(date: now, progress: progress)
+    private static func currentEntry(now: Date = .now) -> StatusEntry {
+        let status = try? AnchorStore(container: AnchorPersistence.makeContainer())
+            .status(on: DayKey.string(for: now))
+        return StatusEntry(date: now, status: status)
     }
 }
 
@@ -56,8 +60,28 @@ struct AnchorWidgetEntryView: View {
     var entry: Provider.Entry
 
     var body: some View {
-        if let progress = entry.progress {
-            Text("\(progress.done) of \(progress.total) done today")
+        if let status = entry.status {
+            VStack {
+                Text("\(status.progress.done) of \(status.progress.total) done today")
+                if let next = status.nextHabit {
+                    HStack {
+                        Text(next.name)
+                        Button("Done", intent: CheckOffIntent(habitID: next.id))
+                    }
+                } else if status.progress.total > 0 {
+                    Text("All done")
+                } else {
+                    Text("No habits yet")
+                }
+                if status.canUndo {
+                    Button("Undo", intent: UndoCheckOffIntent())
+                }
+            }
+            // Swap to the new entry without animating. With the default
+            // animation, the simulator kept drawing the old text over the new
+            // buttons after a tap.
+            .contentTransition(.identity)
+            .transaction { $0.animation = nil }
         } else {
             Text("Could not read habits")
         }
@@ -72,12 +96,24 @@ struct AnchorWidget: Widget {
             AnchorWidgetEntryView(entry: entry)
                 .containerBackground(.fill.tertiary, for: .widget)
         }
+        .supportedFamilies([.systemMedium])
     }
 }
 
-#Preview(as: .systemSmall) {
+#Preview(as: .systemMedium) {
     AnchorWidget()
 } timeline: {
-    ProgressEntry(date: .now, progress: DayProgress(done: 1, total: 5))
-    ProgressEntry(date: .now, progress: nil)
+    StatusEntry(
+        date: .now,
+        status: DayStatus(
+            progress: DayProgress(done: 1, total: 5),
+            nextHabit: HabitSummary(id: UUID(), name: "Fiber"),
+            canUndo: true
+        )
+    )
+    StatusEntry(
+        date: .now,
+        status: DayStatus(progress: DayProgress(done: 5, total: 5), nextHabit: nil, canUndo: true)
+    )
+    StatusEntry(date: .now, status: nil)
 }

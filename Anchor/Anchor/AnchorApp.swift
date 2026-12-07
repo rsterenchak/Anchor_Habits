@@ -28,7 +28,6 @@ struct AnchorApp: App {
         WindowGroup {
             if let store {
                 ContentView(store: store)
-                    .modelContainer(store.container)
             } else {
                 Text("Could not open the habit store. \(storeError ?? "")")
                     .padding()

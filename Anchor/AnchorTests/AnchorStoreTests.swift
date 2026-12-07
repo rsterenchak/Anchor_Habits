@@ -261,6 +261,86 @@ struct AnchorStoreTests {
         #expect(try store.progress(on: "2026-12-07") == DayProgress(done: 1, total: 3))
     }
 
+    @Test func statusWalksThroughHabitsInListOrder() throws {
+        let store = try makeStore()
+        #expect(try store.status(on: "2026-12-07") == DayStatus(
+            progress: DayProgress(done: 0, total: 0), nextHabit: nil, canUndo: false
+        ))
+
+        try store.addSampleHabits(now: date(7, 6))
+        let habits = try store.habits()
+        let names = habits.map(\.name)
+
+        // Each Done checks off the habit shown, and the next one in list order comes up.
+        for (index, habit) in habits.enumerated() {
+            let status = try store.status(on: "2026-12-07")
+            #expect(status.progress == DayProgress(done: index, total: 5))
+            #expect(status.nextHabit == HabitSummary(id: habit.id, name: names[index]))
+            #expect(status.canUndo == (index > 0))
+            try store.checkOff(habitID: habit.id, at: date(7, 8, index))
+        }
+
+        #expect(try store.status(on: "2026-12-07") == DayStatus(
+            progress: DayProgress(done: 5, total: 5), nextHabit: nil, canUndo: true
+        ))
+    }
+
+    @Test func statusSkipsHabitsCheckedOffOutOfOrder() throws {
+        let store = try makeStore()
+        try store.addSampleHabits(now: date(7, 6))
+        let habits = try store.habits()
+
+        // Checked off in the app's list, not from the top.
+        try store.checkOff(habitID: habits[0].id, at: date(7, 8))
+        try store.checkOff(habitID: habits[2].id, at: date(7, 9))
+
+        let status = try store.status(on: "2026-12-07")
+        #expect(status.progress == DayProgress(done: 2, total: 5))
+        #expect(status.nextHabit?.name == "Fiber")
+    }
+
+    @Test func twoDonesThenOneUndoLeavesTheFirstCheckedOff() throws {
+        let store = try makeStore()
+        try store.addSampleHabits(now: date(7, 6))
+        let habits = try store.habits()
+
+        try store.checkOff(habitID: habits[0].id, at: date(7, 8))
+        try store.checkOff(habitID: habits[1].id, at: date(7, 8, 1))
+        try store.undoMostRecent(on: "2026-12-07", now: date(7, 8, 2))
+
+        let status = try store.status(on: "2026-12-07")
+        #expect(status.progress == DayProgress(done: 1, total: 5))
+        #expect(status.nextHabit?.name == "Fiber")
+        #expect(status.canUndo == true)
+        #expect(try store.completions(on: "2026-12-07").map { $0.habit?.name } == ["External rotations"])
+
+        // A second undo steps back again, and then there is nothing left to undo.
+        try store.undoMostRecent(on: "2026-12-07", now: date(7, 8, 3))
+        let empty = try store.status(on: "2026-12-07")
+        #expect(empty.progress == DayProgress(done: 0, total: 5))
+        #expect(empty.nextHabit?.name == "External rotations")
+        #expect(empty.canUndo == false)
+    }
+
+    @Test func checkOffByIDUsesTheLocalDayAndIgnoresUnknownHabits() throws {
+        let store = try makeStore()
+        let habit = try store.createHabit(name: "Vitamins")
+        let at = date(7, 23, 30)
+
+        let completion = try #require(try store.checkOff(habitID: habit.id, at: at))
+        #expect(completion.habit?.id == habit.id)
+        #expect(completion.day == "2026-12-07")
+        #expect(completion.completedAt == at)
+        #expect(completion.createdAt == at)
+        #expect(completion.slot == .primary)
+
+        // A second tap on the same habit returns the same record.
+        #expect(try store.checkOff(habitID: habit.id, at: date(7, 23, 31))?.id == completion.id)
+
+        #expect(try store.checkOff(habitID: UUID(), at: at) == nil)
+        #expect(try store.completions(on: "2026-12-07").count == 1)
+    }
+
     @Test func addSampleHabitsAddsFiveOnlyWhenNoneExist() throws {
         let store = try makeStore()
 

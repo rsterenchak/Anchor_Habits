@@ -13,19 +13,51 @@ import SwiftData
 import WidgetKit
 
 struct ContentView: View {
-    let store: AnchorStore
-
     @Environment(\.scenePhase) private var scenePhase
+    @State private var store: AnchorStore
     @State private var today = DayKey.string(for: .now)
+    @State private var hasLeftForeground = false
+    @State private var reloadError: String?
+
+    init(store: AnchorStore) {
+        _store = State(initialValue: store)
+    }
 
     var body: some View {
-        HabitList(store: store, day: today)
-            .onChange(of: scenePhase) { _, phase in
-                // The app can sit in memory past midnight.
-                if phase == .active {
-                    today = DayKey.string(for: .now)
-                }
+        VStack {
+            if let reloadError {
+                Text(reloadError)
             }
+            HabitList(store: store, day: today)
+                .modelContainer(store.container)
+                // A new store means a new context, so rebuild the list's queries.
+                .id(ObjectIdentifier(store))
+        }
+        .onChange(of: scenePhase) { old, new in
+            if old == .active {
+                hasLeftForeground = true
+            }
+            if new == .active, hasLeftForeground {
+                hasLeftForeground = false
+                reloadFromDisk()
+            }
+        }
+    }
+
+    /// Runs each time the app returns to the foreground.
+    ///
+    /// The widget writes to the store from its own process, and this
+    /// process's context is not told. Opening a new container, as the widget
+    /// does for each read, shows what is on disk now. The app can also sit in
+    /// memory past midnight, so the day is read again too.
+    private func reloadFromDisk() {
+        today = DayKey.string(for: .now)
+        do {
+            store = AnchorStore(container: try AnchorPersistence.makeContainer())
+            reloadError = nil
+        } catch {
+            reloadError = "Could not reload habits. \(error.localizedDescription)"
+        }
     }
 }
 
@@ -94,5 +126,4 @@ private struct HabitList: View {
 #Preview {
     let store = AnchorStore(container: try! AnchorPersistence.makeContainer(inMemory: true))
     ContentView(store: store)
-        .modelContainer(store.container)
 }

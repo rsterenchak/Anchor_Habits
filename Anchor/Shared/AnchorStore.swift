@@ -173,14 +173,40 @@ final class AnchorStore {
         return latest
     }
 
-    /// How many live habits are checked off on a day, out of all live habits.
+    /// Checks off the live habit with this ID, for the local day of `now`.
+    /// Returns nil, writing nothing, if there is no such habit.
     ///
-    /// Every habit counts on every day: schedules, skip-on-free-days and day
-    /// types are not applied yet.
+    /// This is what the widget's Done button calls. The slot is `primary`
+    /// unless given: picking the real slot needs day types and reminder times.
+    @discardableResult
+    func checkOff(habitID: UUID, slot: CompletionSlot = .primary, at now: Date = .now) throws -> Completion? {
+        guard let habit = try habits().first(where: { $0.id == habitID }) else { return nil }
+        return try recordCompletion(of: habit, slot: slot, at: now, now: now)
+    }
+
+    /// The count, the next habit to do and whether undo is possible, for a day.
+    ///
+    /// Habits are in the order `habits()` returns, which is the order the
+    /// app's list uses. Every habit counts on every day: schedules,
+    /// skip-on-free-days and day types are not applied yet.
+    func status(on day: String) throws -> DayStatus {
+        let habits = try habits()
+        let completions = try completions(on: day)
+        let doneIDs = Set(completions.compactMap { $0.habit?.id })
+        let next = habits.first { !doneIDs.contains($0.id) }
+        return DayStatus(
+            progress: DayProgress(
+                done: habits.filter { doneIDs.contains($0.id) }.count,
+                total: habits.count
+            ),
+            nextHabit: next.map { HabitSummary(id: $0.id, name: $0.name) },
+            canUndo: !completions.isEmpty
+        )
+    }
+
+    /// How many live habits are checked off on a day, out of all live habits.
     func progress(on day: String) throws -> DayProgress {
-        let habitIDs = Set(try habits().map(\.id))
-        let doneIDs = Set(try completions(on: day).compactMap { $0.habit?.id })
-        return DayProgress(done: doneIDs.intersection(habitIDs).count, total: habitIDs.count)
+        try status(on: day).progress
     }
 
     // MARK: Day overrides
