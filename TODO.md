@@ -18,7 +18,7 @@
   - File: `Anchor/AnchorWidget/AnchorWidget.swift`, `Anchor/AnchorWidget/WidgetIntents.swift`, `Anchor/Anchor/SampleHabits.swift`, `docs/mockups/widget.html`
   <!-- id: 56ddc8df-e5b3-4043-9e8c-94be3538ef41 -->
 
-- [ ] **[MEDIUM]** Remove the template UI tests that slow and break CI
+- [x] **[MEDIUM]** Remove the template UI tests that slow and break CI — Completed: 2026-12-07
   - Type: bug
   - Description: Anchor/AnchorUITests/AnchorUITests.swift holds only Xcode's template tests, testExample and testLaunchPerformance, which launch the app and assert nothing. They take about six minutes per test pass on the CI runner, and testExample has failed there with "does not have a process ID". Delete both test methods so the UI test target has no tests, and confirm ./scripts/xcode-test.sh still passes and reports its time.
   - File: `Anchor/AnchorUITests/AnchorUITests.swift`
