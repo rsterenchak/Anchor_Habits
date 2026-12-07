@@ -173,6 +173,16 @@ final class AnchorStore {
         return latest
     }
 
+    /// How many live habits are checked off on a day, out of all live habits.
+    ///
+    /// Every habit counts on every day: schedules, skip-on-free-days and day
+    /// types are not applied yet.
+    func progress(on day: String) throws -> DayProgress {
+        let habitIDs = Set(try habits().map(\.id))
+        let doneIDs = Set(try completions(on: day).compactMap { $0.habit?.id })
+        return DayProgress(done: doneIDs.intersection(habitIDs).count, total: habitIDs.count)
+    }
+
     // MARK: Day overrides
 
     func dayOverride(for day: String) throws -> DayOverride? {

@@ -4,53 +4,62 @@
 //
 //  Created by Robert Sterenchak on 12/6/26.
 //
+//  Plumbing only: one line read from the shared store. Not the real widget
+//  layout.
+//
 
 import WidgetKit
 import SwiftUI
 
-struct Provider: AppIntentTimelineProvider {
-    func placeholder(in context: Context) -> SimpleEntry {
-        SimpleEntry(date: Date(), configuration: ConfigurationAppIntent())
-    }
-
-    func snapshot(for configuration: ConfigurationAppIntent, in context: Context) async -> SimpleEntry {
-        SimpleEntry(date: Date(), configuration: configuration)
-    }
-    
-    func timeline(for configuration: ConfigurationAppIntent, in context: Context) async -> Timeline<SimpleEntry> {
-        var entries: [SimpleEntry] = []
-
-        // Generate a timeline consisting of five entries an hour apart, starting from the current date.
-        let currentDate = Date()
-        for hourOffset in 0 ..< 5 {
-            let entryDate = Calendar.current.date(byAdding: .hour, value: hourOffset, to: currentDate)!
-            let entry = SimpleEntry(date: entryDate, configuration: configuration)
-            entries.append(entry)
-        }
-
-        return Timeline(entries: entries, policy: .atEnd)
-    }
-
-//    func relevances() async -> WidgetRelevances<ConfigurationAppIntent> {
-//        // Generate a list containing the contexts this widget is relevant in.
-//    }
-}
-
-struct SimpleEntry: TimelineEntry {
+struct ProgressEntry: TimelineEntry {
     let date: Date
-    let configuration: ConfigurationAppIntent
+    /// Nil when the shared store could not be read.
+    let progress: DayProgress?
 }
 
-struct AnchorWidgetEntryView : View {
+struct Provider: TimelineProvider {
+    func placeholder(in context: Context) -> ProgressEntry {
+        ProgressEntry(date: .now, progress: DayProgress(done: 0, total: 0))
+    }
+
+    func getSnapshot(in context: Context, completion: @escaping @Sendable (ProgressEntry) -> Void) {
+        Task { @MainActor in
+            completion(Self.currentEntry())
+        }
+    }
+
+    func getTimeline(in context: Context, completion: @escaping @Sendable (Timeline<ProgressEntry>) -> Void) {
+        Task { @MainActor in
+            let entry = Self.currentEntry()
+            // "Today" changes at midnight, so read again then. The app also
+            // reloads the timeline whenever a check-off changes.
+            let calendar = Calendar.current
+            let midnight = calendar.date(byAdding: .day, value: 1, to: calendar.startOfDay(for: entry.date))
+                ?? entry.date.addingTimeInterval(3600)
+            completion(Timeline(entries: [entry], policy: .after(midnight)))
+        }
+    }
+
+    /// Reads today's count from the App Group store.
+    ///
+    /// Opens a new container for each read, so a widget process that stays
+    /// alive between reloads never answers from objects it cached earlier.
+    @MainActor
+    private static func currentEntry(now: Date = .now) -> ProgressEntry {
+        let progress = try? AnchorStore(container: AnchorPersistence.makeContainer())
+            .progress(on: DayKey.string(for: now))
+        return ProgressEntry(date: now, progress: progress)
+    }
+}
+
+struct AnchorWidgetEntryView: View {
     var entry: Provider.Entry
 
     var body: some View {
-        VStack {
-            Text("Time:")
-            Text(entry.date, style: .time)
-
-            Text("Favorite Emoji:")
-            Text(entry.configuration.favoriteEmoji)
+        if let progress = entry.progress {
+            Text("\(progress.done) of \(progress.total) done today")
+        } else {
+            Text("Could not read habits")
         }
     }
 }
@@ -59,30 +68,16 @@ struct AnchorWidget: Widget {
     let kind: String = "AnchorWidget"
 
     var body: some WidgetConfiguration {
-        AppIntentConfiguration(kind: kind, intent: ConfigurationAppIntent.self, provider: Provider()) { entry in
+        StaticConfiguration(kind: kind, provider: Provider()) { entry in
             AnchorWidgetEntryView(entry: entry)
                 .containerBackground(.fill.tertiary, for: .widget)
         }
     }
 }
 
-extension ConfigurationAppIntent {
-    fileprivate static var smiley: ConfigurationAppIntent {
-        let intent = ConfigurationAppIntent()
-        intent.favoriteEmoji = "😀"
-        return intent
-    }
-    
-    fileprivate static var starEyes: ConfigurationAppIntent {
-        let intent = ConfigurationAppIntent()
-        intent.favoriteEmoji = "🤩"
-        return intent
-    }
-}
-
 #Preview(as: .systemSmall) {
     AnchorWidget()
 } timeline: {
-    SimpleEntry(date: .now, configuration: .smiley)
-    SimpleEntry(date: .now, configuration: .starEyes)
+    ProgressEntry(date: .now, progress: DayProgress(done: 1, total: 5))
+    ProgressEntry(date: .now, progress: nil)
 }

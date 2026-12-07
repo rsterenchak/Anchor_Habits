@@ -48,6 +48,12 @@ nonisolated enum DayType: String, Codable, CaseIterable, Sendable {
     case free
 }
 
+/// How many habits are checked off on a day, out of how many there are.
+nonisolated struct DayProgress: Equatable, Sendable {
+    let done: Int
+    let total: Int
+}
+
 /// Fields every stored record carries so it can sync later without restructuring.
 nonisolated protocol SyncedRecord: AnyObject {
     var id: UUID { get }
