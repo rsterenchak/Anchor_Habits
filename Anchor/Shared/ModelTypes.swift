@@ -54,6 +54,22 @@ nonisolated struct DayProgress: Equatable, Sendable {
     let total: Int
 }
 
+/// A habit's identity and name, without the stored record.
+nonisolated struct HabitSummary: Equatable, Sendable {
+    let id: UUID
+    let name: String
+}
+
+/// What the widget shows for a day.
+nonisolated struct DayStatus: Equatable, Sendable {
+    let progress: DayProgress
+    /// The first habit in list order that is not checked off. Nil when every
+    /// habit is checked off, or there are no habits.
+    let nextHabit: HabitSummary?
+    /// Whether the day has a check-off that undo could step back over.
+    let canUndo: Bool
+}
+
 /// Fields every stored record carries so it can sync later without restructuring.
 nonisolated protocol SyncedRecord: AnyObject {
     var id: UUID { get }
