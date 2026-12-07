@@ -1,6 +1,6 @@
 # TODO LIST
 
-- [ ] **[LOW]** Remove the empty template unit test
+- [x] **[LOW]** Remove the empty template unit test — Completed: 2026-12-07
   - Type: feature
   - Description: Anchor/AnchorTests/AnchorTests.swift holds only Xcode's empty example() test, which checks nothing. Delete the file. The real tests are in AnchorStoreTests.swift and must still pass.
   - File: `Anchor/AnchorTests/AnchorTests.swift`
