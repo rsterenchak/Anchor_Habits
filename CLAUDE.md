@@ -21,7 +21,10 @@ Personal habit tracker for iPhone: a SwiftUI app plus a WidgetKit home-screen wi
   - `Anchor/AnchorWidget/` is the widget target, `AnchorWidgetExtension`
   - `Anchor/AnchorTests/` is the unit tests (Swift Testing)
   - `Anchor/AnchorUITests/` is the UI tests
-- A file in `Anchor/Anchor/` is not visible to the widget, and the reverse. Code both targets need has no home yet; raise it before adding one.
+  - `Anchor/Shared/` belongs to both `Anchor` and `AnchorWidgetExtension`
+- A file in `Anchor/Anchor/` is not visible to the widget, and the reverse. Code both targets need goes in `Anchor/Shared/`: the SwiftData models and `AnchorStore` live there. Tests reach it through `@testable import Anchor`; do not add `Shared/` to `AnchorTests`, or every type is defined twice.
+- `Shared/` compiles under two default isolations: the app target defaults to `MainActor`, the widget to `nonisolated`. Mark isolation explicitly on shared types (`nonisolated` on models, enums and protocols; `@MainActor` on `AnchorStore`) so they mean the same thing in both targets.
+- The habit-anchor model is `HabitAnchor`, not `Anchor`, because `Anchor` is the app's module name and a SwiftUI type.
 
 ## Mockups
 
