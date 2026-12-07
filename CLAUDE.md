@@ -1,0 +1,29 @@
+# Anchor
+
+Personal habit tracker for iPhone: a SwiftUI app plus a WidgetKit home-screen widget. What it is and why is in `project.md`. Approved designs are in `docs/mockups/`.
+
+## Building and verifying
+
+- This project builds only in Xcode on a Mac. Automated runs and cloud sessions on Linux cannot compile it, run it, or run its tests.
+- Never describe a change as built, run, tested or verified unless that actually happened in Xcode. A PR written without a build must say "Not built" in its description.
+- Robert builds every PR in Xcode before merging it.
+
+## Platform limits
+
+- The app and the widget both target iOS 17.0. Do not use an API newer than iOS 17 without an availability check. A template Control Center widget (iOS 18 only) already broke the build once.
+- The widget is a separate process from the app. Anything both need to read or write goes through the shared App Group `group.com.rsterenchak.anchor`.
+
+## Project layout
+
+- `Anchor/Anchor.xcodeproj` is the Xcode project. Do not hand-edit `project.xcproj`; change targets and build settings in Xcode.
+- The project lists source folders with their target, so a file added to one of these folders belongs to that target without touching the project file:
+  - `Anchor/Anchor/` is the app target, `Anchor`
+  - `Anchor/AnchorWidget/` is the widget target, `AnchorWidgetExtension`
+  - `Anchor/AnchorTests/` is the unit tests (Swift Testing)
+  - `Anchor/AnchorUITests/` is the UI tests
+- A file in `Anchor/Anchor/` is not visible to the widget, and the reverse. Code both targets need has no home yet; raise it before adding one.
+
+## Mockups
+
+- `docs/mockups/` holds one standalone HTML file per approved surface, referenced by path from `project.md`.
+- Delete a mockup once its surface ships. A stale mockup is worse than none, because it reads as current.

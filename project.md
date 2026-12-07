@@ -55,7 +55,7 @@ This brief covers the first phase only: the iOS app, its widget and its notifica
 - The widget's undo history covers today only and resets at midnight.
 - The small widget has no undo or day-type switch; it follows the day type set by the medium widget or the app.
 - Skip on free days is off by default. When on, a free day neither counts against that habit's streak nor shows the habit.
-- The numbers in the mockups (streaks, percentages, reminder times, freeze counts) are sample values, not requirements. The rate at which freezes are earned is not decided; one per seven completed days is the starting value.
+- The numbers in the mockups (streaks, percentages, reminder times, freeze counts) are sample values, not requirements. Freezes are earned at one per seven completed days to start; that rate is expected to be tuned after real use.
 
 ## Out of scope
 
