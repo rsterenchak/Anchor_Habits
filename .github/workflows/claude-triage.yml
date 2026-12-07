@@ -1,0 +1,313 @@
+name: Claude triage
+
+# correlation_id is echoed into run-name so the app/Worker can find this run by
+# name (workflow_dispatch returns no run id — same trick as claude-run.yml).
+# project_id scopes the sweep to one project's flagged tasks: the agent is
+# per-project for now.
+run-name: Claude triage ${{ inputs.correlation_id }} · ${{ inputs.project_id }} · ${{ inputs.model || 'default' }}${{ inputs.escalation == 'true' && ' · escalation' || '' }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      project_id:
+        description: project id whose triaging tasks to sweep
+        type: string
+        required: true
+      correlation_id:
+        description: opaque id echoed into run-name for status polling
+        type: string
+        required: false
+      model:
+        description: resolved model id (empty = workflow default); kimi-*/deepseek-* reroute via the Worker gateway
+        type: string
+        required: false
+      # Escalation pass: set by the Worker's escalate_triage route, which the
+      # sweep's own "Escalate" step below calls for rows it marked `escalated`.
+      # The run is then scoped to exactly row_ids (see .claude/triage.md
+      # <escalation>), and the Escalate step is skipped so a row escalates once.
+      escalation:
+        description: set to true for the scoped second pass over row_ids
+        type: string
+        required: false
+      row_ids:
+        description: comma-separated agent_queue ids the escalation pass is scoped to
+        type: string
+        required: false
+  # Optional self-sweep — uncomment to have the agent wake on a schedule and
+  # process any triaging rows with no explicit dispatch. Min interval 5 min;
+  # GitHub delays/skips scheduled runs under load and disables them after 60
+  # days of repo inactivity, so treat this as a backstop, not the primary path.
+  # NOTE: on a schedule there is no project_id input — the routine would need to
+  # sweep all triaging rows instead. Left off until the per-project dispatch
+  # path is wired.
+  # schedule:
+  #   - cron: "*/15 * * * *"
+
+permissions:
+  contents: read      # triage only READS source — it never opens PRs or writes the repo
+  id-token: write     # required: the action authenticates via OIDC
+
+concurrency:
+  # one triage sweep at a time; a second dispatch queues rather than overlapping
+  group: claude-triage
+  cancel-in-progress: false
+
+jobs:
+  triage:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        # shallow is enough — triage reads current source, no git history needed
+        with:
+          fetch-depth: 1
+
+      # Resolve model routing. A kimi-*/deepseek-* pick reroutes EVERY Claude
+      # Code call this job makes through the Worker's /anthropic gateway
+      # (API-billed at that provider; the subscription is untouched). Vars set
+      # here reach the action step via GITHUB_ENV, and the auth-token + base-URL
+      # pair takes precedence over the oauth input below — the documented
+      # precedence, now load-bearing. Every model var is pinned so background
+      # small-fast / subagent calls can't leak an anthropic-* id into the
+      # gateway (which 400s those loudly by design). Anthropic picks, or no
+      # pick, leave this a logged no-op: plan-billed OAuth exactly as before.
+      - name: Resolve model routing
+        env:
+          MODEL: ${{ inputs.model }}
+          INJECTOR_URL: ${{ secrets.TODO_INJECTOR_URL }}
+          INJECTOR_SECRET: ${{ secrets.TODO_INJECTOR_SECRET }}
+        run: |
+          # Inverted match: claude-* (and no pick) stay on plan via OAuth;
+          # ANYTHING else routes to the gateway, which allowlists hard. Adding
+          # or swapping a provider is now a Worker-only change — this YAML never
+          # needs another edit for it.
+          case "$MODEL" in
+            claude-*|"")
+              if [ -z "$MODEL" ]; then
+                echo "No model input — workflow default applies (plan lane)."
+              else
+                echo "Anthropic model '$MODEL' — plan lane via OAuth, no rerouting."
+              fi
+              ;;
+            *)
+              if [ -z "$INJECTOR_URL" ] || [ -z "$INJECTOR_SECRET" ]; then
+                echo "Third-party model '$MODEL' requested but TODO_INJECTOR_URL / TODO_INJECTOR_SECRET are missing — cannot route. Failing loudly instead of billing the wrong lane."
+                exit 1
+              fi
+              {
+                echo "ANTHROPIC_BASE_URL=${INJECTOR_URL%/}/anthropic"
+                echo "ANTHROPIC_AUTH_TOKEN=$INJECTOR_SECRET"
+                echo "ANTHROPIC_MODEL=$MODEL"
+                echo "ANTHROPIC_SMALL_FAST_MODEL=$MODEL"
+                echo "ANTHROPIC_DEFAULT_OPUS_MODEL=$MODEL"
+                echo "ANTHROPIC_DEFAULT_SONNET_MODEL=$MODEL"
+                echo "ANTHROPIC_DEFAULT_HAIKU_MODEL=$MODEL"
+                echo "CLAUDE_CODE_SUBAGENT_MODEL=$MODEL"
+                echo "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1"
+                echo "API_TIMEOUT_MS=600000"
+                # Usage attribution, no secrets: Claude Code sends this header
+                # on every gateway request; the Worker resolves the repo to its
+                # registered owner and records the run's tokens against them.
+                # correlation_id ties the usage rows to this exact run; the
+                # expression is empty on workflows without that input, which
+                # the Worker treats as repo-only attribution.
+                echo "ANTHROPIC_CUSTOM_HEADERS=X-Void-Attr: repo=${GITHUB_REPOSITORY}; corr=${{ inputs.correlation_id }}"
+              } >> "$GITHUB_ENV"
+              echo "Model '$MODEL' → third-party gateway (API-billed; plan untouched)."
+              ;;
+          esac
+      # Snapshot the rows this run is responsible for BEFORE the agent starts.
+      # The reap step below is scoped to exactly these ids: claude-triage.yml
+      # serialises on the `claude-triage` concurrency group, so a row flagged
+      # while this run is in flight belongs to the queued next sweep and must
+      # not be touched here. An empty snapshot is valid. Never fails the job.
+      - name: Snapshot triaging rows
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          PROJECT_ID: ${{ inputs.project_id }}
+          ESCALATION: ${{ inputs.escalation }}
+          ROW_IDS: ${{ inputs.row_ids }}
+        run: |
+          set +e
+          SNAP="$RUNNER_TEMP/triage-snapshot.txt"
+          : > "$SNAP"
+          # An escalation pass owns only its row ids; a sweep owns every
+          # triaging row of the project.
+          FILTER=""
+          if [ "$ESCALATION" = "true" ] && [ -n "$ROW_IDS" ]; then
+            FILTER="&id=in.($ROW_IDS)"
+          fi
+          curl -s "${SUPABASE_URL%/}/rest/v1/agent_queue?project_id=eq.$PROJECT_ID&state=eq.triaging&select=id$FILTER" \
+            -H "apikey: $SUPABASE_SERVICE_ROLE_KEY" \
+            -H "Authorization: Bearer $SUPABASE_SERVICE_ROLE_KEY" \
+            | jq -r '.[]?.id // empty' > "$SNAP" 2>/dev/null
+          echo "Snapshot: $(wc -l < "$SNAP" | tr -d ' ') triaging row(s) for project $PROJECT_ID"
+          exit 0
+      - uses: anthropics/claude-code-action@v1
+        env:
+          # Supabase REST access for reading flagged rows + writing verdicts back.
+          # Service role bypasses RLS (trusted backend job, no user session); the
+          # routine scopes every query by project_id itself. Add both as repo
+          # secrets alongside CLAUDE_CODE_OAUTH_TOKEN.
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          PROJECT_ID: ${{ inputs.project_id }}
+          # Set only on the scoped second pass; .claude/triage.md <escalation>
+          # keys its behaviour (Step 1 filter, no `escalated` verdict) off it.
+          ESCALATION_ROW_IDS: ${{ inputs.escalation == 'true' && inputs.row_ids || '' }}
+        with:
+          # Subscription auth (Pro/Max) — the SAME plan-billed path as
+          # claude-run.yml, NOT anthropic_api_key. This is what puts triage on
+          # plan usage rather than API.
+          claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          # Sonnet for the fast-path triage sweep (lighter on plan quota than
+          # Opus). Root-cause escalation to Opus is a routine-level decision, not
+          # a workflow one — see .claude/triage.md. --dangerously-skip-permissions:
+          # no human to approve the curl calls the routine makes; safe here — the
+          # runner is ephemeral and contents:read means it cannot push to the repo
+          # even if it tried.
+          #
+          # --allowedTools is pinned to exactly what triage needs to read source
+          # and talk to PostgREST. This is a CORRECTNESS guard, not just least
+          # privilege: with Task available the agent can hand a row to a subagent,
+          # narrate that it will "finish writing the verdict once its findings come
+          # back", and end its turn — which ends the JOB, because nothing resumes a
+          # workflow_dispatch run. The row then sits at 'triaging' until the client
+          # reaper flips it to failed. Removing Task makes that failure mode
+          # structurally unreachable rather than merely discouraged by the prompt.
+          # Do not re-add Task here without also re-reading the "You are the only
+          # actor" section of .claude/triage.md.
+          claude_args: "--max-turns 80 --model ${{ inputs.model || 'claude-sonnet-5' }} --dangerously-skip-permissions --allowedTools Read,Grep,Glob,Bash"
+          # Temporary: surface the agent's full output while verifying the sweep
+          # end-to-end (also how the Worker's run_result reads the closing summary).
+          show_full_output: true
+          prompt: |
+            You are running the autonomous-agent TRIAGE sweep for this repository.
+            Project id to sweep: ${{ inputs.project_id }}
+
+            Read `.claude/triage.md` from the repository and execute it exactly as
+            written, for the project id above. If the ESCALATION_ROW_IDS environment
+            variable is set, this is an ESCALATION PASS scoped to those rows — follow
+            the <escalation> section of triage.md. It defines how to read the flagged
+            tasks from Supabase, classify each against the real source in this
+            checkout, and write the verdict back to Supabase. Complete the whole
+            sweep, then exit with the one-paragraph summary the routine specifies.
+
+            You are the only agent in this run and there is no later turn. This
+            job ends the moment your turn ends, so every verdict must be PATCHed
+            to Supabase BEFORE you write the summary. Never end your turn with a
+            row still at 'triaging' and never describe work as continuing in the
+            background — if you cannot resolve a task, give it the needs_words
+            verdict and move on.
+
+      # Reap whatever the agent left unresolved, however this run ended (agent
+      # error, turn exhaustion, job timeout, cancelled step). Until now the
+      # only thing that flipped a stranded `triaging` row to `failed` was the
+      # client reaper in agentQueueStore.js, which lives only in the page
+      # session that dispatched the sweep — a reload, an iOS-killed PWA, or a
+      # second device left the row on Generating… forever. The runner is the
+      # actor that knows the sweep ended, so it reaps. Snapshot ids only; the
+      # failure_reason is byte-identical to reconcileStuckTriaging's so the
+      # app shows STUCK + Retry triage exactly as for a client-reaped row.
+      # Touches only `state` and `failure_reason`. Never fails the job.
+      - name: Reap unresolved rows
+        if: always()
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+        run: |
+          set +e
+          SNAP="$RUNNER_TEMP/triage-snapshot.txt"
+          if [ ! -s "$SNAP" ]; then
+            echo "Reap: no snapshotted rows — nothing to do."
+            exit 0
+          fi
+          BASE="${SUPABASE_URL%/}/rest/v1/agent_queue"
+          REASON='The triage sweep didn’t finish for this task. Use Retry triage to run it again.'
+          while IFS= read -r ID; do
+            [ -z "$ID" ] && continue
+            STATE=$(curl -s "$BASE?id=eq.$ID&select=state" \
+              -H "apikey: $SUPABASE_SERVICE_ROLE_KEY" \
+              -H "Authorization: Bearer $SUPABASE_SERVICE_ROLE_KEY" \
+              | jq -r '.[0].state // empty' 2>/dev/null)
+            if [ "$STATE" != "triaging" ]; then
+              echo "Reap: $ID is '${STATE:-unknown}' — left alone."
+              continue
+            fi
+            CODE=$(curl -s -o /dev/null -w '%{http_code}' -X PATCH "$BASE?id=eq.$ID" \
+              -H "apikey: $SUPABASE_SERVICE_ROLE_KEY" \
+              -H "Authorization: Bearer $SUPABASE_SERVICE_ROLE_KEY" \
+              -H "Content-Type: application/json" \
+              -H "Prefer: return=minimal" \
+              -d "$(jq -cn --arg r "$REASON" '{state:"failed",failure_reason:$r}')")
+            echo "Reap: $ID triaging → failed (HTTP $CODE)"
+          done < "$SNAP"
+          exit 0
+
+      # Hand rows the sweep marked `escalated` to the scoped second pass. Runs
+      # AFTER the reap so the rows it flips back to `triaging` are never in the
+      # reap's path, and only on a sweep (an escalation pass may not escalate
+      # again). Order: flip to `triaging` first so the app keeps showing
+      # Generating… and the queued pass finds them in its Step 1; then ask the
+      # Worker to dispatch (escalate_triage resolves the `escalate` surface model
+      # — Fable by default — and re-dispatches this workflow with row_ids). The
+      # new run queues behind this one on the concurrency group, which is what
+      # the app's sweep tracker waits for before it would reap anything. If the
+      # Worker is unreachable or refuses, flip the rows to `failed` with a
+      # reason so they surface as STUCK + Retry triage instead of sitting at
+      # an unknown state. Never fails the job.
+      - name: Escalate unresolved rows
+        if: always() && inputs.escalation != 'true'
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          PROJECT_ID: ${{ inputs.project_id }}
+          INJECTOR_URL: ${{ secrets.TODO_INJECTOR_URL }}
+          INJECTOR_SECRET: ${{ secrets.TODO_INJECTOR_SECRET }}
+          CORRELATION_ID: ${{ inputs.correlation_id }}
+        run: |
+          set +e
+          BASE="${SUPABASE_URL%/}/rest/v1/agent_queue"
+          IDS=$(curl -s "$BASE?project_id=eq.$PROJECT_ID&state=eq.escalated&select=id" \
+            -H "apikey: $SUPABASE_SERVICE_ROLE_KEY" \
+            -H "Authorization: Bearer $SUPABASE_SERVICE_ROLE_KEY" \
+            | jq -r '[.[]?.id // empty] | join(",")' 2>/dev/null)
+          if [ -z "$IDS" ]; then
+            echo "Escalate: no escalated rows — nothing to do."
+            exit 0
+          fi
+          echo "Escalate: $IDS"
+          patch_rows() {
+            curl -s -o /dev/null -w '%{http_code}' -X PATCH "$BASE?id=in.($IDS)" \
+              -H "apikey: $SUPABASE_SERVICE_ROLE_KEY" \
+              -H "Authorization: Bearer $SUPABASE_SERVICE_ROLE_KEY" \
+              -H "Content-Type: application/json" \
+              -H "Prefer: return=minimal" \
+              -d "$1"
+          }
+          fail_rows() {
+            CODE=$(patch_rows "$(jq -cn --arg r "$1" '{state:"failed",failure_reason:$r}')")
+            echo "Escalate: rows → failed (HTTP $CODE): $1"
+          }
+          if [ -z "$INJECTOR_URL" ] || [ -z "$INJECTOR_SECRET" ]; then
+            fail_rows 'Escalation needs the Worker (TODO_INJECTOR_URL / TODO_INJECTOR_SECRET are missing). Use Retry triage to run the sweep again.'
+            exit 0
+          fi
+          CODE=$(patch_rows '{"state":"triaging"}')
+          echo "Escalate: rows → triaging (HTTP $CODE)"
+          ROW_JSON=$(printf '%s' "$IDS" | jq -R -c 'split(",")')
+          RESP=$(curl -s -w '\n%{http_code}' -X POST "${INJECTOR_URL%/}" \
+            -H "Authorization: Bearer $INJECTOR_SECRET" \
+            -H "Content-Type: application/json" \
+            -d "$(jq -cn --arg repo "$GITHUB_REPOSITORY" --arg pid "$PROJECT_ID" --arg corr "${CORRELATION_ID}-esc" --argjson ids "$ROW_JSON" \
+                  '{escalate_triage:true, repo:$repo, project_id:$pid, correlation_id:$corr, row_ids:$ids}')")
+          HTTP=$(printf '%s' "$RESP" | tail -n1)
+          BODY=$(printf '%s' "$RESP" | sed '$d')
+          if [ "$HTTP" != "200" ]; then
+            echo "Escalate: Worker refused (HTTP $HTTP): $BODY"
+            fail_rows "Escalation dispatch failed (HTTP $HTTP). Use Retry triage to run the sweep again."
+            exit 0
+          fi
+          echo "Escalate: dispatched — $BODY"
+          exit 0

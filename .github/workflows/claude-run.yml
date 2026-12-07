@@ -1,0 +1,308 @@
+name: Claude run
+# correlation_id is echoed here so the Worker can find this run by name
+# (workflow_dispatch does not return a run id to the caller).
+run-name: Claude run ${{ inputs.correlation_id }} · ${{ inputs.mode }} · ${{ inputs.model || 'default' }}
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: backlog (next eligible task) or entry (single tagged task)
+        type: choice
+        options: [backlog, entry]
+        default: backlog
+      entry_id:
+        description: todo id to target (entry mode only)
+        type: string
+        required: false
+      correlation_id:
+        description: opaque id echoed into run-name for status polling
+        type: string
+        required: false
+      model:
+        description: resolved model id (empty = workflow default); kimi-*/deepseek-* reroute via the Worker gateway
+        type: string
+        required: false
+      auto_merge:
+        description: "'false' = open the PR but do not merge it (third-party proving gate); anything else = merge as always"
+        type: string
+        default: "true"
+permissions:
+  contents: write
+  pull-requests: write
+  id-token: write   # required: the action authenticates via OIDC
+concurrency:
+  # one run at a time; a second dispatch queues rather than overlapping
+  group: claude-run
+  cancel-in-progress: false
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      # Visual verification (routine-base.md <visual_verification>): the agent
+      # renders the change and LOOKS at it before opening a PR. Two pieces of
+      # setup it cannot do for itself: Chromium (Playwright's CLI drives it; the
+      # apt deps need the runner's sudo) and a global git ignore for `.verify/`,
+      # so the PNGs can never ride into a commit whatever `git add` form the
+      # routine uses. Node shapes only — a repo with no package.json renders
+      # nothing, and the routine skips the step on its own.
+      - name: Prepare visual verification (Chromium + .verify ignore)
+        if: hashFiles('**/package.json') != ''
+        run: |
+          mkdir -p ~/.config/git
+          echo ".verify/" >> ~/.config/git/ignore
+          git config --global core.excludesFile ~/.config/git/ignore
+          # The playwright PACKAGE lives outside the repo (no package.json
+          # change); its own CLI installs a matching Chromium. The routine's
+          # scripts/render-check.mjs imports it via PLAYWRIGHT_MODULE, which
+          # GITHUB_ENV carries into the agent step and every shell it spawns.
+          npm install --prefix /tmp/pw --no-audit --no-fund --silent playwright
+          /tmp/pw/node_modules/.bin/playwright install --with-deps chromium
+          echo "PLAYWRIGHT_MODULE=/tmp/pw/node_modules/playwright/index.mjs" >> "$GITHUB_ENV"
+      # Resolve model routing. A kimi-*/deepseek-* pick reroutes EVERY Claude
+      # Code call this job makes through the Worker's /anthropic gateway
+      # (API-billed at that provider; the subscription is untouched). Vars set
+      # here reach the action step via GITHUB_ENV, and the auth-token + base-URL
+      # pair takes precedence over the oauth input below — the documented
+      # precedence, now load-bearing. Every model var is pinned so background
+      # small-fast / subagent calls can't leak an anthropic-* id into the
+      # gateway (which 400s those loudly by design). Anthropic picks, or no
+      # pick, leave this a logged no-op: plan-billed OAuth exactly as before.
+      - name: Resolve model routing
+        env:
+          MODEL: ${{ inputs.model }}
+          INJECTOR_URL: ${{ secrets.TODO_INJECTOR_URL }}
+          INJECTOR_SECRET: ${{ secrets.TODO_INJECTOR_SECRET }}
+        run: |
+          # Inverted match: claude-* (and no pick) stay on plan via OAuth;
+          # ANYTHING else routes to the gateway, which allowlists hard. Adding
+          # or swapping a provider is now a Worker-only change — this YAML never
+          # needs another edit for it.
+          case "$MODEL" in
+            claude-*|"")
+              if [ -z "$MODEL" ]; then
+                echo "No model input — workflow default applies (plan lane)."
+              else
+                echo "Anthropic model '$MODEL' — plan lane via OAuth, no rerouting."
+              fi
+              ;;
+            *)
+              if [ -z "$INJECTOR_URL" ] || [ -z "$INJECTOR_SECRET" ]; then
+                echo "Third-party model '$MODEL' requested but TODO_INJECTOR_URL / TODO_INJECTOR_SECRET are missing — cannot route. Failing loudly instead of billing the wrong lane."
+                exit 1
+              fi
+              {
+                echo "ANTHROPIC_BASE_URL=${INJECTOR_URL%/}/anthropic"
+                echo "ANTHROPIC_AUTH_TOKEN=$INJECTOR_SECRET"
+                echo "ANTHROPIC_MODEL=$MODEL"
+                echo "ANTHROPIC_SMALL_FAST_MODEL=$MODEL"
+                echo "ANTHROPIC_DEFAULT_OPUS_MODEL=$MODEL"
+                echo "ANTHROPIC_DEFAULT_SONNET_MODEL=$MODEL"
+                echo "ANTHROPIC_DEFAULT_HAIKU_MODEL=$MODEL"
+                echo "CLAUDE_CODE_SUBAGENT_MODEL=$MODEL"
+                echo "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1"
+                echo "API_TIMEOUT_MS=600000"
+                # Usage attribution, no secrets: Claude Code sends this header
+                # on every gateway request; the Worker resolves the repo to its
+                # registered owner and records the run's tokens against them.
+                # correlation_id ties the usage rows to this exact run; the
+                # expression is empty on workflows without that input, which
+                # the Worker treats as repo-only attribution.
+                echo "ANTHROPIC_CUSTOM_HEADERS=X-Void-Attr: repo=${GITHUB_REPOSITORY}; corr=${{ inputs.correlation_id }}"
+              } >> "$GITHUB_ENV"
+              echo "Model '$MODEL' → third-party gateway (API-billed; plan untouched)."
+              ;;
+          esac
+      - uses: anthropics/claude-code-action@v1
+        env:
+          # Authenticates the gh CLI for the routine's PR-create / auto-merge.
+          GH_TOKEN: ${{ github.token }}
+        with:
+          # Subscription auth (Pro/Max) — NOT anthropic_api_key. If an
+          # ANTHROPIC_API_KEY is also present in the env it wins and bills API.
+          claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          # --model: Opus 4.8 (draws on plan quota faster than Sonnet).
+          # --dangerously-skip-permissions: required for unattended CI — no
+          #   human to approve npm/git/gh commands. Safe here: ephemeral
+          #   sandboxed runner, work lands via branch + PR, never on main
+          #   directly, and the routine's own constraints bound behavior.
+          claude_args: "--max-turns 150 --model ${{ inputs.model || 'claude-opus-5' }} --dangerously-skip-permissions"
+          # Temporary: surface the agent's full output while we verify a real
+          # task run end-to-end. Remove once it's landing PRs cleanly.
+          show_full_output: true
+          prompt: |
+            You are running an automated code-development routine for this repository.
+            Run mode: ${{ inputs.mode }}
+            Target entry id (entry mode only): ${{ inputs.entry_id }}
+            Auto-merge mode: ${{ inputs.auto_merge }} — if this is exactly 'false',
+            open the PR as the routine specifies but do NOT merge it and do NOT
+            enable auto-merge; a human merges it manually. Every other routine
+            step (marker reproduction, gh pr view readback, summary) is unchanged.
+            Read `.claude/routine-base.md` (the universal routine rules) and
+            `.claude/routine.md` (this project's configuration) from the
+            repository, then execute the routine exactly as those files
+            describe, for the run mode above. Complete exactly one task, then
+            exit with the one-paragraph summary the routine specifies.
+      # Refresh the NEXT REFACTOR scan against the post-merge tree. The routine
+      # merges its own PR inside the step above, so main has already moved by the
+      # time this runs. The Worker does the sha check itself, so a run that did
+      # not touch the target file costs one directory listing and no tokens —
+      # only a run that actually changed it pays for a scan.
+      #
+      # OPT-IN. Gated on the repository variable REFACTOR_SCAN_ENABLED, which
+      # must be the exact string `true`. Unset — the default for a fresh repo —
+      # means no scan, so a repo never pays for one it did not ask for. Flip it
+      # on when you want the NEXT REFACTOR card kept current, off the rest of
+      # the time; the card keeps rendering the last stored scan either way, it
+      # just stops advancing. Fails closed: any value other than `true`
+      # (including a typo) disables the scan rather than silently enabling it.
+      #
+      # On-demand counterpart: claude-scan.yml runs the same Worker route when
+      # the Structure tab's refactor card asks for a scan. That workflow is NOT
+      # gated — dispatching it is the request — so turning this variable off does
+      # not take scanning away, it only stops the automatic post-merge one.
+      #
+      # Why CI and not the browser: a scan takes ~90s (Opus, high thinking
+      # effort, ~100k input tokens). The card used to hold that connection open
+      # from the client, which mobile Safari drops — losing the result and the
+      # tokens that produced it. A runner holds it without complaint.
+      #
+      # continue-on-error: the scan is a convenience. A stale card is not worth
+      # failing a run that already shipped its PR successfully.
+      # Manual-merge gate for third-party ships. The routine normally enables
+      # auto-merge on its own PR (routine-base.md); when the dispatcher sends
+      # auto_merge=false the prompt above says not to — but a leash held by the
+      # untrusted party is no leash, so this step enforces it structurally by
+      # stripping auto-merge from any open PR that still carries it. Known
+      # window: a repo with NO required checks can complete a merge inside the
+      # agent step itself, before this step runs — on such repos a 3P ship pick
+      # is a deliberate act, not a default. Graduation path if 3P models prove
+      # undisciplined: move merging out of the routine into a gated workflow
+      # step entirely.
+      # The screenshots the routine looked at, attached to the run so the human
+      # reviewing the PR can look too. Present only when <visual_verification>
+      # was triggered; always() so a run that aborted after rendering still
+      # shows what the agent saw.
+      - name: Upload visual verification screenshots
+        if: always() && hashFiles('.verify/**/*.png') != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: verify-screenshots
+          path: .verify/
+          retention-days: 14
+          if-no-files-found: ignore
+      # The same screenshots, into the app: PNGs go straight to the `verify`
+      # Storage bucket under <repo>/<correlation_id>/ (the repo already holds
+      # the Supabase secrets for its queue writes), then the render manifest
+      # and the agent's verdict (.verify/verdict.json, written by routine-base
+      # <visual_verification> step 3) go to the Worker's verify_result route,
+      # which stores the index on the run's agent_queue row. The run sheet
+      # shows a camera chip on that row and opens the shots on tap. A manual
+      # dispatch has no correlation_id and therefore no row — the artifact
+      # above is its record. Never fails the run: the PR already exists.
+      - name: Publish visual verification to the app
+        if: always() && hashFiles('.verify/manifest.json') != ''
+        continue-on-error: true
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          INJECTOR_URL: ${{ secrets.TODO_INJECTOR_URL }}
+          INJECTOR_SECRET: ${{ secrets.TODO_INJECTOR_SECRET }}
+          REPO: ${{ github.repository }}
+          CORRELATION_ID: ${{ inputs.correlation_id }}
+          RUN_ID: ${{ github.run_id }}
+        run: |
+          set -uo pipefail
+          if [ -z "$CORRELATION_ID" ]; then
+            echo "No correlation_id (manual dispatch) — nothing in the app to attach these to; the verify-screenshots artifact is the record."
+            exit 0
+          fi
+          if [ -z "$SUPABASE_URL" ] || [ -z "$SUPABASE_KEY" ] || [ -z "$INJECTOR_URL" ] || [ -z "$INJECTOR_SECRET" ]; then
+            echo "Supabase / injector secrets absent — skipping the app publish."
+            exit 0
+          fi
+          PREFIX="${REPO}/${CORRELATION_ID}"
+          BASE="${SUPABASE_URL%/}"
+          n=0
+          for f in .verify/*.png; do
+            [ -e "$f" ] || continue
+            n=$((n + 1))
+            if [ "$n" -gt 16 ]; then echo "More than 16 shots — the rest stay in the artifact only."; break; fi
+            name=$(basename "$f")
+            if curl -sS -f --max-time 60 -X POST "${BASE}/storage/v1/object/verify/${PREFIX}/${name}" \
+                 -H "Authorization: Bearer ${SUPABASE_KEY}" -H "apikey: ${SUPABASE_KEY}" \
+                 -H "Content-Type: image/png" -H "x-upsert: true" \
+                 --data-binary @"$f" -o /dev/null; then
+              echo "  uploaded ${name} ($(wc -c < "$f") bytes)"
+            else
+              echo "  upload FAILED for ${name} — the app will show a broken thumbnail for this shot"
+            fi
+          done
+          [ "$n" -gt 0 ] || { echo "manifest.json present but no PNGs — nothing to publish."; exit 0; }
+          # The verdict is the agent's; a run that aborted mid-verification may
+          # not have written one, and the index is still worth having.
+          if [ -f .verify/verdict.json ] && jq -e . .verify/verdict.json >/dev/null 2>&1; then
+            cp .verify/verdict.json /tmp/verdict.json
+          else
+            echo '{}' > /tmp/verdict.json
+            echo "No usable .verify/verdict.json — publishing the shots without a verdict."
+          fi
+          jq -n --arg repo "$REPO" --arg cid "$CORRELATION_ID" --arg prefix "$PREFIX" --argjson run_id "$RUN_ID" \
+             --slurpfile manifest .verify/manifest.json --slurpfile verdict /tmp/verdict.json \
+             '{verify_result: true, repo: $repo, correlation_id: $cid, prefix: $prefix, run_id: $run_id, manifest: $manifest[0], verdict: $verdict[0]}' \
+             > /tmp/verify-payload.json
+          curl -sS --max-time 30 -X POST "$INJECTOR_URL" \
+            -H "Authorization: Bearer $INJECTOR_SECRET" -H "Content-Type: application/json" \
+            --data @/tmp/verify-payload.json -o /tmp/verify-reply.json \
+            && echo "Worker: $(cat /tmp/verify-reply.json)" \
+            || echo "verify_result POST failed (non-fatal) — shots are in the bucket and the artifact."
+      - name: Enforce manual-merge gate
+        if: inputs.auto_merge == 'false'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          prs=$(gh pr list --state open --json number,autoMergeRequest \
+            --jq '.[] | select(.autoMergeRequest != null) | .number' || true)
+          if [ -z "$prs" ]; then
+            echo "Gate active: no open PR has auto-merge enabled — nothing to strip."
+          else
+            for n in $prs; do
+              gh pr merge "$n" --disable-auto && echo "Auto-merge stripped from PR #$n — merge it manually."
+            done
+          fi
+          echo "Third-party ship gate: this run's PR waits for a human merge."
+      - name: Refresh refactor scan
+        continue-on-error: true
+        env:
+          INJECTOR_URL: ${{ secrets.TODO_INJECTOR_URL }}
+          INJECTOR_SECRET: ${{ secrets.TODO_INJECTOR_SECRET }}
+          REPO: ${{ github.repository }}
+          SCAN_ENABLED: ${{ vars.REFACTOR_SCAN_ENABLED }}
+        run: |
+          # Both guards log their reason rather than skipping the step silently —
+          # a skipped step tells you nothing about why when you read the log later.
+          if [ "$SCAN_ENABLED" != "true" ]; then
+            echo "Refactor scan disabled (REFACTOR_SCAN_ENABLED is '${SCAN_ENABLED:-unset}', expected 'true') — skipping."
+            exit 0
+          fi
+          if [ -z "$INJECTOR_URL" ] || [ -z "$INJECTOR_SECRET" ]; then
+            echo "Injector not configured — skipping refactor scan."
+            exit 0
+          fi
+          # --max-time 180 gives the ~90s scan real headroom without hanging the
+          # job if the Worker never answers.
+          curl -sS --max-time 180 -X POST "$INJECTOR_URL" \
+            -H "Authorization: Bearer $INJECTOR_SECRET" \
+            -H "Content-Type: application/json" \
+            -d "{\"scan\":true,\"repo\":\"$REPO\"}" \
+            -o /tmp/scan.json || { echo "Scan request failed."; exit 0; }
+          jq -r '
+            if .unchanged then "Target file unchanged — no scan needed."
+            elif .all_under_budget then "Every file under budget — nothing to refactor."
+            elif .persisted then "Scan persisted: \(.target_file) — \(.candidates|length) candidates."
+            else "SCAN NOT PERSISTED: \(.persist_error // .error // "unknown")"
+            end
+          ' /tmp/scan.json || { echo "Could not read scan response:"; cat /tmp/scan.json; }
