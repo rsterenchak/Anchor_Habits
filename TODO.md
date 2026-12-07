@@ -24,7 +24,7 @@
   - File: `Anchor/AnchorUITests/AnchorUITests.swift`
   <!-- id: ee54e6ea-14ce-4519-8b45-1c22765859f3 -->
 
-- [ ] **[MEDIUM]** Restore the widget mockup and stop runs deleting mockups
+- [x] **[MEDIUM]** Restore the widget mockup and stop runs deleting mockups — Completed: 2026-12-07
   - Type: bug
   - Description: PR #9 deleted docs/mockups/widget.html and removed the sentence in project.md that referenced it, before the widget had been checked on screen and before its streak line was built. Restore both from the commit before 24f8249. In CLAUDE.md, change the mockups rule so that a run never deletes a mockup; only Robert deletes one, after confirming the surface on screen.
   - File: `docs/mockups/widget.html`, `project.md`, `CLAUDE.md`
