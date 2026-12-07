@@ -46,6 +46,7 @@
         { "path": "<PRODUCTS>/AnchorWidgetExtension.appex", "id": "78418EE630C696AE00CABE86", "type": "wrapper.app-extension", "index": false, "target-membership": [ { "build-phase": "Anchor/copy/Embed Foundation Extensions", "header-preservation": "remove-on-copy" } ] },
       ],
     },
+    { "kind": "folder", "path": "Shared", "target-membership": [ "Anchor", "AnchorWidgetExtension" ] },
   ],
   "targets": [
     {
