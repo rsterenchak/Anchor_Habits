@@ -346,10 +346,17 @@ struct AnchorStoreTests {
 
         #expect(try store.addSampleHabits(now: date(7, 8)) == true)
         #expect(try store.habits().map(\.name) == ["External rotations", "Fiber", "Vitamins", "LeetCode", "Workout"])
-        #expect(try store.habits().allSatisfy { $0.schedule == .daily && $0.ownerID == owner })
+        #expect(try store.habits().allSatisfy { $0.ownerID == owner })
+        #expect(try store.habits().map(\.schedule) == [.daily, .daily, .daily, .daily, .timesPerWeek(4)])
+        #expect(try store.habits().map { $0.anchor?.name } == [
+            "Before shower", "With coffee", "Before work", "During work hours", nil,
+        ])
+        #expect(try store.habits().map(\.reminderMinutes) == [420, 450, 510, 540, nil])
+        #expect(try store.anchors().map(\.name) == AnchorStore.sampleAnchorNames)
 
         #expect(try store.addSampleHabits(now: date(7, 9)) == false)
         #expect(try store.habits().count == 5)
+        #expect(try store.anchors().count == 5)
     }
 
     @Test func dayOverrideKeepsOneRecordPerDay() throws {
