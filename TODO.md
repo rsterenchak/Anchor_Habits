@@ -17,3 +17,9 @@
   - Description: Replace the plain plumbing widget with the four faces in docs/mockups/widget.html: the routine-day "next up" face and the free-day checklist, each in medium and small, with the named undo chip and the day-type switch on medium. Take the day type from today's DayOverride and treat a day with no override as routine, and take the habits and their order from DaySchedule.dueHabits. Leave out the streak and 30-day percentage line, which has no data source yet. Give the five sample habits anchors, reminder times and schedules matching the mockup so the faces have real content.
   - File: `Anchor/AnchorWidget/AnchorWidget.swift`, `Anchor/AnchorWidget/WidgetIntents.swift`, `Anchor/Anchor/SampleHabits.swift`, `docs/mockups/widget.html`
   <!-- id: 56ddc8df-e5b3-4043-9e8c-94be3538ef41 -->
+
+- [ ] **[MEDIUM]** Remove the template UI tests that slow and break CI
+  - Type: bug
+  - Description: Anchor/AnchorUITests/AnchorUITests.swift holds only Xcode's template tests, testExample and testLaunchPerformance, which launch the app and assert nothing. They take about six minutes per test pass on the CI runner, and testExample has failed there with "does not have a process ID". Delete both test methods so the UI test target has no tests, and confirm ./scripts/xcode-test.sh still passes and reports its time.
+  - File: `Anchor/AnchorUITests/AnchorUITests.swift`
+  <!-- id: ee54e6ea-14ce-4519-8b45-1c22765859f3 -->
