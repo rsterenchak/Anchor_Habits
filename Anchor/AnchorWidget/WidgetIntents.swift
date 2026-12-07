@@ -52,3 +52,60 @@ struct UndoCheckOffIntent: AppIntent {
         return .result()
     }
 }
+
+/// A free-day checklist row: checks the habit off for today, or unchecks it
+/// if it is already checked off.
+struct ToggleCheckOffIntent: AppIntent {
+    static var title: LocalizedStringResource { "Toggle Habit Done" }
+    static var isDiscoverable: Bool { false }
+
+    @Parameter(title: "Habit ID")
+    var habitID: String
+
+    init() {}
+
+    init(habitID: UUID) {
+        self.habitID = habitID.uuidString
+    }
+
+    @MainActor
+    func perform() async throws -> some IntentResult {
+        guard let id = UUID(uuidString: habitID) else { return .result() }
+        let store = AnchorStore(container: try AnchorPersistence.makeContainer())
+        let now = Date.now
+        if let habit = try store.habits().first(where: { $0.id == id }),
+           let done = try store.liveCompletion(of: habit, on: DayKey.string(for: now)) {
+            try store.undo(done, now: now)
+        } else {
+            try store.checkOff(habitID: id, slot: .freeDay, at: now)
+        }
+        WidgetCenter.shared.reloadAllTimelines()
+        return .result()
+    }
+}
+
+/// The medium widget's switch: makes today a routine day or a free day.
+/// Only today changes; the weekday default stays as it is.
+struct SetDayTypeIntent: AppIntent {
+    static var title: LocalizedStringResource { "Set Today's Day Type" }
+    static var isDiscoverable: Bool { false }
+
+    /// A `DayType` raw value.
+    @Parameter(title: "Day Type")
+    var dayType: String
+
+    init() {}
+
+    init(_ dayType: DayType) {
+        self.dayType = dayType.rawValue
+    }
+
+    @MainActor
+    func perform() async throws -> some IntentResult {
+        guard let dayType = DayType(rawValue: dayType) else { return .result() }
+        let store = AnchorStore(container: try AnchorPersistence.makeContainer())
+        try store.setDayType(dayType, for: DayKey.string(for: .now))
+        WidgetCenter.shared.reloadAllTimelines()
+        return .result()
+    }
+}

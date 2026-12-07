@@ -4,8 +4,9 @@
 //
 //  Created by Robert Sterenchak on 12/6/26.
 //
-//  Plumbing only: the count, the next habit with a Done button, and Undo,
-//  all through the shared store. Not the real widget layout.
+//  The home-screen widget, medium and small. A routine day shows the next
+//  habit in anchor order; a free day shows every due habit as a checklist.
+//  The medium size adds the undo chip and the day-type switch.
 //
 
 import WidgetKit
@@ -15,15 +16,12 @@ import AppIntents
 struct StatusEntry: TimelineEntry {
     let date: Date
     /// Nil when the shared store could not be read.
-    let status: DayStatus?
+    let status: TodayStatus?
 }
 
 struct Provider: TimelineProvider {
     func placeholder(in context: Context) -> StatusEntry {
-        StatusEntry(
-            date: .now,
-            status: DayStatus(progress: DayProgress(done: 0, total: 0), nextHabit: nil, canUndo: false)
-        )
+        StatusEntry(date: .now, status: .sampleRoutine)
     }
 
     func getSnapshot(in context: Context, completion: @escaping @Sendable (StatusEntry) -> Void) {
@@ -51,40 +49,374 @@ struct Provider: TimelineProvider {
     @MainActor
     private static func currentEntry(now: Date = .now) -> StatusEntry {
         let status = try? AnchorStore(container: AnchorPersistence.makeContainer())
-            .status(on: DayKey.string(for: now))
+            .todayStatus(at: now)
         return StatusEntry(date: now, status: status)
     }
 }
 
+// MARK: Look
+
+private enum Palette {
+    static let card = Color(red: 0x15 / 255, green: 0x18 / 255, blue: 0x1c / 255)
+    static let chip = Color(red: 0x1f / 255, green: 0x24 / 255, blue: 0x29 / 255)
+    static let text = Color(red: 0xf2 / 255, green: 0xf4 / 255, blue: 0xf5 / 255)
+    static let secondary = Color(red: 0xa3 / 255, green: 0xab / 255, blue: 0xb3 / 255)
+    static let line = Color(red: 0x4a / 255, green: 0x52 / 255, blue: 0x5b / 255)
+    static let accent = Color(red: 0x4a / 255, green: 0xde / 255, blue: 0x80 / 255)
+}
+
+/// The small uppercase label at the top of each face.
+private struct Eyebrow: View {
+    let text: String
+    var color: Color = Palette.secondary
+
+    var body: some View {
+        Text(text.uppercased())
+            .font(.system(size: 11, weight: .bold))
+            .tracking(0.66)
+            .foregroundStyle(color)
+            .lineLimit(1)
+    }
+}
+
+/// A checklist circle, filled green with a tick when done.
+private struct CheckCircle: View {
+    let isDone: Bool
+
+    var body: some View {
+        ZStack {
+            Circle()
+                .strokeBorder(isDone ? Palette.accent : Palette.secondary, lineWidth: 2)
+                .background(Circle().fill(isDone ? Palette.accent : .clear))
+            if isDone {
+                Image(systemName: "checkmark")
+                    .font(.system(size: 10, weight: .heavy))
+                    .foregroundStyle(Palette.card)
+            }
+        }
+        .frame(width: 20, height: 20)
+    }
+}
+
+/// An outlined button that switches today's day type.
+private struct SwitchButton: View {
+    let to: DayType
+    /// Whether the outline fills the width offered, as a grid cell does.
+    var fillsWidth = false
+
+    var body: some View {
+        Button(intent: SetDayTypeIntent(to)) {
+            Text(to == .free ? "Switch to free day" : "Switch to routine day")
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(Palette.text)
+                .lineLimit(1)
+                .minimumScaleFactor(0.8)
+                .padding(.horizontal, 12)
+                .frame(maxWidth: fillsWidth ? .infinity : nil, maxHeight: 36)
+                .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(Palette.line, lineWidth: 1))
+        }
+        .buttonStyle(.plain)
+    }
+}
+
+/// "before work", or "any time" for a habit with no anchor.
+private func anchorLabel(_ habit: TodayHabit) -> String {
+    (habit.anchorName ?? "Any time").lowercased()
+}
+
+// MARK: Routine day
+
+private struct RoutineMediumFace: View {
+    let status: TodayStatus
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 12) {
+                if let next = status.next {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Eyebrow(text: "Now · \(anchorLabel(next))", color: Palette.accent)
+                        Text(next.name)
+                            .font(.system(size: 28, weight: .bold))
+                            .foregroundStyle(Palette.text)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.6)
+                    }
+                    Spacer(minLength: 0)
+                    Button(intent: CheckOffIntent(habitID: next.id)) {
+                        Image(systemName: "checkmark")
+                            .font(.system(size: 26, weight: .heavy))
+                            .foregroundStyle(Palette.card)
+                            .frame(width: 60, height: 60)
+                            .background(Circle().fill(Palette.accent))
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Mark \(next.name) done")
+                } else {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Eyebrow(text: "Routine day")
+                        Text(status.habits.isEmpty ? "Nothing due today" : "All done")
+                            .font(.system(size: 28, weight: .bold))
+                            .foregroundStyle(Palette.text)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.6)
+                    }
+                    Spacer(minLength: 0)
+                }
+            }
+            .frame(maxHeight: .infinity)
+
+            if !status.habits.isEmpty {
+                HStack(spacing: 10) {
+                    HStack(spacing: 4) {
+                        ForEach(Array(status.habits.indices), id: \.self) { index in
+                            Capsule()
+                                .fill(index < status.doneCount ? Palette.accent : Palette.line)
+                                .frame(height: 6)
+                        }
+                    }
+                    Text("\(status.doneCount) of \(status.habits.count)")
+                        .font(.system(size: 11, weight: .bold))
+                        .foregroundStyle(Palette.secondary)
+                }
+                .padding(.bottom, 10)
+            }
+
+            HStack(spacing: 8) {
+                if let undoName = status.undoName {
+                    Button(intent: UndoCheckOffIntent()) {
+                        Label("Undo \(undoName)", systemImage: "arrow.uturn.backward")
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundStyle(Palette.text)
+                            .lineLimit(1)
+                            .padding(.horizontal, 12)
+                            .frame(maxHeight: 36)
+                            .background(RoundedRectangle(cornerRadius: 10).fill(Palette.chip))
+                    }
+                    .buttonStyle(.plain)
+                }
+                Spacer(minLength: 0)
+                SwitchButton(to: .free)
+            }
+            .frame(height: 36)
+        }
+    }
+}
+
+private struct RoutineSmallFace: View {
+    let status: TodayStatus
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            if let next = status.next {
+                VStack(alignment: .leading, spacing: 4) {
+                    Eyebrow(text: "Now", color: Palette.accent)
+                    Text(next.name)
+                        .font(.system(size: 22, weight: .bold))
+                        .foregroundStyle(Palette.text)
+                        .lineLimit(2)
+                        .minimumScaleFactor(0.7)
+                    Text(anchorLabel(next))
+                        .font(.system(size: 12))
+                        .foregroundStyle(Palette.secondary)
+                        .lineLimit(1)
+                }
+                Spacer(minLength: 4)
+                Button(intent: CheckOffIntent(habitID: next.id)) {
+                    Text("Done")
+                        .font(.system(size: 15, weight: .bold))
+                        .foregroundStyle(Palette.card)
+                        .frame(maxWidth: .infinity)
+                        .frame(height: 44)
+                        .background(RoundedRectangle(cornerRadius: 12).fill(Palette.accent))
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Mark \(next.name) done")
+            } else {
+                Eyebrow(text: "Routine day")
+                Spacer(minLength: 0)
+                Text(status.habits.isEmpty ? "Nothing due today" : "All done")
+                    .font(.system(size: 22, weight: .bold))
+                    .foregroundStyle(Palette.text)
+                    .lineLimit(2)
+                    .minimumScaleFactor(0.7)
+                if !status.habits.isEmpty {
+                    Text("\(status.doneCount) of \(status.habits.count) done")
+                        .font(.system(size: 12))
+                        .foregroundStyle(Palette.secondary)
+                }
+                Spacer(minLength: 0)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+// MARK: Free day
+
+/// The medium free-day face holds five habit rows and the switch in a 2×3 grid.
+private let freeDayRows = 5
+
+private struct FreeMediumFace: View {
+    let status: TodayStatus
+    let date: Date
+
+    var body: some View {
+        VStack(spacing: 6) {
+            HStack(alignment: .firstTextBaseline) {
+                Eyebrow(text: "\(date.formatted(.dateTime.weekday(.wide))) · free day")
+                Spacer(minLength: 4)
+                Text("\(status.doneCount) of \(status.habits.count) done")
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(Palette.accent)
+            }
+            .padding(.horizontal, 2)
+
+            if status.habits.isEmpty {
+                Text("Nothing due today")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(Palette.secondary)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+                    .padding(.leading, 2)
+                SwitchButton(to: .routine)
+                    .frame(maxWidth: .infinity, alignment: .trailing)
+                    .frame(height: 36)
+            } else {
+                // Rows of two, the switch taking the cell after the last
+                // habit. Each row shrinks below 36 points on shorter widgets.
+                let shown = Array(status.habits.prefix(freeDayRows))
+                VStack(spacing: 6) {
+                    ForEach(Array(stride(from: 0, through: shown.count, by: 2)), id: \.self) { start in
+                        HStack(spacing: 6) {
+                            ForEach(start..<min(start + 2, shown.count + 1), id: \.self) { index in
+                                if index < shown.count {
+                                    FreeDayRow(habit: shown[index])
+                                } else {
+                                    SwitchButton(to: .routine, fillsWidth: true)
+                                }
+                            }
+                            if start + 1 > shown.count {
+                                Color.clear.frame(maxWidth: .infinity)
+                            }
+                        }
+                        .frame(maxHeight: 36)
+                    }
+                }
+                .frame(maxHeight: .infinity, alignment: .top)
+            }
+        }
+    }
+}
+
+/// A checklist row. Tapping a checked row unchecks it.
+private struct FreeDayRow: View {
+    let habit: TodayHabit
+
+    var body: some View {
+        Button(intent: ToggleCheckOffIntent(habitID: habit.id)) {
+            HStack(spacing: 8) {
+                CheckCircle(isDone: habit.isDone)
+                Text(habit.name)
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(habit.isDone ? Palette.secondary : Palette.text)
+                    .strikethrough(habit.isDone, color: Palette.secondary)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
+                Spacer(minLength: 0)
+                if let week = habit.week {
+                    Text("\(week.done)/\(week.target) wk")
+                        .font(.system(size: 11))
+                        .foregroundStyle(Palette.secondary)
+                        .lineLimit(1)
+                }
+            }
+            .padding(.horizontal, 8)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(RoundedRectangle(cornerRadius: 10).fill(Palette.chip))
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(habit.isDone ? "Uncheck \(habit.name)" : "Mark \(habit.name) done")
+    }
+}
+
+private struct FreeSmallFace: View {
+    let status: TodayStatus
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Eyebrow(text: "Free day")
+            Spacer(minLength: 0)
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                Text("\(status.doneCount)")
+                    .font(.system(size: 40, weight: .bold))
+                    .foregroundStyle(Palette.accent)
+                Text("of \(status.habits.count) done")
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundStyle(Palette.secondary)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
+            }
+            Spacer(minLength: 0)
+            if let next = status.next {
+                Button(intent: ToggleCheckOffIntent(habitID: next.id)) {
+                    HStack(spacing: 10) {
+                        CheckCircle(isDone: false)
+                        Text(next.name)
+                            .font(.system(size: 14, weight: .semibold))
+                            .foregroundStyle(Palette.text)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.7)
+                        Spacer(minLength: 0)
+                    }
+                    .padding(.horizontal, 10)
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 44)
+                    .background(RoundedRectangle(cornerRadius: 12).fill(Palette.chip))
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Mark \(next.name) done")
+            } else {
+                Text(status.habits.isEmpty ? "Nothing due today" : "All done")
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundStyle(Palette.secondary)
+                    .frame(height: 44, alignment: .leading)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+// MARK: Entry view
+
 struct AnchorWidgetEntryView: View {
+    @Environment(\.widgetFamily) private var family
     var entry: Provider.Entry
 
     var body: some View {
-        if let status = entry.status {
-            VStack {
-                Text("\(status.progress.done) of \(status.progress.total) done today")
-                if let next = status.nextHabit {
-                    HStack {
-                        Text(next.name)
-                        Button("Done", intent: CheckOffIntent(habitID: next.id))
-                    }
-                } else if status.progress.total > 0 {
-                    Text("All done")
-                } else {
-                    Text("No habits yet")
+        Group {
+            if let status = entry.status {
+                switch (status.dayType, family) {
+                case (.routine, .systemSmall):
+                    RoutineSmallFace(status: status)
+                case (.routine, _):
+                    RoutineMediumFace(status: status)
+                case (.free, .systemSmall):
+                    FreeSmallFace(status: status)
+                case (.free, _):
+                    FreeMediumFace(status: status, date: entry.date)
                 }
-                if status.canUndo {
-                    Button("Undo", intent: UndoCheckOffIntent())
-                }
+            } else {
+                Text("Could not read habits")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(Palette.secondary)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
-            // Swap to the new entry without animating. With the default
-            // animation, the simulator kept drawing the old text over the new
-            // buttons after a tap.
-            .contentTransition(.identity)
-            .transaction { $0.animation = nil }
-        } else {
-            Text("Could not read habits")
         }
+        .padding(14)
+        // Swap to the new entry without animating. With the default
+        // animation, the simulator kept drawing the old text over the new
+        // buttons after a tap.
+        .contentTransition(.identity)
+        .transaction { $0.animation = nil }
     }
 }
 
@@ -94,26 +426,54 @@ struct AnchorWidget: Widget {
     var body: some WidgetConfiguration {
         StaticConfiguration(kind: kind, provider: Provider()) { entry in
             AnchorWidgetEntryView(entry: entry)
-                .containerBackground(.fill.tertiary, for: .widget)
+                .containerBackground(Palette.card, for: .widget)
         }
-        .supportedFamilies([.systemMedium])
+        .configurationDisplayName("Anchor")
+        .description("Check off today's habits.")
+        .supportedFamilies([.systemSmall, .systemMedium])
+        // The faces set their own 14-point padding, as the mockup does, so
+        // the free-day grid fits the shorter medium widgets.
+        .contentMarginsDisabled()
     }
 }
 
-#Preview(as: .systemMedium) {
+// MARK: Previews
+
+private extension TodayStatus {
+    /// The mockup's Thursday: Rotations and Fiber done, Vitamins next.
+    static func sample(_ dayType: DayType) -> TodayStatus {
+        func habit(_ name: String, _ anchor: String?, done: Bool, week: WeekCount? = nil) -> TodayHabit {
+            TodayHabit(id: UUID(), name: name, anchorName: anchor, isDone: done, week: week)
+        }
+        return TodayStatus(
+            dayType: dayType,
+            habits: [
+                habit("External rotations", "Before shower", done: true),
+                habit("Fiber", "With coffee", done: true),
+                habit("Vitamins", "Before work", done: false),
+                habit("LeetCode", "During work hours", done: false),
+                habit("Workout", nil, done: false, week: WeekCount(done: 2, target: 4)),
+            ],
+            undoName: "Fiber"
+        )
+    }
+
+    static let sampleRoutine = sample(.routine)
+    static let sampleFree = sample(.free)
+}
+
+#Preview("Medium", as: .systemMedium) {
     AnchorWidget()
 } timeline: {
-    StatusEntry(
-        date: .now,
-        status: DayStatus(
-            progress: DayProgress(done: 1, total: 5),
-            nextHabit: HabitSummary(id: UUID(), name: "Fiber"),
-            canUndo: true
-        )
-    )
-    StatusEntry(
-        date: .now,
-        status: DayStatus(progress: DayProgress(done: 5, total: 5), nextHabit: nil, canUndo: true)
-    )
+    StatusEntry(date: .now, status: .sampleRoutine)
+    StatusEntry(date: .now, status: .sampleFree)
+    StatusEntry(date: .now, status: TodayStatus(dayType: .routine, habits: [], undoName: nil))
     StatusEntry(date: .now, status: nil)
+}
+
+#Preview("Small", as: .systemSmall) {
+    AnchorWidget()
+} timeline: {
+    StatusEntry(date: .now, status: .sampleRoutine)
+    StatusEntry(date: .now, status: .sampleFree)
 }
