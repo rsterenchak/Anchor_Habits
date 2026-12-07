@@ -12,6 +12,7 @@ Personal habit tracker for iPhone: a SwiftUI app plus a WidgetKit home-screen wi
 
 - The app and the widget both target iOS 17.0. Do not use an API newer than iOS 17 without an availability check. A template Control Center widget (iOS 18 only) already broke the build once.
 - The widget is a separate process from the app. Anything both need to read or write goes through the shared App Group `group.com.rsterenchak.anchor`.
+- The widget only re-reads the store when its timeline reloads. After the app writes anything the widget shows, call `WidgetCenter.shared.reloadAllTimelines()`. The widget opens a new `ModelContainer` for each read so it never answers from objects cached in an earlier read.
 
 ## Project layout
 

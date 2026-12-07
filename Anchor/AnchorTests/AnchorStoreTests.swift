@@ -242,6 +242,36 @@ struct AnchorStoreTests {
         #expect(try store.completions(on: "2026-12-07").map(\.id) == [second.id])
     }
 
+    @Test func progressCountsTodaysLiveCheckOffs() throws {
+        let store = try makeStore()
+        #expect(try store.progress(on: "2026-12-07") == DayProgress(done: 0, total: 0))
+
+        let vitamins = try store.createHabit(name: "Vitamins")
+        let fiber = try store.createHabit(name: "Fiber")
+        try store.createHabit(name: "Workout")
+        #expect(try store.progress(on: "2026-12-07") == DayProgress(done: 0, total: 3))
+
+        let first = try store.recordCompletion(of: vitamins, slot: .primary, at: date(7, 8))
+        try store.recordCompletion(of: fiber, slot: .primary, at: date(7, 9))
+        try store.recordCompletion(of: fiber, slot: .primary, at: date(6, 9))
+        #expect(try store.progress(on: "2026-12-07") == DayProgress(done: 2, total: 3))
+        #expect(try store.progress(on: "2026-12-06") == DayProgress(done: 1, total: 3))
+
+        try store.undo(first)
+        #expect(try store.progress(on: "2026-12-07") == DayProgress(done: 1, total: 3))
+    }
+
+    @Test func addSampleHabitsAddsFiveOnlyWhenNoneExist() throws {
+        let store = try makeStore()
+
+        #expect(try store.addSampleHabits(now: date(7, 8)) == true)
+        #expect(try store.habits().map(\.name) == ["External rotations", "Fiber", "Vitamins", "LeetCode", "Workout"])
+        #expect(try store.habits().allSatisfy { $0.schedule == .daily && $0.ownerID == owner })
+
+        #expect(try store.addSampleHabits(now: date(7, 9)) == false)
+        #expect(try store.habits().count == 5)
+    }
+
     @Test func dayOverrideKeepsOneRecordPerDay() throws {
         let store = try makeStore()
         let first = try store.setDayType(.free, for: "2026-12-07", now: date(7, 7))
