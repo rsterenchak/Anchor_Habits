@@ -6,7 +6,8 @@ Personal habit tracker for iPhone: a SwiftUI app plus a WidgetKit home-screen wi
 
 - This project builds only in Xcode on a Mac. Automated runs and cloud sessions on Linux cannot compile it, run it, or run its tests.
 - Never describe a change as built, run, tested or verified unless that actually happened in Xcode. A PR written without a build must say "Not built" in its description.
-- Robert builds every PR in Xcode before merging it.
+- An agent on the Mac that can build through Xcode merges its own PR once both schemes build and every test passes, and the PR description says so. It then switches to `main` and pulls.
+- Leave the PR open instead if the task says "hold for review", if anything failed, or if you could not build. A PR that was not built is never merged by the agent that wrote it.
 
 ## Platform limits
 
