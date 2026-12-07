@@ -11,3 +11,9 @@
   - Description: Add a function in Anchor/Shared that takes the habits, a date, that date's day type and the week's completions, and returns the habits due that day in anchor order. Every-day habits are always due, certain-days habits are due on their weekdays, and times-per-week habits are due until the week's target is met. A habit with skipOnFreeDays is not due on a free day. Cover each rule with tests and make no UI changes.
   - File: `Anchor/Shared/DaySchedule.swift`, `Anchor/AnchorTests/DayScheduleTests.swift`
   <!-- id: 6511c106-6ee3-4955-a4fd-9be3d26d4174 -->
+
+- [ ] **[MEDIUM]** Build the real widget faces from the mockup
+  - Type: feature
+  - Description: Replace the plain plumbing widget with the four faces in docs/mockups/widget.html: the routine-day "next up" face and the free-day checklist, each in medium and small, with the named undo chip and the day-type switch on medium. Take the day type from today's DayOverride and treat a day with no override as routine, and take the habits and their order from DaySchedule.dueHabits. Leave out the streak and 30-day percentage line, which has no data source yet. Give the five sample habits anchors, reminder times and schedules matching the mockup so the faces have real content.
+  - File: `Anchor/AnchorWidget/AnchorWidget.swift`, `Anchor/AnchorWidget/WidgetIntents.swift`, `Anchor/Anchor/SampleHabits.swift`, `docs/mockups/widget.html`
+  <!-- id: 56ddc8df-e5b3-4043-9e8c-94be3538ef41 -->
