@@ -101,26 +101,45 @@ final class AnchorStore {
 
     // MARK: Completions
 
-    /// Records a check-off. `day` defaults to the local day of `completedAt`;
-    /// pass it explicitly for a past-day correction.
+    /// Records a check-off and returns it.
+    ///
+    /// A habit has at most one live completion per day. If `habit` is already
+    /// checked off on that day, the existing completion is returned unchanged
+    /// and nothing is written.
+    ///
+    /// `completedAt` is when the habit was done, and `day` is the day it
+    /// counts for, which defaults to the local day of `completedAt`. A
+    /// past-day correction passes both in the past. `now` is when the record
+    /// is written, and is what `createdAt` and `updatedAt` are stamped with.
     @discardableResult
     func recordCompletion(
         of habit: Habit,
         slot: CompletionSlot,
         at completedAt: Date = .now,
-        day: String? = nil
+        day: String? = nil,
+        now: Date = .now
     ) throws -> Completion {
+        let day = day ?? DayKey.string(for: completedAt, calendar: calendar)
+        if let existing = try liveCompletion(of: habit, on: day) {
+            return existing
+        }
         let completion = Completion(
             habit: habit,
             completedAt: completedAt,
-            day: day ?? DayKey.string(for: completedAt, calendar: calendar),
+            day: day,
             slot: slot,
             ownerID: ownerID,
-            now: completedAt
+            now: now
         )
         context.insert(completion)
         try context.save()
         return completion
+    }
+
+    /// The habit's live completion on a day, or nil if it is not checked off.
+    func liveCompletion(of habit: Habit, on day: String) throws -> Completion? {
+        let habitID = habit.id
+        return try completions(on: day).first { $0.habit?.id == habitID }
     }
 
     /// The live completions for a day, oldest first.

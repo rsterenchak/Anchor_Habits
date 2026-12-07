@@ -84,16 +84,17 @@ struct AnchorStoreTests {
         let store = try makeStore()
         let habit = try store.createHabit(name: "Vitamins")
         let at = date(7, 8, 30)
+        let written = date(7, 8, 31)
 
-        let completion = try store.recordCompletion(of: habit, slot: .primary, at: at)
+        let completion = try store.recordCompletion(of: habit, slot: .primary, at: at, now: written)
 
         #expect(completion.habit?.id == habit.id)
         #expect(completion.completedAt == at)
         #expect(completion.day == "2026-12-07")
         #expect(completion.slot == .primary)
         #expect(completion.ownerID == owner)
-        #expect(completion.createdAt == at)
-        #expect(completion.updatedAt == at)
+        #expect(completion.createdAt == written)
+        #expect(completion.updatedAt == written)
         #expect(completion.deletedAt == nil)
         #expect(habit.completions.map(\.id) == [completion.id])
     }
@@ -126,11 +127,83 @@ struct AnchorStoreTests {
         #expect(try store.completions(on: "2026-12-08").isEmpty)
     }
 
-    @Test func undoOneCompletion() throws {
+    @Test func secondCheckOffOnTheSameDayReturnsTheExistingCompletion() throws {
         let store = try makeStore()
         let habit = try store.createHabit(name: "Vitamins")
-        let first = try store.recordCompletion(of: habit, slot: .primary, at: date(7, 8))
-        let second = try store.recordCompletion(of: habit, slot: .secondChance, at: date(7, 22))
+        let first = try store.recordCompletion(of: habit, slot: .primary, at: date(7, 8), now: date(7, 8))
+
+        let again = try store.recordCompletion(of: habit, slot: .secondChance, at: date(7, 22), now: date(7, 22))
+
+        #expect(again.id == first.id)
+        // The existing record is returned as it was, not rewritten.
+        #expect(again.slot == .primary)
+        #expect(again.completedAt == date(7, 8))
+        #expect(again.updatedAt == date(7, 8))
+        #expect(try store.completions(on: "2026-12-07").count == 1)
+        #expect(habit.completions.count == 1)
+    }
+
+    @Test func checkOffGuardIsPerHabitPerDayAndIgnoresUndoneCompletions() throws {
+        let store = try makeStore()
+        let vitamins = try store.createHabit(name: "Vitamins")
+        let fiber = try store.createHabit(name: "Fiber")
+        let first = try store.recordCompletion(of: vitamins, slot: .primary, at: date(7, 8))
+
+        // Another habit on the same day, and the same habit on another day, are new records.
+        let otherHabit = try store.recordCompletion(of: fiber, slot: .primary, at: date(7, 9))
+        let otherDay = try store.recordCompletion(of: vitamins, slot: .primary, at: date(8, 8))
+        #expect(Set([first.id, otherHabit.id, otherDay.id]).count == 3)
+
+        // A past-day correction for a day that is already checked off returns that day's record.
+        let correction = try store.recordCompletion(of: vitamins, slot: .primary, at: date(8, 12), day: "2026-12-07")
+        #expect(correction.id == first.id)
+
+        // After an undo the habit can be checked off again, as a new record.
+        try store.undo(first)
+        let redone = try store.recordCompletion(of: vitamins, slot: .secondChance, at: date(7, 22))
+        #expect(redone.id != first.id)
+        #expect(redone.slot == .secondChance)
+        #expect(try store.completions(on: "2026-12-07").map(\.id) == [otherHabit.id, redone.id])
+        #expect(vitamins.completions.count == 3)
+    }
+
+    @Test func pastDayCorrectionIsStampedWithTheTimeItIsWritten() throws {
+        let store = try makeStore()
+        let habit = try store.createHabit(name: "Vitamins")
+        let done = date(5, 8, 30)
+        let written = date(7, 21)
+
+        let completion = try store.recordCompletion(
+            of: habit, slot: .primary, at: done, day: "2026-12-05", now: written
+        )
+
+        #expect(completion.completedAt == done)
+        #expect(completion.day == "2026-12-05")
+        #expect(completion.createdAt == written)
+        #expect(completion.updatedAt == written)
+    }
+
+    @Test func completionIsStampedWithTheRealClockByDefault() throws {
+        let store = try makeStore()
+        let habit = try store.createHabit(name: "Vitamins")
+        let done = Date(timeIntervalSince1970: 1_600_000_000) // September 2020
+
+        let before = Date()
+        let completion = try store.recordCompletion(of: habit, slot: .primary, at: done)
+        let after = Date()
+
+        #expect(completion.completedAt == done)
+        #expect(completion.createdAt >= before)
+        #expect(completion.createdAt <= after)
+        #expect(completion.updatedAt == completion.createdAt)
+    }
+
+    @Test func undoOneCompletion() throws {
+        let store = try makeStore()
+        let vitamins = try store.createHabit(name: "Vitamins")
+        let fiber = try store.createHabit(name: "Fiber")
+        let first = try store.recordCompletion(of: vitamins, slot: .primary, at: date(7, 8))
+        let second = try store.recordCompletion(of: fiber, slot: .secondChance, at: date(7, 22))
         let undoTime = date(7, 22, 5)
 
         let undone = try store.undoMostRecent(on: "2026-12-07", now: undoTime)
@@ -140,15 +213,16 @@ struct AnchorStoreTests {
         // Soft-deleted, not removed, so a later sync can send the removal.
         #expect(second.deletedAt == undoTime)
         #expect(second.updatedAt == undoTime)
-        #expect(habit.completions.count == 2)
+        #expect(fiber.completions.map(\.id) == [second.id])
     }
 
     @Test func undoStepsBackThroughTheDay() throws {
         let store = try makeStore()
-        let habit = try store.createHabit(name: "Vitamins")
-        let first = try store.recordCompletion(of: habit, slot: .primary, at: date(7, 8))
-        let second = try store.recordCompletion(of: habit, slot: .primary, at: date(7, 9))
-        let otherDay = try store.recordCompletion(of: habit, slot: .primary, at: date(6, 9))
+        let vitamins = try store.createHabit(name: "Vitamins")
+        let fiber = try store.createHabit(name: "Fiber")
+        let first = try store.recordCompletion(of: vitamins, slot: .primary, at: date(7, 8))
+        let second = try store.recordCompletion(of: fiber, slot: .primary, at: date(7, 9))
+        let otherDay = try store.recordCompletion(of: vitamins, slot: .primary, at: date(6, 9))
 
         #expect(try store.undoMostRecent(on: "2026-12-07")?.id == second.id)
         #expect(try store.undoMostRecent(on: "2026-12-07")?.id == first.id)
@@ -158,9 +232,10 @@ struct AnchorStoreTests {
 
     @Test func undoASpecificCompletion() throws {
         let store = try makeStore()
-        let habit = try store.createHabit(name: "Vitamins")
-        let first = try store.recordCompletion(of: habit, slot: .primary, at: date(7, 8))
-        let second = try store.recordCompletion(of: habit, slot: .primary, at: date(7, 9))
+        let vitamins = try store.createHabit(name: "Vitamins")
+        let fiber = try store.createHabit(name: "Fiber")
+        let first = try store.recordCompletion(of: vitamins, slot: .primary, at: date(7, 8))
+        let second = try store.recordCompletion(of: fiber, slot: .primary, at: date(7, 9))
 
         try store.undo(first)
 
