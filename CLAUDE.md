@@ -36,4 +36,4 @@ Personal habit tracker for iPhone: a SwiftUI app plus a WidgetKit home-screen wi
 ## Mockups
 
 - `docs/mockups/` holds one standalone HTML file per approved surface, referenced by path from `project.md`.
-- Delete a mockup once its surface ships. A stale mockup is worse than none, because it reads as current.
+- A run never deletes a mockup, even after its surface ships. Only Robert deletes one, after confirming the surface on screen.

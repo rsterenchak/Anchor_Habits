@@ -26,7 +26,7 @@ This brief covers the first phase only: the iOS app, its widget and its notifica
 
 ## Surfaces
 
-- **Home-screen widget**, medium and small, with a routine-day face ("next up") and a free-day face (checklist).
+- **Home-screen widget**, medium and small, with a routine-day face ("next up") and a free-day face (checklist). As in `docs/mockups/widget.html`.
 - **Notifications.** A reminder can be marked done or snoozed from the notification itself. No mockup; uses the system notification layout.
 - **Stats screen.** The tab the app opens on: today's check-off strip, this week's daily scores, 30-day percentage and streak per habit. As in `docs/mockups/stats-screen.html`. The mockup does not yet draw the day-of-week pattern, the slot hit rate or the daily score history.
 - **Today screen.** Every habit due today, grouped by when its anchor falls. As in `docs/mockups/today-screen.html`.
