@@ -4,13 +4,12 @@
 //
 //  Created by Robert Sterenchak on 12/6/26.
 //
-//  The app's three tabs: Today, Stats and Habits. Stats and Habits are
-//  placeholders until their own screens from docs/mockups/ are built.
+//  The app's three tabs: Today, Stats and Habits. Stats is a placeholder
+//  until its screen from docs/mockups/ is built.
 //
 
 import SwiftUI
 import SwiftData
-import WidgetKit
 
 /// The app's tabs.
 private enum AppTab: Hashable {
@@ -53,7 +52,7 @@ struct ContentView: View {
                     .tag(AppTab.stats)
                     .toolbarBackground(AppColor.background, for: .tabBar)
                     .toolbarBackground(.visible, for: .tabBar)
-                HabitList(store: store)
+                HabitsView(store: store, day: today)
                     .id(ObjectIdentifier(store))
                     .tabItem { Label("Habits", systemImage: "list.bullet") }
                     .tag(AppTab.habits)
@@ -90,89 +89,6 @@ struct ContentView: View {
         } catch {
             reloadError = "Could not reload habits. \(error.localizedDescription)"
         }
-    }
-}
-
-/// What the habit editor sheet is open on.
-private enum EditorTarget: Identifiable {
-    case new
-    case habit(UUID)
-
-    var id: String {
-        switch self {
-        case .new: "new"
-        case .habit(let id): id.uuidString
-        }
-    }
-
-    var habitID: UUID? {
-        switch self {
-        case .new: nil
-        case .habit(let id): id
-        }
-    }
-}
-
-/// One habit in the "All habits" section, copied out of the store.
-private struct HabitRow {
-    let id: UUID
-    let name: String
-}
-
-/// The Habits tab until its own screen is built: every habit, so any one
-/// can be opened in the editor, and "New habit".
-private struct HabitList: View {
-    let store: AnchorStore
-
-    @State private var allHabits: [HabitRow] = []
-    @State private var errorMessage: String?
-    @State private var editing: EditorTarget?
-
-    var body: some View {
-        List {
-            Section("All habits") {
-                ForEach(allHabits, id: \.id) { habit in
-                    Button(habit.name) { editing = .habit(habit.id) }
-                        .foregroundStyle(.primary)
-                }
-                Button("New habit") { editing = .new }
-                if allHabits.isEmpty {
-                    Button("Add sample habits") {
-                        write { try store.addSampleHabits() }
-                    }
-                }
-            }
-            if let errorMessage {
-                Text(errorMessage)
-            }
-        }
-        .scrollContentBackground(.hidden)
-        .background(AppColor.background)
-        .task { load() }
-        .sheet(item: $editing) { target in
-            HabitEditorView(store: store, habitID: target.habitID, onChange: load)
-        }
-    }
-
-    private func load() {
-        do {
-            allHabits = try store.habits().map { HabitRow(id: $0.id, name: $0.name) }
-        } catch {
-            errorMessage = error.localizedDescription
-        }
-    }
-
-    /// Runs a store write, reads the list again, then reloads the widget so
-    /// it follows.
-    private func write(_ change: () throws -> Void) {
-        do {
-            try change()
-            errorMessage = nil
-            WidgetCenter.shared.reloadAllTimelines()
-        } catch {
-            errorMessage = error.localizedDescription
-        }
-        load()
     }
 }
 

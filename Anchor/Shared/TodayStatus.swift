@@ -190,14 +190,7 @@ extension AnchorStore {
             weekDays[id, default: []].insert(completion.day)
         }
 
-        // Every habit, not only today's, since they share one freeze pool.
-        let stats = HabitStats(
-            habits: try habits(),
-            completions: try liveCompletions(),
-            date: date,
-            calendar: calendar,
-            dayType: try dayTypeLookup(workDays: workDays)
-        )
+        let stats = try habitStats(at: date, workDays: workDays)
 
         let habits = due.map { habit in
             var week: WeekCount?
@@ -223,6 +216,18 @@ extension AnchorStore {
             habits: habits,
             undoName: todayCompletions.last?.habit?.name,
             bankedFreezes: stats.bankedFreezes
+        )
+    }
+
+    /// Streaks, freezes, percentages and heatmaps as of `date`, over every
+    /// live habit, not only today's, since they share one freeze pool.
+    func habitStats(at date: Date = .now, workDays: Set<Int> = WorkDays.current()) throws -> HabitStats {
+        HabitStats(
+            habits: try habits(),
+            completions: try liveCompletions(),
+            date: date,
+            calendar: calendar,
+            dayType: try dayTypeLookup(workDays: workDays)
         )
     }
 

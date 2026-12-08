@@ -311,4 +311,80 @@ struct HabitStatsTests {
         #expect(score == DailyScore(done: 0, due: 0))
         #expect(score.fraction == nil)
     }
+
+    // MARK: Heatmap
+
+    @Test func lastFourWeeksRunsOldestFirstAndEndsToday() throws {
+        let store = try makeStore()
+        let fiber = try store.createHabit(name: "Fiber", now: date(1, month: 10))
+        // The 28 days ending Dec 10 start Nov 13. Nov 13 done, Nov 14 missed.
+        let done = try checkOff(store, fiber, [13], month: 11) + checkOff(store, fiber, 15...30, month: 11)
+            + checkOff(store, fiber, 1...9)
+
+        let marks = try stats(store, done, at: date(10)).lastFourWeeks(for: fiber)
+        #expect(marks.count == 28)
+        #expect(marks[0] == .done)
+        #expect(marks[1] == .missed)
+        #expect(marks[2...26].allSatisfy { $0 == .done })
+        // Today is still open, so it is not a miss yet.
+        #expect(marks[27] == .notDue)
+
+        let doneToday = done + (try checkOff(store, fiber, [10]))
+        #expect(try stats(store, doneToday, at: date(10)).lastFourWeeks(for: fiber)[27] == .done)
+    }
+
+    @Test func lastFourWeeksMarksDaysNotScheduledAndBeforeTheStartAsNotDue() throws {
+        let store = try makeStore()
+        // Mondays only, from Monday Nov 30. Dec 7 is a missed Monday.
+        let workout = try store.createHabit(name: "Workout", schedule: .weekdays([2]), now: date(30, month: 11))
+        let done = try checkOff(store, workout, [30], month: 11)
+
+        let marks = try stats(store, done, at: date(10)).lastFourWeeks(for: workout)
+        // Index 27 is Dec 10, so Dec 7 is 24 and Nov 30 is 17.
+        #expect(marks[17] == .done)
+        #expect(marks[24] == .missed)
+        let others = marks.indices.filter { ![17, 24].contains($0) }
+        #expect(others.allSatisfy { marks[$0] == .notDue })
+    }
+
+    @Test func lastFourWeeksSkipsFreeDaysOnlyForHabitsThatSkipThem() throws {
+        let store = try makeStore()
+        let vitamins = try store.createHabit(name: "Vitamins", skipOnFreeDays: true, now: date(5))
+        let fiber = try store.createHabit(name: "Fiber", now: date(5))
+        // Saturday Dec 5 and Sunday Dec 6 are free and nothing was done.
+        let stats = try stats(store, [], at: date(10), dayType: weekendsFree)
+
+        // Index 27 is Dec 10, so Dec 5 is 22 and Dec 6 is 23.
+        #expect(stats.lastFourWeeks(for: fiber)[22...23].allSatisfy { $0 == .missed })
+        #expect(stats.lastFourWeeks(for: vitamins)[22...23].allSatisfy { $0 == .notDue })
+    }
+
+    @Test func lastFourWeeksCountsAFrozenDayAsMissed() throws {
+        let store = try makeStore()
+        let fiber = try store.createHabit(name: "Fiber", now: date(1))
+        // Seven days earn a freeze, which covers Dec 8.
+        let done = try checkOff(store, fiber, 1...7) + checkOff(store, fiber, 9...10)
+
+        let stats = try stats(store, done, at: date(10))
+        #expect(stats.streak(for: fiber) == 9)
+        // Index 27 is Dec 10, so Dec 8 is 25.
+        #expect(stats.lastFourWeeks(for: fiber)[25] == .missed)
+    }
+
+    @Test func lastFourWeeksTimesPerWeekIsDueUntilTheTargetIsMet() throws {
+        let store = try makeStore()
+        let workout = try store.createHabit(name: "Workout", schedule: .timesPerWeek(2), now: date(29, month: 11))
+        // Week of Nov 29 to Dec 5: done Nov 30 and Dec 1, so the rest of the
+        // week is not due. This week: done Dec 7, so Dec 6 is missed.
+        let done = try checkOff(store, workout, [30], month: 11) + checkOff(store, workout, [1, 7])
+
+        let stats = try stats(store, done, at: date(10))
+        let marks = stats.lastFourWeeks(for: workout)
+        // Index 27 is Dec 10, so Nov 29 is 16 and Dec 9 is 26.
+        #expect(Array(marks[16...26]) == [
+            .missed, .done, .done, .notDue, .notDue, .notDue, .notDue,
+            .missed, .done, .missed, .missed,
+        ])
+        #expect(stats.daysDoneThisWeek(for: workout) == 1)
+    }
 }
