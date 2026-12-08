@@ -405,6 +405,112 @@ struct AnchorStoreTests {
         #expect(try store.anchors().count == 5)
     }
 
+    @Test func updateHabitReplacesEverySettingAndKeepsHistory() throws {
+        let store = try makeStore()
+        let coffee = try store.createAnchor(name: "With coffee", sortOrder: 0, now: date(7, 7))
+        let sleep = try store.createAnchor(name: "Before sleep", sortOrder: 1, now: date(7, 7))
+        let habit = try store.createHabit(
+            name: "Fiber",
+            anchor: coffee,
+            reminderMinutes: 450,
+            secondChanceAnchor: sleep,
+            secondChanceMinutes: 1320,
+            now: date(7, 7)
+        )
+        try store.recordCompletion(of: habit, slot: .primary, at: date(7, 8), now: date(7, 8))
+
+        try store.updateHabit(
+            habit,
+            name: "LeetCode",
+            schedule: .weekdays([2, 4]),
+            skipOnFreeDays: true,
+            anchor: sleep,
+            reminderMinutes: 540,
+            secondChanceAnchor: nil,
+            secondChanceMinutes: nil,
+            windowEndMinutes: 1020,
+            reminderLevel: .persistent,
+            now: date(7, 12)
+        )
+
+        let fresh = AnchorStore(container: store.container, ownerID: owner, calendar: calendar)
+        let stored = try #require(try fresh.habits().first)
+        #expect(try fresh.habits().count == 1)
+        #expect(stored.id == habit.id)
+        #expect(stored.name == "LeetCode")
+        #expect(stored.schedule == .weekdays([2, 4]))
+        #expect(stored.skipOnFreeDays == true)
+        #expect(stored.anchor?.id == sleep.id)
+        #expect(stored.reminderMinutes == 540)
+        #expect(stored.secondChanceAnchor == nil)
+        #expect(stored.secondChanceMinutes == nil)
+        #expect(stored.windowEndMinutes == 1020)
+        #expect(stored.reminderLevel == .persistent)
+        #expect(stored.createdAt == date(7, 7))
+        #expect(stored.updatedAt == date(7, 12))
+        #expect(coffee.habits.isEmpty)
+        #expect(sleep.habits.map(\.id) == [habit.id])
+        #expect(sleep.secondChanceHabits.isEmpty)
+        #expect(try fresh.completions(on: "2026-12-07").count == 1)
+    }
+
+    @Test func updateHabitCanSwitchBetweenScheduleShapes() throws {
+        let store = try makeStore()
+        let habit = try store.createHabit(name: "Workout", schedule: .weekdays([2, 6]))
+
+        func update(_ schedule: HabitSchedule) throws {
+            try store.updateHabit(
+                habit, name: habit.name, schedule: schedule, skipOnFreeDays: false,
+                anchor: nil, reminderMinutes: nil, secondChanceAnchor: nil,
+                secondChanceMinutes: nil, windowEndMinutes: nil, reminderLevel: .logOnly
+            )
+        }
+
+        try update(.timesPerWeek(4))
+        #expect(habit.schedule == .timesPerWeek(4))
+        #expect(habit.weekdays.isEmpty)
+        try update(.daily)
+        #expect(habit.schedule == .daily)
+        #expect(habit.timesPerWeek == nil)
+    }
+
+    @Test func deleteHabitSoftDeletesAndDropsItFromReads() throws {
+        let store = try makeStore()
+        let vitamins = try store.createHabit(name: "Vitamins", now: date(7, 7))
+        let fiber = try store.createHabit(name: "Fiber", now: date(7, 7).addingTimeInterval(1))
+        try store.recordCompletion(of: fiber, slot: .primary, at: date(7, 8), now: date(7, 8))
+        try store.recordCompletion(of: vitamins, slot: .primary, at: date(7, 9), now: date(7, 9))
+
+        try store.deleteHabit(vitamins, now: date(7, 10))
+
+        #expect(vitamins.deletedAt == date(7, 10))
+        #expect(vitamins.updatedAt == date(7, 10))
+        #expect(try store.habits().map(\.name) == ["Fiber"])
+        // The completion stays on disk, but today's reads and undo skip it.
+        #expect(vitamins.completions.count == 1)
+        #expect(try store.completions(on: "2026-12-07").map { $0.habit?.name } == ["Fiber"])
+        let status = try store.todayStatus(at: date(7, 11), workDays: [2, 3, 4, 5, 6])
+        #expect(status.habits.map(\.name) == ["Fiber"])
+        #expect(status.undoName == "Fiber")
+        #expect(try store.undoMostRecent(on: "2026-12-07", now: date(7, 11))?.habit?.id == fiber.id)
+        #expect(try store.checkOff(habitID: vitamins.id, at: date(7, 12)) == nil)
+
+        // Deleting twice keeps the first deletion time.
+        try store.deleteHabit(vitamins, now: date(7, 13))
+        #expect(vitamins.deletedAt == date(7, 10))
+    }
+
+    @Test func appendAnchorGoesAfterEveryExistingAnchor() throws {
+        let store = try makeStore()
+        let first = try store.appendAnchor(name: "Before shower")
+        #expect(first.sortOrder == 0)
+        try store.createAnchor(name: "Before sleep", sortOrder: 5)
+        let added = try store.appendAnchor(name: "After lunch")
+        #expect(added.sortOrder == 6)
+        #expect(added.ownerID == owner)
+        #expect(try store.anchors().map(\.name) == ["Before shower", "Before sleep", "After lunch"])
+    }
+
     @Test func dayOverrideKeepsOneRecordPerDay() throws {
         let store = try makeStore()
         let first = try store.setDayType(.free, for: "2026-12-07", now: date(7, 7))

@@ -50,6 +50,13 @@ final class AnchorStore {
         return anchor
     }
 
+    /// Adds an anchor after every existing one, as the editor's "New anchor" does.
+    @discardableResult
+    func appendAnchor(name: String, now: Date = .now) throws -> HabitAnchor {
+        let next = (try anchors().map(\.sortOrder).max() ?? -1) + 1
+        return try createAnchor(name: name, sortOrder: next, now: now)
+    }
+
     func anchors() throws -> [HabitAnchor] {
         let descriptor = FetchDescriptor<HabitAnchor>(
             predicate: #Predicate { $0.deletedAt == nil },
@@ -99,6 +106,45 @@ final class AnchorStore {
         return try context.fetch(descriptor)
     }
 
+    /// Replaces every setting of `habit` with the given values, as the habit
+    /// editor's Save does, and stamps `updatedAt`. Its completions and
+    /// `createdAt` are kept.
+    func updateHabit(
+        _ habit: Habit,
+        name: String,
+        schedule: HabitSchedule,
+        skipOnFreeDays: Bool,
+        anchor: HabitAnchor?,
+        reminderMinutes: Int?,
+        secondChanceAnchor: HabitAnchor?,
+        secondChanceMinutes: Int?,
+        windowEndMinutes: Int?,
+        reminderLevel: ReminderLevel,
+        now: Date = .now
+    ) throws {
+        habit.name = name
+        habit.schedule = schedule
+        habit.skipOnFreeDays = skipOnFreeDays
+        habit.anchor = anchor
+        habit.reminderMinutes = reminderMinutes
+        habit.secondChanceAnchor = secondChanceAnchor
+        habit.secondChanceMinutes = secondChanceMinutes
+        habit.windowEndMinutes = windowEndMinutes
+        habit.reminderLevel = reminderLevel
+        habit.updatedAt = now
+        try context.save()
+    }
+
+    /// Deletes a habit by setting `deletedAt`, so a later sync can propagate
+    /// the removal. Its completions stay on disk but drop out of every read,
+    /// including today's undo history.
+    func deleteHabit(_ habit: Habit, now: Date = .now) throws {
+        guard habit.deletedAt == nil else { return }
+        habit.deletedAt = now
+        habit.updatedAt = now
+        try context.save()
+    }
+
     // MARK: Completions
 
     /// Records a check-off and returns it.
@@ -142,13 +188,14 @@ final class AnchorStore {
         return try completions(on: day).first { $0.habit?.id == habitID }
     }
 
-    /// The live completions for a day, oldest first.
+    /// The live completions for a day, oldest first. Completions of a deleted
+    /// habit are left out, so undo never steps back into one.
     func completions(on day: String) throws -> [Completion] {
         let descriptor = FetchDescriptor<Completion>(
             predicate: #Predicate { $0.day == day && $0.deletedAt == nil },
             sortBy: [SortDescriptor(\.completedAt), SortDescriptor(\.createdAt)]
         )
-        return try context.fetch(descriptor)
+        return try context.fetch(descriptor).filter { $0.habit?.deletedAt == nil }
     }
 
     func completions(on date: Date) throws -> [Completion] {

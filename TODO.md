@@ -61,7 +61,7 @@
   - File: `Anchor/Shared/HabitStats.swift`, `Anchor/AnchorTests/HabitStatsTests.swift`, `project.md`
   <!-- id: b2b7057b-63f1-4591-9c02-b444364ad8da -->
 
-- [ ] **[MEDIUM]** Add the habit editor so real habits can be created and edited
+- [x] **[MEDIUM]** Add the habit editor so real habits can be created and edited — Completed: 2026-12-08
   - Type: feature
   - Description: The only way to get habits today is the "Add sample habits" button. Build the one-form editor in docs/mockups/habit-editor.html, in its colours and layout: name, how often (every day, certain days with weekday chips, times a week with a stepper), skip on free days, anchor chosen from the reusable list with "New anchor", reminder time, second chance, reminder level and delete. Add an optional "Open until" time under the reminder time for window habits, which the mockup does not draw. Open the editor from ContentView with a "New habit" button and by tapping a habit, and list all habits in a plain second section there so one that is not due today can still be opened; the tab bar and Habits screen come later. Add AnchorStore methods to update and soft-delete a habit, with tests, and reload the widget after every save or delete.
   - File: `Anchor/Anchor/HabitEditorView.swift`, `Anchor/Anchor/ContentView.swift`, `Anchor/Shared/AnchorStore.swift`, `Anchor/AnchorTests/AnchorStoreTests.swift`, `docs/mockups/habit-editor.html`

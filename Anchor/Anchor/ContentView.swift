@@ -60,28 +60,71 @@ struct ContentView: View {
     }
 }
 
+/// What the habit editor sheet is open on.
+private enum EditorTarget: Identifiable {
+    case new
+    case habit(UUID)
+
+    var id: String {
+        switch self {
+        case .new: "new"
+        case .habit(let id): id.uuidString
+        }
+    }
+
+    var habitID: UUID? {
+        switch self {
+        case .new: nil
+        case .habit(let id): id
+        }
+    }
+}
+
+/// One habit in the "All habits" section, copied out of the store.
+private struct HabitRow {
+    let id: UUID
+    let name: String
+}
+
 /// Today's due habits, from `AnchorStore.todayStatus`, in the order the
-/// widget shows them.
+/// widget shows them, then every habit so one not due today can be edited.
 private struct HabitList: View {
     let store: AnchorStore
     let day: String
 
     @State private var status: TodayStatus?
-    @State private var hasHabits = true
+    @State private var allHabits: [HabitRow] = []
     @State private var errorMessage: String?
+    @State private var editing: EditorTarget?
 
     var body: some View {
         List {
-            if !hasHabits {
-                Button("Add sample habits") {
-                    write { try store.addSampleHabits() }
+            Section("Today") {
+                if allHabits.isEmpty {
+                    Button("Add sample habits") {
+                        write { try store.addSampleHabits() }
+                    }
                 }
+                ForEach(status?.habits ?? [], id: \.id) { habit in
+                    HStack {
+                        Button(habit.name) { editing = .habit(habit.id) }
+                            .buttonStyle(.borderless)
+                            .foregroundStyle(.primary)
+                        Spacer()
+                        Toggle(habit.name, isOn: Binding(
+                            get: { habit.isDone },
+                            set: { isDone in setDone(isDone, habit.id) }
+                        ))
+                        .labelsHidden()
+                    }
+                }
+                Button("New habit") { editing = .new }
             }
-            ForEach(status?.habits ?? [], id: \.id) { habit in
-                Toggle(habit.name, isOn: Binding(
-                    get: { habit.isDone },
-                    set: { isDone in setDone(isDone, habit.id) }
-                ))
+            Section("All habits") {
+                ForEach(allHabits, id: \.id) { habit in
+                    Button(habit.name) { editing = .habit(habit.id) }
+                        .foregroundStyle(.primary)
+                }
             }
             if let errorMessage {
                 Text(errorMessage)
@@ -89,12 +132,15 @@ private struct HabitList: View {
         }
         // Read again when the day changes, as well as on first appearance.
         .task(id: day) { load() }
+        .sheet(item: $editing) { target in
+            HabitEditorView(store: store, habitID: target.habitID, onChange: load)
+        }
     }
 
     private func load() {
         do {
             status = try store.todayStatus()
-            hasHabits = try !store.habits().isEmpty
+            allHabits = try store.habits().map { HabitRow(id: $0.id, name: $0.name) }
         } catch {
             errorMessage = error.localizedDescription
         }

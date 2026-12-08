@@ -1,0 +1,584 @@
+//
+//  HabitEditorView.swift
+//  Anchor
+//
+//  The one-form habit editor from docs/mockups/habit-editor.html. It creates
+//  a habit, or edits and deletes an existing one.
+//
+
+import SwiftUI
+import WidgetKit
+
+/// The editor's colours, from project.md's "Look and feel".
+private enum EditorColor {
+    static let background = Color(red: 0x0f / 255, green: 0x12 / 255, blue: 0x15 / 255)
+    static let card = Color(red: 0x15 / 255, green: 0x18 / 255, blue: 0x1c / 255)
+    static let row = Color(red: 0x1f / 255, green: 0x24 / 255, blue: 0x29 / 255)
+    static let text = Color(red: 0xf2 / 255, green: 0xf4 / 255, blue: 0xf5 / 255)
+    static let secondary = Color(red: 0xa3 / 255, green: 0xab / 255, blue: 0xb3 / 255)
+    static let accent = Color(red: 0x4a / 255, green: 0xde / 255, blue: 0x80 / 255)
+    static let border = Color(red: 0x4a / 255, green: 0x52 / 255, blue: 0x5b / 255)
+    static let divider = Color(red: 0x25 / 255, green: 0x2b / 255, blue: 0x31 / 255)
+    static let danger = Color(red: 0xf8 / 255, green: 0x71 / 255, blue: 0x71 / 255)
+}
+
+/// The settings the form edits, held apart from the stored `Habit` so Cancel
+/// writes nothing.
+struct HabitDraft: Equatable {
+    var name = ""
+    var scheduleKind: ScheduleKind = .daily
+    /// `Calendar` weekday numbers for "Certain days".
+    var weekdays: Set<Int> = []
+    var timesPerWeek = 3
+    var skipOnFreeDays = false
+    var anchorID: UUID?
+    /// "Remind at", as minutes after local midnight. Nil means no reminder time.
+    var reminderMinutes: Int? = 8 * 60
+    /// "Open until", as minutes after local midnight. Nil means no window.
+    var windowEndMinutes: Int?
+    var hasSecondChance = false
+    var secondChanceAnchorID: UUID?
+    var secondChanceMinutes = 22 * 60
+    var reminderLevel: ReminderLevel = .gentle
+
+    init() {}
+
+    init(habit: Habit) {
+        name = habit.name
+        switch habit.schedule {
+        case .daily:
+            scheduleKind = .daily
+        case .weekdays(let days):
+            scheduleKind = .weekdays
+            weekdays = days
+        case .timesPerWeek(let count):
+            scheduleKind = .timesPerWeek
+            timesPerWeek = count
+        }
+        skipOnFreeDays = habit.skipOnFreeDays
+        anchorID = habit.anchor?.id
+        reminderMinutes = habit.reminderMinutes
+        windowEndMinutes = habit.windowEndMinutes
+        hasSecondChance = habit.secondChanceMinutes != nil
+        secondChanceAnchorID = habit.secondChanceAnchor?.id
+        secondChanceMinutes = habit.secondChanceMinutes ?? 22 * 60
+        reminderLevel = habit.reminderLevel
+    }
+
+    var trimmedName: String { name.trimmingCharacters(in: .whitespacesAndNewlines) }
+
+    var schedule: HabitSchedule {
+        switch scheduleKind {
+        case .daily: .daily
+        case .weekdays: .weekdays(weekdays)
+        case .timesPerWeek: .timesPerWeek(timesPerWeek)
+        }
+    }
+
+    /// Save needs a name, and at least one weekday for "Certain days".
+    var canSave: Bool {
+        !trimmedName.isEmpty && (scheduleKind != .weekdays || !weekdays.isEmpty)
+    }
+}
+
+/// Creates a habit when `habitID` is nil, otherwise edits that habit.
+struct HabitEditorView: View {
+    let store: AnchorStore
+    let habitID: UUID?
+    /// Called after a save or delete has been written.
+    let onChange: () -> Void
+
+    @Environment(\.dismiss) private var dismiss
+    @State private var draft = HabitDraft()
+    @State private var anchors: [HabitAnchor] = []
+    @State private var hasLoaded = false
+    @State private var isAddingAnchor = false
+    @State private var newAnchorName = ""
+    @State private var isConfirmingDelete = false
+    @State private var errorMessage: String?
+
+    /// M T W T F S S, as `Calendar` weekday numbers.
+    private static let weekdayChips: [(number: Int, letter: String, name: String)] = [
+        (2, "M", "Monday"), (3, "T", "Tuesday"), (4, "W", "Wednesday"), (5, "T", "Thursday"),
+        (6, "F", "Friday"), (7, "S", "Saturday"), (1, "S", "Sunday"),
+    ]
+
+    private var isNew: Bool { habitID == nil }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            header
+            ScrollView {
+                VStack(spacing: 12) {
+                    if let errorMessage {
+                        Text(errorMessage)
+                            .font(.footnote)
+                            .foregroundStyle(EditorColor.danger)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                    nameCard
+                    howOftenCard
+                    anchorCard
+                    remindersCard
+                    if !isNew {
+                        Button("Delete habit", role: .destructive) { isConfirmingDelete = true }
+                            .font(.system(size: 15, weight: .semibold))
+                            .foregroundStyle(EditorColor.danger)
+                            .frame(maxWidth: .infinity, minHeight: 44)
+                    }
+                }
+                .padding(.horizontal, 20)
+                .padding(.bottom, 28)
+            }
+        }
+        .background(EditorColor.background.ignoresSafeArea())
+        .foregroundStyle(EditorColor.text)
+        .preferredColorScheme(.dark)
+        .tint(EditorColor.accent)
+        .onAppear(perform: load)
+        .alert("New anchor", isPresented: $isAddingAnchor) {
+            TextField("Before shower", text: $newAnchorName)
+            Button("Cancel", role: .cancel) { newAnchorName = "" }
+            Button("Add", action: addAnchor)
+        } message: {
+            Text("A moment that already happens every day.")
+        }
+        .confirmationDialog("Delete this habit?", isPresented: $isConfirmingDelete, titleVisibility: .visible) {
+            Button("Delete habit", role: .destructive, action: delete)
+        }
+    }
+
+    // MARK: Sections
+
+    private var header: some View {
+        HStack {
+            Button("Cancel") { dismiss() }
+                .font(.system(size: 15, weight: .semibold))
+                .foregroundStyle(EditorColor.secondary)
+            Spacer()
+            Text(isNew ? "New habit" : "Edit habit")
+                .font(.system(size: 16, weight: .bold))
+            Spacer()
+            Button("Save", action: save)
+                .font(.system(size: 15, weight: .bold))
+                .foregroundStyle(draft.canSave ? EditorColor.accent : EditorColor.border)
+                .disabled(!draft.canSave)
+        }
+        .frame(minHeight: 44)
+        .padding(.horizontal, 20)
+        .padding(.top, 16)
+        .padding(.bottom, 8)
+    }
+
+    private var nameCard: some View {
+        card(spacing: 6) {
+            sectionLabel("Name")
+            TextField("Habit name", text: $draft.name)
+                .font(.system(size: 16, weight: .semibold))
+                .padding(.horizontal, 12)
+                .frame(height: 44)
+                .background(EditorColor.background, in: RoundedRectangle(cornerRadius: 10))
+                .overlay(RoundedRectangle(cornerRadius: 10).stroke(EditorColor.border, lineWidth: 1))
+        }
+    }
+
+    private var howOftenCard: some View {
+        card {
+            sectionLabel("How often")
+            HStack(spacing: 4) {
+                segment("Every day", .daily)
+                segment("Certain days", .weekdays)
+                segment("Times a week", .timesPerWeek)
+            }
+            .padding(4)
+            .background(EditorColor.background, in: RoundedRectangle(cornerRadius: 12))
+
+            switch draft.scheduleKind {
+            case .daily:
+                EmptyView()
+            case .weekdays:
+                HStack(spacing: 6) {
+                    ForEach(Self.weekdayChips, id: \.number) { chip in
+                        weekdayChip(chip.number, chip.letter, chip.name)
+                    }
+                }
+            case .timesPerWeek:
+                Stepper(value: $draft.timesPerWeek, in: 1...7) {
+                    Text("\(draft.timesPerWeek) \(draft.timesPerWeek == 1 ? "time" : "times") a week")
+                        .font(.system(size: 15, weight: .semibold))
+                }
+                .frame(minHeight: 44)
+            }
+
+            Toggle("Skip on free days", isOn: $draft.skipOnFreeDays)
+                .font(.system(size: 15, weight: .semibold))
+                .frame(minHeight: 44)
+        }
+    }
+
+    private var anchorCard: some View {
+        card {
+            sectionLabel("Anchor")
+            FlowLayout(spacing: 8) {
+                ForEach(anchors, id: \.id) { anchor in
+                    pill(anchor.name, isSelected: draft.anchorID == anchor.id) {
+                        draft.anchorID = draft.anchorID == anchor.id ? nil : anchor.id
+                    }
+                }
+                Button("New anchor") {
+                    newAnchorName = ""
+                    isAddingAnchor = true
+                }
+                .font(.system(size: 14, weight: .semibold))
+                .foregroundStyle(EditorColor.secondary)
+                .padding(.horizontal, 14)
+                .frame(height: 44)
+                .overlay(Capsule().stroke(EditorColor.border, style: StrokeStyle(lineWidth: 1, dash: [4, 3])))
+            }
+
+            timeRow("Remind at", minutes: $draft.reminderMinutes, defaultMinutes: 8 * 60)
+            divider
+            timeRow("Open until", minutes: $draft.windowEndMinutes, defaultMinutes: 17 * 60)
+            divider
+            secondChanceRow
+        }
+    }
+
+    private var secondChanceRow: some View {
+        VStack(spacing: 8) {
+            HStack(spacing: 10) {
+                Text("Second chance")
+                    .font(.system(size: 15, weight: .semibold))
+                Spacer()
+                if draft.hasSecondChance {
+                    Text(secondChanceSummary)
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundStyle(EditorColor.accent)
+                        .lineLimit(1)
+                }
+                Toggle("Second chance", isOn: $draft.hasSecondChance)
+                    .labelsHidden()
+            }
+            .frame(minHeight: 44)
+
+            if draft.hasSecondChance {
+                HStack {
+                    Picker("Second-chance anchor", selection: $draft.secondChanceAnchorID) {
+                        Text("No anchor").tag(UUID?.none)
+                        ForEach(anchors, id: \.id) { anchor in
+                            Text(anchor.name).tag(UUID?.some(anchor.id))
+                        }
+                    }
+                    .pickerStyle(.menu)
+                    Spacer()
+                    DatePicker(
+                        "Second-chance time",
+                        selection: timeBinding($draft.secondChanceMinutes),
+                        displayedComponents: .hourAndMinute
+                    )
+                    .labelsHidden()
+                }
+            }
+        }
+    }
+
+    private var remindersCard: some View {
+        card(spacing: 6) {
+            sectionLabel("Reminders")
+            levelButton(.logOnly, "Log only", "No reminders, just a place to check it off")
+            levelButton(.gentle, "Gentle", "One nudge at the anchor")
+            levelButton(.persistent, "Persistent", "A nudge, a follow-up, and a last call")
+        }
+    }
+
+    // MARK: Pieces
+
+    private func card<Content: View>(spacing: CGFloat = 8, @ViewBuilder content: () -> Content) -> some View {
+        VStack(alignment: .leading, spacing: spacing, content: content)
+            .padding(.horizontal, 14)
+            .padding(.vertical, 12)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(EditorColor.card, in: RoundedRectangle(cornerRadius: 16))
+    }
+
+    private func sectionLabel(_ text: String) -> some View {
+        Text(text.uppercased())
+            .font(.system(size: 12, weight: .bold))
+            .kerning(0.5)
+            .foregroundStyle(EditorColor.secondary)
+    }
+
+    private var divider: some View {
+        Rectangle().fill(EditorColor.divider).frame(height: 1)
+    }
+
+    private func segment(_ title: String, _ kind: ScheduleKind) -> some View {
+        let isSelected = draft.scheduleKind == kind
+        return Button {
+            draft.scheduleKind = kind
+        } label: {
+            Text(title)
+                .font(.system(size: 13, weight: isSelected ? .bold : .semibold))
+                .foregroundStyle(isSelected ? EditorColor.card : EditorColor.text)
+                .frame(maxWidth: .infinity, minHeight: 36)
+                .background(isSelected ? EditorColor.accent : .clear, in: RoundedRectangle(cornerRadius: 8))
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
+    }
+
+    private func weekdayChip(_ number: Int, _ letter: String, _ name: String) -> some View {
+        let isSelected = draft.weekdays.contains(number)
+        return Button {
+            if isSelected {
+                draft.weekdays.remove(number)
+            } else {
+                draft.weekdays.insert(number)
+            }
+        } label: {
+            Text(letter)
+                .font(.system(size: 14, weight: .semibold))
+                .frame(maxWidth: .infinity, minHeight: 44)
+                .background(isSelected ? EditorColor.row : .clear, in: Circle())
+                .overlay(Circle().stroke(isSelected ? EditorColor.accent : EditorColor.border, lineWidth: isSelected ? 2 : 1))
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(name)
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
+    }
+
+    private func pill(_ title: String, isSelected: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(title)
+                .font(.system(size: 14, weight: .semibold))
+                .padding(.horizontal, 14)
+                .frame(height: 44)
+                .background(isSelected ? EditorColor.row : .clear, in: Capsule())
+                .overlay(Capsule().stroke(isSelected ? EditorColor.accent : EditorColor.border, lineWidth: isSelected ? 2 : 1))
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
+    }
+
+    /// A row with a switch that turns an optional time on, and a time picker while it is on.
+    private func timeRow(_ title: String, minutes: Binding<Int?>, defaultMinutes: Int) -> some View {
+        HStack(spacing: 10) {
+            Text(title)
+                .font(.system(size: 15, weight: .semibold))
+            Spacer()
+            if let value = minutes.wrappedValue {
+                DatePicker(
+                    title,
+                    selection: timeBinding(Binding(get: { value }, set: { minutes.wrappedValue = $0 })),
+                    displayedComponents: .hourAndMinute
+                )
+                .labelsHidden()
+            }
+            Toggle(title, isOn: Binding(
+                get: { minutes.wrappedValue != nil },
+                set: { minutes.wrappedValue = $0 ? defaultMinutes : nil }
+            ))
+            .labelsHidden()
+        }
+        .frame(minHeight: 44)
+    }
+
+    private func levelButton(_ level: ReminderLevel, _ title: String, _ detail: String) -> some View {
+        let isSelected = draft.reminderLevel == level
+        return Button {
+            draft.reminderLevel = level
+        } label: {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title).font(.system(size: 15, weight: .semibold))
+                Text(detail).font(.system(size: 12)).foregroundStyle(EditorColor.secondary)
+            }
+            .padding(.horizontal, 12)
+            .frame(maxWidth: .infinity, minHeight: 52, alignment: .leading)
+            .background(isSelected ? EditorColor.row : .clear, in: RoundedRectangle(cornerRadius: 12))
+            .overlay(
+                RoundedRectangle(cornerRadius: 12)
+                    .stroke(isSelected ? EditorColor.accent : EditorColor.divider, lineWidth: isSelected ? 2 : 1)
+            )
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
+    }
+
+    /// "Before sleep · 10 PM", or just the time when there is no anchor.
+    private var secondChanceSummary: String {
+        let time = Self.timeText(draft.secondChanceMinutes)
+        guard let name = anchors.first(where: { $0.id == draft.secondChanceAnchorID })?.name else { return time }
+        return "\(name) · \(time)"
+    }
+
+    private static func timeText(_ minutes: Int) -> String {
+        let date = Calendar.current.date(bySettingHour: minutes / 60, minute: minutes % 60, second: 0, of: .now) ?? .now
+        return date.formatted(date: .omitted, time: .shortened)
+    }
+
+    /// Minutes after local midnight, as the `Date` today that a `DatePicker` edits.
+    private func timeBinding(_ minutes: Binding<Int>) -> Binding<Date> {
+        Binding(
+            get: {
+                Calendar.current.date(
+                    bySettingHour: minutes.wrappedValue / 60,
+                    minute: minutes.wrappedValue % 60,
+                    second: 0,
+                    of: .now
+                ) ?? .now
+            },
+            set: { date in
+                let parts = Calendar.current.dateComponents([.hour, .minute], from: date)
+                minutes.wrappedValue = (parts.hour ?? 0) * 60 + (parts.minute ?? 0)
+            }
+        )
+    }
+
+    // MARK: Store
+
+    private func load() {
+        guard !hasLoaded else { return }
+        hasLoaded = true
+        do {
+            anchors = try store.anchors()
+            if let habitID, let habit = try store.habits().first(where: { $0.id == habitID }) {
+                draft = HabitDraft(habit: habit)
+            }
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    private func addAnchor() {
+        let name = newAnchorName.trimmingCharacters(in: .whitespacesAndNewlines)
+        newAnchorName = ""
+        guard !name.isEmpty else { return }
+        do {
+            let anchor = try store.appendAnchor(name: name)
+            anchors = try store.anchors()
+            draft.anchorID = anchor.id
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    private func save() {
+        guard draft.canSave else { return }
+        let anchor = anchors.first { $0.id == draft.anchorID }
+        let secondChanceAnchor = draft.hasSecondChance ? anchors.first { $0.id == draft.secondChanceAnchorID } : nil
+        let secondChanceMinutes = draft.hasSecondChance ? draft.secondChanceMinutes : nil
+        do {
+            if let habitID {
+                guard let habit = try store.habits().first(where: { $0.id == habitID }) else {
+                    errorMessage = "This habit no longer exists."
+                    return
+                }
+                try store.updateHabit(
+                    habit,
+                    name: draft.trimmedName,
+                    schedule: draft.schedule,
+                    skipOnFreeDays: draft.skipOnFreeDays,
+                    anchor: anchor,
+                    reminderMinutes: draft.reminderMinutes,
+                    secondChanceAnchor: secondChanceAnchor,
+                    secondChanceMinutes: secondChanceMinutes,
+                    windowEndMinutes: draft.windowEndMinutes,
+                    reminderLevel: draft.reminderLevel
+                )
+            } else {
+                try store.createHabit(
+                    name: draft.trimmedName,
+                    schedule: draft.schedule,
+                    skipOnFreeDays: draft.skipOnFreeDays,
+                    anchor: anchor,
+                    reminderMinutes: draft.reminderMinutes,
+                    secondChanceAnchor: secondChanceAnchor,
+                    secondChanceMinutes: secondChanceMinutes,
+                    windowEndMinutes: draft.windowEndMinutes,
+                    reminderLevel: draft.reminderLevel
+                )
+            }
+        } catch {
+            errorMessage = error.localizedDescription
+            return
+        }
+        finish()
+    }
+
+    private func delete() {
+        do {
+            if let habitID, let habit = try store.habits().first(where: { $0.id == habitID }) {
+                try store.deleteHabit(habit)
+            }
+        } catch {
+            errorMessage = error.localizedDescription
+            return
+        }
+        finish()
+    }
+
+    /// After a write: the widget shows habits, so it reloads too.
+    private func finish() {
+        WidgetCenter.shared.reloadAllTimelines()
+        onChange()
+        dismiss()
+    }
+}
+
+/// Lays chips out in rows, wrapping to a new row when one is full.
+private struct FlowLayout: Layout {
+    var spacing: CGFloat
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let rows = arrange(subviews, width: proposal.width ?? .infinity)
+        let height = rows.last.map { $0.y + $0.height } ?? 0
+        let width = rows.map(\.width).max() ?? 0
+        return CGSize(width: proposal.width ?? width, height: height)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        for row in arrange(subviews, width: bounds.width) {
+            var x = bounds.minX
+            for index in row.indices {
+                let size = subviews[index].sizeThatFits(.unspecified)
+                subviews[index].place(at: CGPoint(x: x, y: bounds.minY + row.y), proposal: ProposedViewSize(size))
+                x += size.width + spacing
+            }
+        }
+    }
+
+    private struct Row {
+        var indices: [Int] = []
+        var y: CGFloat = 0
+        var width: CGFloat = 0
+        var height: CGFloat = 0
+    }
+
+    private func arrange(_ subviews: Subviews, width: CGFloat) -> [Row] {
+        var rows: [Row] = []
+        var current = Row()
+        for index in subviews.indices {
+            let size = subviews[index].sizeThatFits(.unspecified)
+            let needed = current.indices.isEmpty ? size.width : current.width + spacing + size.width
+            if needed > width, !current.indices.isEmpty {
+                rows.append(current)
+                current = Row(y: current.y + current.height + spacing)
+                current.indices = [index]
+                current.width = size.width
+                current.height = size.height
+            } else {
+                current.indices.append(index)
+                current.width = needed
+                current.height = max(current.height, size.height)
+            }
+        }
+        if !current.indices.isEmpty { rows.append(current) }
+        return rows
+    }
+}
+
+#Preview {
+    let store = AnchorStore(container: try! AnchorPersistence.makeContainer(inMemory: true))
+    _ = try? store.addSampleHabits()
+    return HabitEditorView(store: store, habitID: nil, onChange: {})
+}
