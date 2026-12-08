@@ -4,6 +4,7 @@
 //
 
 import Foundation
+import SwiftData
 
 /// One habit due today, as the widget draws it.
 nonisolated struct TodayHabit: Equatable, Sendable {
@@ -15,6 +16,36 @@ nonisolated struct TodayHabit: Equatable, Sendable {
     /// For a times-per-week habit, the days done this week (today included)
     /// and the weekly target. Nil for other schedules.
     let week: WeekCount?
+    /// Due days in a row checked off, or weeks in a row that met the target
+    /// for a times-per-week habit. From `HabitStats.streak(for:)`.
+    let streak: Int
+    /// The share of the last 30 days' due days checked off, from 0 to 1, or
+    /// nil when there is no history yet. From
+    /// `HabitStats.thirtyDayPercentage(for:)`.
+    let thirtyDayPercentage: Double?
+
+    /// The streak and 30-day percentage under the habit's name on the routine
+    /// medium face: "3-day streak · 60% of last 30 days", "3-week streak"
+    /// for a times-per-week habit, or "No streak yet". The percentage is left
+    /// off when there is no history.
+    var streakLine: String {
+        let streakText: String
+        if streak == 0 {
+            streakText = "No streak yet"
+        } else {
+            streakText = "\(streak)-\(week == nil ? "day" : "week") streak"
+        }
+        guard let thirtyDayPercentage else { return streakText }
+        return "\(streakText) · \(Int((thirtyDayPercentage * 100).rounded()))% of last 30 days"
+    }
+
+    /// The short streak at the right of a free-day row, such as "3d". A
+    /// times-per-week habit shows its week count, such as "2/4 wk", instead.
+    /// Nil when there is nothing to show.
+    var shortStreak: String? {
+        if let week { return "\(week.done)/\(week.target) wk" }
+        return streak == 0 ? nil : "\(streak)d"
+    }
 }
 
 /// Days done this week against a weekly target.
@@ -64,6 +95,14 @@ extension AnchorStore {
             weekDays[id, default: []].insert(completion.day)
         }
 
+        let stats = HabitStats(
+            habits: due,
+            completions: try liveCompletions(),
+            date: date,
+            calendar: calendar,
+            dayType: try dayTypeLookup(workDays: workDays)
+        )
+
         let habits = due.map { habit in
             var week: WeekCount?
             if case .timesPerWeek(let target) = habit.schedule {
@@ -74,7 +113,9 @@ extension AnchorStore {
                 name: habit.name,
                 anchorName: habit.anchor?.name,
                 isDone: doneToday.contains(habit.id),
-                week: week
+                week: week,
+                streak: stats.streak(for: habit),
+                thirtyDayPercentage: stats.thirtyDayPercentage(for: habit)
             )
         }
 
@@ -83,6 +124,30 @@ extension AnchorStore {
             habits: habits,
             undoName: todayCompletions.last?.habit?.name
         )
+    }
+
+    /// Every live completion, for the streaks and percentages.
+    private func liveCompletions() throws -> [Completion] {
+        try context.fetch(FetchDescriptor<Completion>(predicate: #Predicate { $0.deletedAt == nil }))
+    }
+
+    /// The day type of any date, as `dayType(on:workDays:)` gives it, with the
+    /// day overrides read once up front rather than once per day asked about.
+    private func dayTypeLookup(workDays: Set<Int>) throws -> (Date) -> DayType {
+        let live = try context.fetch(FetchDescriptor<DayOverride>(predicate: #Predicate { $0.deletedAt == nil }))
+        var overrides: [String: DayType] = [:]
+        for override in live {
+            overrides[override.day] = override.dayType
+        }
+        let calendar = calendar
+        return { date in
+            DayTypeResolver.dayType(
+                on: date,
+                override: overrides[DayKey.string(for: date, calendar: calendar)],
+                workDays: workDays,
+                calendar: calendar
+            )
+        }
     }
 
     /// The `DayKey` strings of the seven days in the calendar week containing `date`.

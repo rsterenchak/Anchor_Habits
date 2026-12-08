@@ -140,6 +140,11 @@ private struct RoutineMediumFace: View {
                             .foregroundStyle(Palette.text)
                             .lineLimit(1)
                             .minimumScaleFactor(0.6)
+                        Text(next.streakLine)
+                            .font(.system(size: 12))
+                            .foregroundStyle(Palette.secondary)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.8)
                     }
                     Spacer(minLength: 0)
                     Button(intent: CheckOffIntent(habitID: next.id)) {
@@ -322,8 +327,8 @@ private struct FreeDayRow: View {
                     .lineLimit(1)
                     .minimumScaleFactor(0.8)
                 Spacer(minLength: 0)
-                if let week = habit.week {
-                    Text("\(week.done)/\(week.target) wk")
+                if let shortStreak = habit.shortStreak {
+                    Text(shortStreak)
                         .font(.system(size: 11))
                         .foregroundStyle(Palette.secondary)
                         .lineLimit(1)
@@ -442,17 +447,32 @@ struct AnchorWidget: Widget {
 private extension TodayStatus {
     /// The mockup's Thursday: Rotations and Fiber done, Vitamins next.
     static func sample(_ dayType: DayType) -> TodayStatus {
-        func habit(_ name: String, _ anchor: String?, done: Bool, week: WeekCount? = nil) -> TodayHabit {
-            TodayHabit(id: UUID(), name: name, anchorName: anchor, isDone: done, week: week)
+        func habit(
+            _ name: String,
+            _ anchor: String?,
+            done: Bool,
+            streak: Int,
+            percentage: Double?,
+            week: WeekCount? = nil
+        ) -> TodayHabit {
+            TodayHabit(
+                id: UUID(),
+                name: name,
+                anchorName: anchor,
+                isDone: done,
+                week: week,
+                streak: streak,
+                thirtyDayPercentage: percentage
+            )
         }
         return TodayStatus(
             dayType: dayType,
             habits: [
-                habit("External rotations", "Before shower", done: true),
-                habit("Fiber", "With coffee", done: true),
-                habit("Vitamins", "Before work", done: false),
-                habit("LeetCode", "During work hours", done: false),
-                habit("Workout", nil, done: false, week: WeekCount(done: 2, target: 4)),
+                habit("External rotations", "Before shower", done: true, streak: 142, percentage: 1),
+                habit("Fiber", "With coffee", done: true, streak: 3, percentage: 0.8),
+                habit("Vitamins", "Before work", done: false, streak: 3, percentage: 0.6),
+                habit("LeetCode", "During work hours", done: false, streak: 5, percentage: 0.7),
+                habit("Workout", nil, done: false, streak: 2, percentage: 0.9, week: WeekCount(done: 2, target: 4)),
             ],
             undoName: "Fiber"
         )
