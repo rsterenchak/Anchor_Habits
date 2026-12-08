@@ -54,3 +54,9 @@
   - Description: The widget faces left out the streak line because there was no data source, and HabitStats now provides one. Add each due habit's streak and 30-day percentage to AnchorStore.todayStatus, and show them as in docs/mockups/widget.html: on the routine medium face, a line under the habit name reading like "3-day streak · 60% of last 30 days", and on the free-day medium face, the short streak such as "3d" at the right of each row. For a times-per-week habit use weeks ("3-week streak") and keep the existing "2/4 wk" count. When the streak is zero show "No streak yet", and omit the percentage when there is no history. Cover the new status fields with tests.
   - File: `Anchor/Shared/TodayStatus.swift`, `Anchor/AnchorWidget/AnchorWidget.swift`, `Anchor/AnchorTests/TodayStatusTests.swift`, `docs/mockups/widget.html`
   <!-- id: 0c95f69e-f815-4400-b803-1cd2bb3ffc4c -->
+
+- [ ] **[MEDIUM]** Add streak freezes, derived from completion records
+  - Type: feature
+  - Description: Extend HabitStats so streaks account for freezes, computed by replaying completion history day by day with nothing stored. There is one shared pool: it gains a freeze each time any every-day or certain-days habit's streak reaches a multiple of 7, and holds at most 3. When a day ends with such a habit due and not done, one banked freeze is spent on it, in the same habit order as DaySchedule.dueHabits; a frozen day keeps the streak unbroken without adding to it, and still counts as missed in the 30-day percentage. Times-per-week habits neither earn nor use freezes. Expose the current banked count, cover earning, the cap, spending order, a miss with an empty pool and weekly habits with tests, update the freeze line in project.md to state these rules, and make no UI changes.
+  - File: `Anchor/Shared/HabitStats.swift`, `Anchor/AnchorTests/HabitStatsTests.swift`, `project.md`
+  <!-- id: b2b7057b-63f1-4591-9c02-b444364ad8da -->
