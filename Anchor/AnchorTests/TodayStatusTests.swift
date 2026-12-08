@@ -132,4 +132,82 @@ struct TodayStatusTests {
         #expect(status.undoName == "Vitamins")
         #expect(status.next?.name == "Fiber")
     }
+
+    // MARK: Streak and 30-day percentage
+
+    @Test func eachHabitCarriesItsStreakAndThirtyDayPercentage() throws {
+        let store = try makeStore()
+        let fiber = try store.createHabit(name: "Fiber", now: date(6, 1))
+        // Dec 6 missed, Dec 7 to 9 done, today still open.
+        for day in [7, 8, 9] {
+            try store.recordCompletion(of: fiber, slot: .primary, at: date(day, 9))
+        }
+
+        let open = try habit(store.todayStatus(at: date(10), workDays: WorkDays.standard), "Fiber")
+        #expect(open.streak == 3)
+        #expect(open.thirtyDayPercentage == 0.75)
+        #expect(open.streakLine == "3-day streak · 75% of last 30 days")
+        #expect(open.shortStreak == "3d")
+
+        try store.checkOff(habitID: fiber.id, at: date(10, 9), workDays: WorkDays.standard)
+        let done = try habit(store.todayStatus(at: date(10, 10), workDays: WorkDays.standard), "Fiber")
+        #expect(done.streak == 4)
+        #expect(done.thirtyDayPercentage == 0.8)
+        #expect(done.streakLine == "4-day streak · 80% of last 30 days")
+        #expect(done.shortStreak == "4d")
+    }
+
+    @Test func aHabitWithNoHistoryHasNoStreakAndNoPercentage() throws {
+        let store = try makeStore()
+        try store.createHabit(name: "Vitamins", now: date(10, 1))
+
+        let vitamins = try habit(store.todayStatus(at: date(10), workDays: WorkDays.standard), "Vitamins")
+        #expect(vitamins.streak == 0)
+        #expect(vitamins.thirtyDayPercentage == nil)
+        #expect(vitamins.streakLine == "No streak yet")
+        #expect(vitamins.shortStreak == nil)
+    }
+
+    @Test func aMissedDayEndsTheStreakButKeepsThePercentage() throws {
+        let store = try makeStore()
+        let fiber = try store.createHabit(name: "Fiber", now: date(8, 1))
+        // Dec 8 done, Dec 9 missed.
+        try store.recordCompletion(of: fiber, slot: .primary, at: date(8, 9))
+
+        let status = try habit(store.todayStatus(at: date(10), workDays: WorkDays.standard), "Fiber")
+        #expect(status.streak == 0)
+        #expect(status.thirtyDayPercentage == 0.5)
+        #expect(status.streakLine == "No streak yet · 50% of last 30 days")
+        #expect(status.shortStreak == nil)
+    }
+
+    @Test func aTimesPerWeekHabitCountsItsStreakInWeeks() throws {
+        let store = try makeStore()
+        let workout = try store.createHabit(name: "Workout", schedule: .timesPerWeek(2), now: date(1, 1))
+        // Last week (Nov 29 to Dec 5) met the target; this week has one so far.
+        for day in [1, 3, 7] {
+            try store.recordCompletion(of: workout, slot: .primary, at: date(day, 18))
+        }
+
+        let status = try habit(store.todayStatus(at: date(10), workDays: WorkDays.standard), "Workout")
+        #expect(status.streak == 1)
+        #expect(status.week == WeekCount(done: 1, target: 2))
+        #expect(status.thirtyDayPercentage == 1)
+        #expect(status.streakLine == "1-week streak · 100% of last 30 days")
+        // The free-day row keeps the week count rather than the streak.
+        #expect(status.shortStreak == "1/2 wk")
+    }
+
+    @Test func aDayOverriddenToFreeDoesNotBreakAHabitThatSkipsFreeDays() throws {
+        let store = try makeStore()
+        let vitamins = try store.createHabit(name: "Vitamins", skipOnFreeDays: true, now: date(7, 1))
+        // Dec 7 and 8 done; Dec 9 was switched to a free day and skipped.
+        try store.recordCompletion(of: vitamins, slot: .primary, at: date(7, 9))
+        try store.recordCompletion(of: vitamins, slot: .primary, at: date(8, 9))
+        try store.setDayType(.free, for: "2026-12-09")
+
+        let status = try habit(store.todayStatus(at: date(10), workDays: WorkDays.standard), "Vitamins")
+        #expect(status.streak == 2)
+        #expect(status.thirtyDayPercentage == 1)
+    }
 }
