@@ -14,6 +14,16 @@ nonisolated struct DailyScore: Equatable, Sendable {
     var fraction: Double? { due == 0 ? nil : Double(done) / Double(due) }
 }
 
+/// How one day went for one habit, as a heatmap cell shows it.
+nonisolated enum DayMark: Equatable, Sendable {
+    /// Checked off.
+    case done
+    /// Due, and the day ended without a check-off.
+    case missed
+    /// Not due, before the habit's history starts, or today still open.
+    case notDue
+}
+
 /// Streaks, freezes, 30-day percentages and daily scores, derived from
 /// completion records as of `date`. Nothing here is stored.
 ///
@@ -173,6 +183,47 @@ nonisolated struct HabitStats {
             calendar: calendar
         )
         return DailyScore(done: due.filter { isDone($0, on: day) }.count, due: due.count)
+    }
+
+    // MARK: Heatmap
+
+    /// How each of the 28 days ending on `date` went for `habit`, oldest
+    /// first, so the last mark is today's.
+    ///
+    /// A day checked off is `done`, whether or not it was due. A day the
+    /// habit was due and not checked off is `missed`, including a day a
+    /// freeze covered. Everything else is `notDue`: days the habit is not
+    /// scheduled, free days for a habit that skips them, days before its
+    /// history starts, and today until it is checked off.
+    ///
+    /// A times-per-week habit is due on a day until its week's target was met
+    /// on earlier days of that week.
+    func lastFourWeeks(for habit: Habit) -> [DayMark] {
+        let today = calendar.startOfDay(for: date)
+        let start = startDay(of: habit)
+        return (0..<28).reversed().map { offset in
+            guard let day = calendar.date(byAdding: .day, value: -offset, to: today) else { return .notDue }
+            if isDone(habit, on: day) { return .done }
+            if day < start || day == today { return .notDue }
+            // Only the days before this one count toward its week's target;
+            // `DaySchedule` would also count later days of a past week.
+            let key = DayKey.string(for: day, calendar: calendar)
+            let due = DaySchedule.dueHabits(
+                [habit],
+                on: day,
+                dayType: dayType(day),
+                weekCompletions: completions.filter { $0.day < key },
+                calendar: calendar
+            )
+            return due.isEmpty ? .notDue : .missed
+        }
+    }
+
+    /// The distinct days in the week containing `date` that `habit` was
+    /// checked off, today included.
+    func daysDoneThisWeek(for habit: Habit) -> Int {
+        guard let week = calendar.dateInterval(of: .weekOfYear, for: date) else { return 0 }
+        return daysDone(habit, in: week)
     }
 
     // MARK: Replay

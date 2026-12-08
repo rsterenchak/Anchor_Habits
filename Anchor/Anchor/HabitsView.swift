@@ -1,0 +1,326 @@
+//
+//  HabitsView.swift
+//  Anchor
+//
+//  The Habits tab from docs/mockups/habits-screen.html: the header with the
+//  active count, the banked freezes and "New habit", then one card per
+//  habit, due today or not. Tapping a card opens the habit editor.
+//
+
+import SwiftUI
+import WidgetKit
+
+/// One habit's card, copied out of the store.
+struct HabitCard: Equatable {
+    let id: UUID
+    let name: String
+    /// The schedule and anchor, such as "Daily · before shower".
+    let scheduleLine: String
+    /// The streak and 30-day percentage, such as "3d streak · 60%".
+    let streakLine: String
+    /// The last 28 days, oldest first, from `HabitStats.lastFourWeeks(for:)`.
+    let marks: [DayMark]
+    let isDueToday: Bool
+    let isDoneToday: Bool
+
+    /// The line under a habit's name: how often, then its anchor, then
+    /// "log only" for a habit with no reminders, joined by " · ".
+    static func scheduleLine(for habit: Habit, calendar: Calendar = .current) -> String {
+        var parts: [String] = []
+        switch habit.schedule {
+        case .daily:
+            parts.append("Daily")
+        case .weekdays(let days):
+            let symbols = calendar.shortWeekdaySymbols
+            // In the calendar's week order, so a Monday-first locale starts on Monday.
+            let ordered = (0..<7).map { (calendar.firstWeekday - 1 + $0) % 7 + 1 }.filter(days.contains)
+            parts.append(ordered.isEmpty ? "No days" : ordered.map { symbols[$0 - 1] }.joined(separator: ", "))
+        case .timesPerWeek(let target):
+            parts.append(target == 1 ? "Once a week" : "\(target) times a week")
+        }
+        if let anchor = habit.anchor?.name {
+            parts.append("\(anchor.prefix(1).lowercased())\(anchor.dropFirst())")
+        }
+        if habit.reminderLevel == .logOnly {
+            parts.append("log only")
+        }
+        return parts.joined(separator: " · ")
+    }
+
+    /// "142d streak · 98%", or "3 wk streak · 2 of 4" for a times-per-week
+    /// habit. "No streak yet" stands in for a zero streak, and a habit with
+    /// no history leaves the percentage off.
+    static func streakLine(for habit: Habit, stats: HabitStats) -> String {
+        let streak = stats.streak(for: habit)
+        if case .timesPerWeek(let target) = habit.schedule {
+            let streakText = streak == 0 ? "No streak yet" : "\(streak) wk streak"
+            return "\(streakText) · \(stats.daysDoneThisWeek(for: habit)) of \(target)"
+        }
+        let streakText = streak == 0 ? "No streak yet" : "\(streak)d streak"
+        guard let percentage = stats.thirtyDayPercentage(for: habit) else { return streakText }
+        return "\(streakText) · \(Int((percentage * 100).rounded()))%"
+    }
+}
+
+struct HabitsView: View {
+    let store: AnchorStore
+    /// Today's `DayKey`, so the screen reads again when the day changes.
+    let day: String
+
+    @State private var cards: [HabitCard] = []
+    @State private var bankedFreezes = 0
+    @State private var hasLoaded = false
+    @State private var errorMessage: String?
+    @State private var editing: EditorTarget?
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 0) {
+                header
+                VStack(alignment: .leading, spacing: 10) {
+                    ForEach(cards, id: \.id) { card in
+                        HabitCardView(card: card) {
+                            editing = .habit(card.id)
+                        } toggle: {
+                            toggle(card)
+                        }
+                    }
+                    if hasLoaded && cards.isEmpty {
+                        Text("No habits yet.")
+                            .font(.system(size: 15))
+                            .foregroundStyle(AppColor.secondary)
+                        Button("Add sample habits") {
+                            write { try store.addSampleHabits() }
+                        }
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundStyle(AppColor.accent)
+                    }
+                    if let errorMessage {
+                        Text(errorMessage)
+                            .font(.system(size: 13))
+                            .foregroundStyle(AppColor.secondary)
+                    }
+                }
+                .padding(.horizontal, 20)
+                .padding(.bottom, 20)
+            }
+        }
+        .background(AppColor.background)
+        .foregroundStyle(AppColor.text)
+        .task(id: day) { load() }
+        // The Today tab and the widget can check habits off; read again on return.
+        .onAppear { load() }
+        .sheet(item: $editing) { target in
+            HabitEditorView(store: store, habitID: target.habitID, onChange: load)
+        }
+    }
+
+    private var header: some View {
+        HStack(alignment: .bottom) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Habits")
+                    .font(.system(size: 28, weight: .bold))
+                Text("\(cards.count) active · \(bankedFreezes) \(bankedFreezes == 1 ? "freeze" : "freezes") banked")
+                    .font(.system(size: 13))
+                    .foregroundStyle(AppColor.secondary)
+            }
+            Spacer()
+            Button("New habit") { editing = .new }
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(AppColor.text)
+                .padding(.horizontal, 14)
+                .frame(height: 44)
+                .overlay(Capsule().stroke(AppColor.border, lineWidth: 1))
+        }
+        .padding(.horizontal, 20)
+        .padding(.top, 16)
+        .padding(.bottom, 14)
+    }
+
+    private func load() {
+        do {
+            let now = Date.now
+            let today = DayKey.string(for: now, calendar: store.calendar)
+            let stats = try store.habitStats(at: now)
+            let doneToday = Set(try store.completions(on: today).compactMap { $0.habit?.id })
+            let dueToday = Set(try store.todayStatus(at: now).habits.map(\.id))
+            cards = try store.habits().map { habit in
+                HabitCard(
+                    id: habit.id,
+                    name: habit.name,
+                    scheduleLine: HabitCard.scheduleLine(for: habit, calendar: store.calendar),
+                    streakLine: HabitCard.streakLine(for: habit, stats: stats),
+                    marks: stats.lastFourWeeks(for: habit),
+                    isDueToday: dueToday.contains(habit.id),
+                    isDoneToday: doneToday.contains(habit.id)
+                )
+            }
+            bankedFreezes = stats.bankedFreezes
+            errorMessage = nil
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+        hasLoaded = true
+    }
+
+    /// Checks the habit off for today, or unchecks it if it is already done.
+    private func toggle(_ card: HabitCard) {
+        write {
+            let now = Date.now
+            if !card.isDoneToday {
+                try store.checkOff(habitID: card.id, at: now)
+            } else if let stored = try store.habits().first(where: { $0.id == card.id }),
+                      let completion = try store.liveCompletion(of: stored, on: DayKey.string(for: now, calendar: store.calendar)) {
+                try store.undo(completion, now: now)
+            }
+        }
+    }
+
+    /// Runs a store write, reads the cards again, then reloads the widget so
+    /// it follows.
+    private func write(_ change: () throws -> Void) {
+        do {
+            try change()
+            errorMessage = nil
+            WidgetCenter.shared.reloadAllTimelines()
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+        load()
+    }
+}
+
+/// What the habit editor sheet is open on.
+private enum EditorTarget: Identifiable {
+    case new
+    case habit(UUID)
+
+    var id: String {
+        switch self {
+        case .new: "new"
+        case .habit(let id): id.uuidString
+        }
+    }
+
+    var habitID: UUID? {
+        switch self {
+        case .new: nil
+        case .habit(let id): id
+        }
+    }
+}
+
+/// The colour of a missed heatmap cell.
+private let missedCell = Color(red: 0x2a / 255, green: 0x31 / 255, blue: 0x38 / 255)
+
+/// One habit: name, schedule line and streak line, the four-week heatmap and
+/// today's check-off circle. Tapping anywhere but the circle opens the editor.
+private struct HabitCardView: View {
+    let card: HabitCard
+    let open: () -> Void
+    let toggle: () -> Void
+
+    var body: some View {
+        HStack(spacing: 12) {
+            Button(action: open) {
+                HStack(spacing: 12) {
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(card.name)
+                            .font(.system(size: 15, weight: .semibold))
+                        Text(card.scheduleLine)
+                            .font(.system(size: 12))
+                            .foregroundStyle(AppColor.secondary)
+                        Text(card.streakLine)
+                            .font(.system(size: 12, weight: .bold))
+                            .foregroundStyle(AppColor.accent)
+                    }
+                    .lineLimit(1)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    Heatmap(marks: card.marks)
+                        .accessibilityLabel("\(card.name), last 4 weeks")
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityHint("Opens the habit editor")
+            CheckCircle(isDone: card.isDoneToday, isEnabled: card.isDueToday || card.isDoneToday, name: card.name, action: toggle)
+        }
+        .padding(.leading, 14)
+        .padding([.vertical, .trailing], 12)
+        .frame(minHeight: 96)
+        .background(AppColor.card, in: RoundedRectangle(cornerRadius: 18))
+    }
+}
+
+/// Seven columns by four rows, oldest day first. Done is green, missed is a
+/// filled grey cell, and not due is an outline only, so the three read apart
+/// without relying on colour.
+private struct Heatmap: View {
+    let marks: [DayMark]
+
+    var body: some View {
+        Grid(horizontalSpacing: 3, verticalSpacing: 3) {
+            ForEach(0..<4, id: \.self) { row in
+                GridRow {
+                    ForEach(0..<7, id: \.self) { column in
+                        cell(at: row * 7 + column)
+                    }
+                }
+            }
+        }
+        .frame(width: 88)
+        .accessibilityElement(children: .ignore)
+        .accessibilityValue("\(marks.filter { $0 == .done }.count) days done, \(marks.filter { $0 == .missed }.count) missed")
+    }
+
+    @ViewBuilder
+    private func cell(at index: Int) -> some View {
+        let shape = RoundedRectangle(cornerRadius: 2)
+        switch index < marks.count ? marks[index] : .notDue {
+        case .done:
+            shape.fill(AppColor.accent).frame(height: 10)
+        case .missed:
+            shape.fill(missedCell).frame(height: 10)
+        case .notDue:
+            shape.strokeBorder(missedCell, lineWidth: 1).frame(height: 10)
+        }
+    }
+}
+
+/// Today's 44-point check-off circle. Disabled, and dimmed, when the habit
+/// is not due today.
+private struct CheckCircle: View {
+    let isDone: Bool
+    let isEnabled: Bool
+    let name: String
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            ZStack {
+                Circle()
+                    .strokeBorder(isDone ? AppColor.accent : AppColor.secondary, lineWidth: 2)
+                    .background(Circle().fill(isDone ? AppColor.accent : .clear))
+                if isDone {
+                    Image(systemName: "checkmark")
+                        .font(.system(size: 18, weight: .heavy))
+                        .foregroundStyle(AppColor.card)
+                }
+            }
+            .frame(width: 44, height: 44)
+        }
+        .buttonStyle(.plain)
+        .disabled(!isEnabled)
+        .opacity(isEnabled ? 1 : 0.3)
+        .accessibilityLabel("Mark \(name) done")
+        .accessibilityAddTraits(isDone ? .isSelected : [])
+        .accessibilityHint(isEnabled ? "" : "Not due today")
+    }
+}
+
+#Preview {
+    let store = AnchorStore(container: try! AnchorPersistence.makeContainer(inMemory: true))
+    try! store.addSampleHabits()
+    return HabitsView(store: store, day: DayKey.string(for: .now))
+        .preferredColorScheme(.dark)
+}
