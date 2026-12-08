@@ -42,7 +42,7 @@
   - File: `Anchor/Anchor/ContentView.swift`, `Anchor/Shared/AnchorStore.swift`, `Anchor/Shared/TodayStatus.swift`, `Anchor/AnchorWidget/WidgetIntents.swift`, `Anchor/AnchorTests/AnchorStoreTests.swift`, `Anchor/AnchorTests/TodayStatusTests.swift`
   <!-- id: ad033895-5a59-4222-9876-10184ff71094 -->
 
-- [ ] **[MEDIUM]** Derive each habit's streak, 30-day percentage and the daily score from completion records
+- [x] **[MEDIUM]** Derive each habit's streak, 30-day percentage and the daily score from completion records — Completed: 2026-12-08
   - Type: feature
   - Description: Add a nonisolated `HabitStats` in Anchor/Shared/HabitStats.swift that takes habits, completions, a date, a calendar and a closure giving each day's `DayType`, and computes nothing stored. Streak counts consecutive due days checked off back from the date (today still open does not break it; days a habit is not scheduled, and free days for skip-on-free-days habits, are skipped rather than counted as misses); a times-per-week habit's streak counts consecutive weeks that met the target, with the current week counting only once met. The 30-day percentage is due days done over due days in the last 30 days, and never drops to zero because one day was missed; the daily score is done over due for one day. Undone (soft-deleted) completions are ignored. Cover each rule with Swift Testing tests.
   - Implementation notes: Freezes are not part of this item; they wait on the open question about how freezes are banked and spent. For a times-per-week habit the 30-day percentage is an assumption to confirm in review: check-offs in the window over the target times 30/7, capped at 100%.
