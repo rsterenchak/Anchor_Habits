@@ -95,8 +95,9 @@ extension AnchorStore {
             weekDays[id, default: []].insert(completion.day)
         }
 
+        // Every habit, not only today's, since they share one freeze pool.
         let stats = HabitStats(
-            habits: due,
+            habits: try habits(),
             completions: try liveCompletions(),
             date: date,
             calendar: calendar,

@@ -55,7 +55,7 @@ This brief covers the first phase only: the iOS app, its widget and its notifica
 - The widget's undo history covers today only and resets at midnight.
 - The small widget has no undo or day-type switch; it follows the day type set by the medium widget or the app.
 - Skip on free days is off by default. When on, a free day neither counts against that habit's streak nor shows the habit.
-- The numbers in the mockups (streaks, percentages, reminder times, freeze counts) are sample values, not requirements. Freezes are earned at one per seven completed days to start; that rate is expected to be tuned after real use.
+- The numbers in the mockups (streaks, percentages, reminder times, freeze counts) are sample values, not requirements. Freezes come from one pool shared by every every-day and certain-days habit, holding at most 3. The pool gains a freeze each time one of those habits' streaks reaches a multiple of 7. When a day ends with such a habit due and not done, a banked freeze is spent on it, in the order the habits are listed for that day; the frozen day keeps the streak unbroken without adding to it, and still counts as missed in the 30-day percentage. With the pool empty the streak breaks. Times-per-week habits neither earn nor use freezes. Freezes are derived by replaying the completion records, never stored. The rate is expected to be tuned after real use.
 
 ## Out of scope
 

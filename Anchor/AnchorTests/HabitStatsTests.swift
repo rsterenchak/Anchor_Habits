@@ -105,13 +105,14 @@ struct HabitStatsTests {
 
     @Test func undoneCompletionsDoNotCount() throws {
         let store = try makeStore()
-        let fiber = try store.createHabit(name: "Fiber", now: date(1))
-        let done = try checkOff(store, fiber, 1...9)
+        // Started Dec 4 so the streak stays short of earning a freeze.
+        let fiber = try store.createHabit(name: "Fiber", now: date(4))
+        let done = try checkOff(store, fiber, 4...9)
         try store.undo(try #require(done.last))
 
         let stats = try stats(store, done, at: date(10))
         #expect(stats.streak(for: fiber) == 0)
-        #expect(stats.thirtyDayPercentage(for: fiber) == 8.0 / 9.0)
+        #expect(stats.thirtyDayPercentage(for: fiber) == 5.0 / 6.0)
     }
 
     @Test func timesPerWeekStreakCountsWeeksThatMetTheTarget() throws {
@@ -134,6 +135,101 @@ struct HabitStatsTests {
         // A week that fell short ends the streak.
         #expect(try stats(store, done, at: date(17)).streak(for: workout) == 3)
         #expect(try stats(store, done, at: date(20)).streak(for: workout) == 0)
+    }
+
+    // MARK: Freezes
+
+    @Test func aStreakEarnsAFreezeAtEachMultipleOfSeven() throws {
+        let store = try makeStore()
+        let fiber = try store.createHabit(name: "Fiber", now: date(1))
+        var done = try checkOff(store, fiber, 1...6)
+
+        #expect(try stats(store, done, at: date(6)).bankedFreezes == 0)
+
+        // Today's check-off earns its freeze before the day ends.
+        done += try checkOff(store, fiber, [7])
+        #expect(try stats(store, done, at: date(7)).bankedFreezes == 1)
+
+        done += try checkOff(store, fiber, 8...14)
+        let stats = try stats(store, done, at: date(15))
+        #expect(stats.bankedFreezes == 2)
+        #expect(stats.streak(for: fiber) == 14)
+    }
+
+    @Test func aFreezeCoversAMissWithoutAddingToTheStreak() throws {
+        let store = try makeStore()
+        let fiber = try store.createHabit(name: "Fiber", now: date(1))
+        // Seven days earn a freeze, Dec 8 is missed, Dec 9 and 10 done.
+        let done = try checkOff(store, fiber, 1...7) + checkOff(store, fiber, 9...10)
+
+        let stats = try stats(store, done, at: date(11))
+        #expect(stats.streak(for: fiber) == 9)
+        #expect(stats.bankedFreezes == 0)
+        // The frozen day still counts as missed.
+        #expect(stats.thirtyDayPercentage(for: fiber) == 9.0 / 10.0)
+    }
+
+    @Test func thePoolHoldsAtMostThree() throws {
+        let store = try makeStore()
+        let fiber = try store.createHabit(name: "Fiber", now: date(1, month: 11))
+        // 28 days in a row reach four multiples of seven.
+        let done = try checkOff(store, fiber, 1...28, month: 11)
+
+        let stats = try stats(store, done, at: date(29, month: 11))
+        #expect(stats.streak(for: fiber) == 28)
+        #expect(stats.bankedFreezes == HabitStats.maxFreezes)
+        #expect(HabitStats.maxFreezes == 3)
+    }
+
+    @Test func freezesAreSharedAndSpentInDueOrder() throws {
+        let store = try makeStore()
+        let coffee = try store.createAnchor(name: "With coffee", sortOrder: 0)
+        let sleep = try store.createAnchor(name: "Before sleep", sortOrder: 1)
+        // Fiber earns the only freeze. Vitamins is created later but its
+        // anchor comes first, so it is first in line on Dec 8.
+        let fiber = try store.createHabit(name: "Fiber", anchor: sleep, now: date(1))
+        let vitamins = try store.createHabit(name: "Vitamins", anchor: coffee, now: date(7))
+        let done = try checkOff(store, fiber, 1...7) + checkOff(store, vitamins, [7])
+            // Both missed Dec 8, both done Dec 9.
+            + checkOff(store, fiber, [9]) + checkOff(store, vitamins, [9])
+
+        let stats = try stats(store, done, at: date(10))
+        #expect(stats.streak(for: vitamins) == 2)
+        #expect(stats.streak(for: fiber) == 1)
+        #expect(stats.bankedFreezes == 0)
+    }
+
+    @Test func aMissWithAnEmptyPoolBreaksTheStreak() throws {
+        let store = try makeStore()
+        let fiber = try store.createHabit(name: "Fiber", now: date(1))
+        // Six days, one short of a freeze, then Dec 7 missed.
+        let done = try checkOff(store, fiber, 1...6) + checkOff(store, fiber, [8])
+
+        let stats = try stats(store, done, at: date(9))
+        #expect(stats.streak(for: fiber) == 1)
+        #expect(stats.bankedFreezes == 0)
+    }
+
+    @Test func timesPerWeekHabitsNeitherEarnNorUseFreezes() throws {
+        let store = try makeStore()
+        // Every day for three weeks, Nov 15 to Dec 5.
+        let walk = try store.createHabit(name: "Walk", schedule: .timesPerWeek(1), now: date(15, month: 11))
+        // Done Nov 16, then the weeks of Nov 22 and Nov 29 missed.
+        let workout = try store.createHabit(name: "Workout", schedule: .timesPerWeek(1), now: date(15, month: 11))
+        let walks = try checkOff(store, walk, 15...30, month: 11) + checkOff(store, walk, 1...5)
+        let workouts = try checkOff(store, workout, [16], month: 11)
+
+        let alone = try stats(store, walks + workouts, at: date(10))
+        #expect(alone.streak(for: walk) == 3)
+        #expect(alone.bankedFreezes == 0)
+
+        // Fiber banks two freezes from Nov 22 on; Workout's missed weeks spend none.
+        let fiber = try store.createHabit(name: "Fiber", now: date(22, month: 11))
+        let fibers = try checkOff(store, fiber, 22...30, month: 11) + checkOff(store, fiber, 1...9)
+        let shared = try stats(store, walks + workouts + fibers, at: date(10))
+        #expect(shared.streak(for: workout) == 0)
+        #expect(shared.streak(for: fiber) == 18)
+        #expect(shared.bankedFreezes == 2)
     }
 
     // MARK: 30-day percentage
