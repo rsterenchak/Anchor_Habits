@@ -78,3 +78,9 @@
   - Description: On the medium free-day face, "External rotations" is truncated to "External rotati…" because the short streak shares the row. Let the name shrink to 85% of its size before truncating, and hide the row's short streak when the full name still does not fit. Keep the times-per-week count visible, since that is the only place it shows.
   - File: `Anchor/AnchorWidget/AnchorWidget.swift`
   <!-- id: ade6dde9-1b40-4094-b97e-7346ba9e9583 -->
+
+- [ ] **[MEDIUM]** Build the Habits screen from the mockup
+  - Type: feature
+  - Description: Replace the plain list on the Habits tab with the screen in docs/mockups/habits-screen.html: a "Habits" header with the active count, the banked freezes and a "New habit" button, then one card per habit, including habits not due today. Each card shows the name, a schedule and anchor line, the streak and 30-day percentage, a four-week heatmap with the oldest day first, and a check-off circle for today that is disabled when the habit is not due. Tapping a card opens the existing editor. Add a HabitStats function that returns done, missed or not due for each of a habit's last 28 days, with tests.
+  - File: `Anchor/Anchor/HabitsView.swift`, `Anchor/Anchor/ContentView.swift`, `Anchor/Shared/HabitStats.swift`, `Anchor/AnchorTests/HabitStatsTests.swift`, `docs/mockups/habits-screen.html`
+  <!-- id: b4ea4267-670d-482a-a398-d2753d11a284 -->
