@@ -48,3 +48,9 @@
   - Implementation notes: Freezes are not part of this item; they wait on the open question about how freezes are banked and spent. For a times-per-week habit the 30-day percentage is an assumption to confirm in review: check-offs in the window over the target times 30/7, capped at 100%.
   - File: `Anchor/Shared/HabitStats.swift`, `Anchor/AnchorTests/HabitStatsTests.swift`
   <!-- id: 04231180-cad4-489c-94af-8603df813ebf -->
+
+- [ ] **[MEDIUM]** Show each habit's streak and 30-day percentage on the widget
+  - Type: feature
+  - Description: The widget faces left out the streak line because there was no data source, and HabitStats now provides one. Add each due habit's streak and 30-day percentage to AnchorStore.todayStatus, and show them as in docs/mockups/widget.html: on the routine medium face, a line under the habit name reading like "3-day streak · 60% of last 30 days", and on the free-day medium face, the short streak such as "3d" at the right of each row. For a times-per-week habit use weeks ("3-week streak") and keep the existing "2/4 wk" count. When the streak is zero show "No streak yet", and omit the percentage when there is no history. Cover the new status fields with tests.
+  - File: `Anchor/Shared/TodayStatus.swift`, `Anchor/AnchorWidget/AnchorWidget.swift`, `Anchor/AnchorTests/TodayStatusTests.swift`, `docs/mockups/widget.html`
+  <!-- id: 0c95f69e-f815-4400-b803-1cd2bb3ffc4c -->
