@@ -72,3 +72,9 @@
   - Description: Replace the plain list in ContentView with a three-tab app: Today, Stats and Habits, with the icons and graphite colours in docs/mockups/today-screen.html, dark regardless of the system setting. Build the Today tab from that mockup: weekday and date header with a day-type button that switches today between routine and free, a score card with "N of M done today", the segment bar and the banked freeze count, then today's due habits as rows with a check-off circle, name, anchor line and streak. Group rows by reminder time into Morning, Afternoon and Evening, with "Any time" for habits that have none, and show "again <second-chance anchor>" or "Open until <time>" on the anchor line where they apply. Until their own screens exist, put the current plain "All habits" list and "New habit" button on the Habits tab and a one-line placeholder on the Stats tab, and open the app on Today.
   - File: `Anchor/Anchor/ContentView.swift`, `Anchor/Anchor/TodayView.swift`, `Anchor/Shared/TodayStatus.swift`, `Anchor/AnchorTests/TodayStatusTests.swift`, `docs/mockups/today-screen.html`
   <!-- id: e0fe2b3f-0c7a-4166-8d5a-617afd9f4494 -->
+
+- [ ] **[LOW]** Stop long habit names being cut off on the free-day widget
+  - Type: bug
+  - Description: On the medium free-day face, "External rotations" is truncated to "External rotati…" because the short streak shares the row. Let the name shrink to 85% of its size before truncating, and hide the row's short streak when the full name still does not fit. Keep the times-per-week count visible, since that is the only place it shows.
+  - File: `Anchor/AnchorWidget/AnchorWidget.swift`
+  <!-- id: ade6dde9-1b40-4094-b97e-7346ba9e9583 -->
