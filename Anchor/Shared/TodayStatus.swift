@@ -41,11 +41,11 @@ nonisolated struct TodayStatus: Equatable, Sendable {
 extension AnchorStore {
     /// Today's day type, due habits and undo target, for the day `date` falls on.
     ///
-    /// The day type comes from that day's `DayOverride`; a day with no
-    /// override is a routine day.
-    func todayStatus(at date: Date = .now) throws -> TodayStatus {
+    /// The day type comes from `dayType(on:workDays:)`: that day's
+    /// `DayOverride`, otherwise whether it is one of `workDays`.
+    func todayStatus(at date: Date = .now, workDays: Set<Int> = WorkDays.current()) throws -> TodayStatus {
         let today = DayKey.string(for: date, calendar: calendar)
-        let dayType = try dayOverride(for: today)?.dayType ?? .routine
+        let dayType = try dayType(on: date, workDays: workDays)
         let todayCompletions = try completions(on: today)
         let weekCompletions = try weekDayKeys(of: date).flatMap { try completions(on: $0) }
 
