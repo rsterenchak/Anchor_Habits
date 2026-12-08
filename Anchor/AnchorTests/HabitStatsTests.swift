@@ -1,0 +1,218 @@
+//
+//  HabitStatsTests.swift
+//  AnchorTests
+//
+
+import Foundation
+import Testing
+@testable import Anchor
+
+@MainActor
+struct HabitStatsTests {
+    let calendar: Calendar = {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(identifier: "America/New_York")!
+        // Weeks run Sunday to Saturday: Dec 6 to Dec 12, 2026.
+        calendar.firstWeekday = 1
+        return calendar
+    }()
+
+    func makeStore() throws -> AnchorStore {
+        AnchorStore(
+            container: try AnchorPersistence.makeContainer(inMemory: true),
+            ownerID: UUID(),
+            calendar: calendar
+        )
+    }
+
+    /// A time on a day of 2026. Dec 10 is a Thursday.
+    func date(_ day: Int, month: Int = 12, hour: Int = 12) -> Date {
+        calendar.date(from: DateComponents(year: 2026, month: month, day: day, hour: hour))!
+    }
+
+    /// Checks `habit` off on each day of `days` in `month`, and returns the completions.
+    func checkOff(
+        _ store: AnchorStore,
+        _ habit: Habit,
+        _ days: some Sequence<Int>,
+        month: Int = 12
+    ) throws -> [Completion] {
+        try days.map { try store.recordCompletion(of: habit, slot: .primary, at: date($0, month: month, hour: 9)) }
+    }
+
+    /// Every day a routine day.
+    func stats(
+        _ store: AnchorStore,
+        _ completions: [Completion],
+        at date: Date,
+        dayType: @escaping (Date) -> DayType = { _ in .routine }
+    ) throws -> HabitStats {
+        HabitStats(
+            habits: try store.habits(),
+            completions: completions,
+            date: date,
+            calendar: calendar,
+            dayType: dayType
+        )
+    }
+
+    /// Saturdays and Sundays free, other days routine.
+    var weekendsFree: (Date) -> DayType {
+        let calendar = calendar
+        return { [1, 7].contains(calendar.component(.weekday, from: $0)) ? .free : .routine }
+    }
+
+    // MARK: Streak
+
+    @Test func streakCountsDueDaysBackAndAnOpenTodayDoesNotBreakIt() throws {
+        let store = try makeStore()
+        let fiber = try store.createHabit(name: "Fiber", now: date(1))
+        // Dec 6 missed, Dec 7 to 9 done.
+        var done = try checkOff(store, fiber, 1...5) + checkOff(store, fiber, 7...9)
+
+        #expect(try stats(store, done, at: date(10)).streak(for: fiber) == 3)
+
+        done += try checkOff(store, fiber, [10])
+        #expect(try stats(store, done, at: date(10)).streak(for: fiber) == 4)
+
+        // Tomorrow, with nothing done yet, still counts through today.
+        #expect(try stats(store, done, at: date(11)).streak(for: fiber) == 4)
+        // The day after that, tomorrow was missed.
+        #expect(try stats(store, done, at: date(12)).streak(for: fiber) == 0)
+    }
+
+    @Test func streakPassesOverDaysTheHabitIsNotScheduled() throws {
+        let store = try makeStore()
+        // Monday, Wednesday, Friday, from Monday Nov 30, which was missed.
+        let workout = try store.createHabit(name: "Workout", schedule: .weekdays([2, 4, 6]), now: date(30, month: 11))
+        let done = try checkOff(store, workout, [2, 4, 7, 9])
+
+        #expect(try stats(store, done, at: date(10)).streak(for: workout) == 4)
+    }
+
+    @Test func streakPassesOverFreeDaysOnlyForHabitsThatSkipThem() throws {
+        let store = try makeStore()
+        let vitamins = try store.createHabit(name: "Vitamins", skipOnFreeDays: true, now: date(1))
+        let fiber = try store.createHabit(name: "Fiber", now: date(1))
+        // Thursday Dec 3 to Wednesday Dec 9, skipping the weekend of Dec 5 and 6.
+        let days = [3, 4, 7, 8, 9]
+        let done = try checkOff(store, vitamins, days) + checkOff(store, fiber, days)
+
+        let stats = try stats(store, done, at: date(10), dayType: weekendsFree)
+        #expect(stats.streak(for: vitamins) == 5)
+        #expect(stats.streak(for: fiber) == 3)
+    }
+
+    @Test func undoneCompletionsDoNotCount() throws {
+        let store = try makeStore()
+        let fiber = try store.createHabit(name: "Fiber", now: date(1))
+        let done = try checkOff(store, fiber, 1...9)
+        try store.undo(try #require(done.last))
+
+        let stats = try stats(store, done, at: date(10))
+        #expect(stats.streak(for: fiber) == 0)
+        #expect(stats.thirtyDayPercentage(for: fiber) == 8.0 / 9.0)
+    }
+
+    @Test func timesPerWeekStreakCountsWeeksThatMetTheTarget() throws {
+        let store = try makeStore()
+        let workout = try store.createHabit(name: "Workout", schedule: .timesPerWeek(2), now: date(15, month: 11))
+        // Nov 15 to 21: once, short. Nov 22 to 28: twice. Nov 29 to Dec 5: three times.
+        var done = try checkOff(store, workout, [16], month: 11)
+            + checkOff(store, workout, [23, 26], month: 11)
+            + checkOff(store, workout, [29, 30], month: 11)
+            + checkOff(store, workout, [3])
+            // This week, once so far.
+            + checkOff(store, workout, [7])
+
+        // The current week has not met its target, so it neither counts nor breaks.
+        #expect(try stats(store, done, at: date(10)).streak(for: workout) == 2)
+
+        done += try checkOff(store, workout, [9])
+        #expect(try stats(store, done, at: date(10)).streak(for: workout) == 3)
+
+        // A week that fell short ends the streak.
+        #expect(try stats(store, done, at: date(17)).streak(for: workout) == 3)
+        #expect(try stats(store, done, at: date(20)).streak(for: workout) == 0)
+    }
+
+    // MARK: 30-day percentage
+
+    @Test func thirtyDayPercentageIsDueDaysDoneOverDueDays() throws {
+        let store = try makeStore()
+        let fiber = try store.createHabit(name: "Fiber", now: date(1, month: 10))
+        // The 30 days ending Dec 10 start Nov 11. Everything before Dec 9 is done.
+        var done = try checkOff(store, fiber, 1...30, month: 11) + checkOff(store, fiber, 1...8)
+
+        // One missed day does not sink it. An open today is left out.
+        #expect(try stats(store, done, at: date(10)).thirtyDayPercentage(for: fiber) == 28.0 / 29.0)
+
+        done += try checkOff(store, fiber, [10])
+        #expect(try stats(store, done, at: date(10)).thirtyDayPercentage(for: fiber) == 29.0 / 30.0)
+    }
+
+    @Test func thirtyDayPercentageSkipsDaysNotDue() throws {
+        let store = try makeStore()
+        let vitamins = try store.createHabit(name: "Vitamins", skipOnFreeDays: true, now: date(1, month: 10))
+        // Every weekday from Nov 11 to Dec 10, the weekend days missed.
+        let weekdays = (11...30).map { date($0, month: 11) } + (1...10).map { date($0) }
+        let done = try weekdays
+            .filter { weekendsFree($0) != .free }
+            .map { try store.recordCompletion(of: vitamins, slot: .primary, at: $0) }
+
+        #expect(try stats(store, done, at: date(10), dayType: weekendsFree).thirtyDayPercentage(for: vitamins) == 1)
+        #expect(try stats(store, done, at: date(10)).thirtyDayPercentage(for: vitamins) == 22.0 / 30.0)
+    }
+
+    @Test func thirtyDayPercentageStartsWhenTheHabitDoes() throws {
+        let store = try makeStore()
+        let fiber = try store.createHabit(name: "Fiber", now: date(8))
+        let done = try checkOff(store, fiber, [8])
+
+        #expect(try stats(store, done, at: date(10)).thirtyDayPercentage(for: fiber) == 1.0 / 2.0)
+
+        // Created today and not done yet: nothing has been due.
+        let new = try store.createHabit(name: "New", now: date(10, hour: 8))
+        #expect(try stats(store, done, at: date(10)).thirtyDayPercentage(for: new) == nil)
+    }
+
+    @Test func timesPerWeekPercentageIsDaysDoneOverTheSpreadTarget() throws {
+        let store = try makeStore()
+        let workout = try store.createHabit(name: "Workout", schedule: .timesPerWeek(3), now: date(1, month: 10))
+        // Nine days in the 30 days from Nov 11 to Dec 10, against 3 × 30 / 7.
+        let some = try checkOff(store, workout, [12, 14, 17, 20, 24, 27], month: 11) + checkOff(store, workout, [2, 5, 9])
+        let percentage = try #require(try stats(store, some, at: date(10)).thirtyDayPercentage(for: workout))
+        #expect(abs(percentage - 0.7) < 1e-9)
+
+        // Doing more than the target caps at 100%.
+        let more = try some + checkOff(store, workout, [1, 3, 4, 6, 7, 8])
+        #expect(try stats(store, more, at: date(10)).thirtyDayPercentage(for: workout) == 1)
+    }
+
+    // MARK: Daily score
+
+    @Test func dailyScoreIsDoneOverDueForOneDay() throws {
+        let store = try makeStore()
+        let vitamins = try store.createHabit(name: "Vitamins", skipOnFreeDays: true, now: date(1))
+        let fiber = try store.createHabit(name: "Fiber", now: date(1))
+        // Mondays only.
+        let workout = try store.createHabit(name: "Workout", schedule: .weekdays([2]), now: date(1))
+        let done = try checkOff(store, fiber, [10]) + checkOff(store, vitamins, [7]) + checkOff(store, workout, [7])
+
+        let routine = try stats(store, done, at: date(10))
+        #expect(routine.dailyScore() == DailyScore(done: 1, due: 2))
+        #expect(routine.dailyScore().fraction == 0.5)
+        #expect(routine.dailyScore(on: date(7)) == DailyScore(done: 2, due: 3))
+
+        // On a free day Vitamins is not due.
+        let free = try stats(store, done, at: date(10)) { _ in .free }
+        #expect(free.dailyScore() == DailyScore(done: 1, due: 1))
+    }
+
+    @Test func dailyScoreWithNothingDueHasNoFraction() throws {
+        let store = try makeStore()
+        let score = try stats(store, [], at: date(10)).dailyScore()
+        #expect(score == DailyScore(done: 0, due: 0))
+        #expect(score.fraction == nil)
+    }
+}
