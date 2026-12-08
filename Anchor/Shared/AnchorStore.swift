@@ -176,37 +176,32 @@ final class AnchorStore {
     /// Checks off the live habit with this ID, for the local day of `now`.
     /// Returns nil, writing nothing, if there is no such habit.
     ///
-    /// This is what the widget's Done button calls. The slot is `primary`
-    /// unless given: picking the real slot needs day types and reminder times.
+    /// This is what the app's list and the widget's buttons call. The slot
+    /// comes from `slot(for:at:dayType:)`, with the day type of `now`.
     @discardableResult
-    func checkOff(habitID: UUID, slot: CompletionSlot = .primary, at now: Date = .now) throws -> Completion? {
+    func checkOff(habitID: UUID, at now: Date = .now, workDays: Set<Int> = WorkDays.current()) throws -> Completion? {
         guard let habit = try habits().first(where: { $0.id == habitID }) else { return nil }
+        let dayType = try dayType(on: now, workDays: workDays)
+        let slot = slot(for: habit, at: now, dayType: dayType)
         return try recordCompletion(of: habit, slot: slot, at: now, now: now)
     }
 
-    /// The count, the next habit to do and whether undo is possible, for a day.
+    /// The slot a check-off of `habit` at `date` lands in.
     ///
-    /// Habits are in the order `habits()` returns, which is the order the
-    /// app's list uses. Every habit counts on every day: schedules,
-    /// skip-on-free-days and day types are not applied yet.
-    func status(on day: String) throws -> DayStatus {
-        let habits = try habits()
-        let completions = try completions(on: day)
-        let doneIDs = Set(completions.compactMap { $0.habit?.id })
-        let next = habits.first { !doneIDs.contains($0.id) }
-        return DayStatus(
-            progress: DayProgress(
-                done: habits.filter { doneIDs.contains($0.id) }.count,
-                total: habits.count
-            ),
-            nextHabit: next.map { HabitSummary(id: $0.id, name: $0.name) },
-            canUndo: !completions.isEmpty
-        )
-    }
-
-    /// How many live habits are checked off on a day, out of all live habits.
-    func progress(on day: String) throws -> DayProgress {
-        try status(on: day).progress
+    /// - On a free day, `freeDay`.
+    /// - For a habit with a window end, `window`.
+    /// - For a habit with a reminder time and a second-chance time, when the
+    ///   check-off is later than halfway between the two, `secondChance`.
+    /// - Otherwise `primary`.
+    func slot(for habit: Habit, at date: Date, dayType: DayType) -> CompletionSlot {
+        if dayType == .free { return .freeDay }
+        if habit.windowEndMinutes != nil { return .window }
+        if let reminder = habit.reminderMinutes, let secondChance = habit.secondChanceMinutes {
+            let parts = calendar.dateComponents([.hour, .minute, .second], from: date)
+            let minutes = Double((parts.hour ?? 0) * 60 + (parts.minute ?? 0)) + Double(parts.second ?? 0) / 60
+            if minutes > Double(reminder + secondChance) / 2 { return .secondChance }
+        }
+        return .primary
     }
 
     // MARK: Day overrides

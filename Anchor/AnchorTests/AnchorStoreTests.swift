@@ -242,61 +242,43 @@ struct AnchorStoreTests {
         #expect(try store.completions(on: "2026-12-07").map(\.id) == [second.id])
     }
 
-    @Test func progressCountsTodaysLiveCheckOffs() throws {
+    @Test func todayStatusWalksThroughHabitsInListOrder() throws {
         let store = try makeStore()
-        #expect(try store.progress(on: "2026-12-07") == DayProgress(done: 0, total: 0))
-
-        let vitamins = try store.createHabit(name: "Vitamins")
-        let fiber = try store.createHabit(name: "Fiber")
-        try store.createHabit(name: "Workout")
-        #expect(try store.progress(on: "2026-12-07") == DayProgress(done: 0, total: 3))
-
-        let first = try store.recordCompletion(of: vitamins, slot: .primary, at: date(7, 8))
-        try store.recordCompletion(of: fiber, slot: .primary, at: date(7, 9))
-        try store.recordCompletion(of: fiber, slot: .primary, at: date(6, 9))
-        #expect(try store.progress(on: "2026-12-07") == DayProgress(done: 2, total: 3))
-        #expect(try store.progress(on: "2026-12-06") == DayProgress(done: 1, total: 3))
-
-        try store.undo(first)
-        #expect(try store.progress(on: "2026-12-07") == DayProgress(done: 1, total: 3))
-    }
-
-    @Test func statusWalksThroughHabitsInListOrder() throws {
-        let store = try makeStore()
-        #expect(try store.status(on: "2026-12-07") == DayStatus(
-            progress: DayProgress(done: 0, total: 0), nextHabit: nil, canUndo: false
-        ))
+        let empty = try store.todayStatus(at: date(7, 7), workDays: WorkDays.standard)
+        #expect(empty.habits.isEmpty)
+        #expect(empty.undoName == nil)
 
         try store.addSampleHabits(now: date(7, 6))
         let habits = try store.habits()
-        let names = habits.map(\.name)
 
         // Each Done checks off the habit shown, and the next one in list order comes up.
         for (index, habit) in habits.enumerated() {
-            let status = try store.status(on: "2026-12-07")
-            #expect(status.progress == DayProgress(done: index, total: 5))
-            #expect(status.nextHabit == HabitSummary(id: habit.id, name: names[index]))
-            #expect(status.canUndo == (index > 0))
-            try store.checkOff(habitID: habit.id, at: date(7, 8, index))
+            let status = try store.todayStatus(at: date(7, 8, index), workDays: WorkDays.standard)
+            #expect(status.doneCount == index)
+            #expect(status.habits.count == 5)
+            #expect(status.next?.id == habit.id)
+            #expect((status.undoName != nil) == (index > 0))
+            try store.checkOff(habitID: habit.id, at: date(7, 8, index), workDays: WorkDays.standard)
         }
 
-        #expect(try store.status(on: "2026-12-07") == DayStatus(
-            progress: DayProgress(done: 5, total: 5), nextHabit: nil, canUndo: true
-        ))
+        let done = try store.todayStatus(at: date(7, 9), workDays: WorkDays.standard)
+        #expect(done.doneCount == 5)
+        #expect(done.next == nil)
+        #expect(done.undoName == "Workout")
     }
 
-    @Test func statusSkipsHabitsCheckedOffOutOfOrder() throws {
+    @Test func todayStatusSkipsHabitsCheckedOffOutOfOrder() throws {
         let store = try makeStore()
         try store.addSampleHabits(now: date(7, 6))
         let habits = try store.habits()
 
         // Checked off in the app's list, not from the top.
-        try store.checkOff(habitID: habits[0].id, at: date(7, 8))
-        try store.checkOff(habitID: habits[2].id, at: date(7, 9))
+        try store.checkOff(habitID: habits[0].id, at: date(7, 8), workDays: WorkDays.standard)
+        try store.checkOff(habitID: habits[2].id, at: date(7, 9), workDays: WorkDays.standard)
 
-        let status = try store.status(on: "2026-12-07")
-        #expect(status.progress == DayProgress(done: 2, total: 5))
-        #expect(status.nextHabit?.name == "Fiber")
+        let status = try store.todayStatus(at: date(7, 10), workDays: WorkDays.standard)
+        #expect(status.doneCount == 2)
+        #expect(status.next?.name == "Fiber")
     }
 
     @Test func twoDonesThenOneUndoLeavesTheFirstCheckedOff() throws {
@@ -304,22 +286,22 @@ struct AnchorStoreTests {
         try store.addSampleHabits(now: date(7, 6))
         let habits = try store.habits()
 
-        try store.checkOff(habitID: habits[0].id, at: date(7, 8))
-        try store.checkOff(habitID: habits[1].id, at: date(7, 8, 1))
+        try store.checkOff(habitID: habits[0].id, at: date(7, 8), workDays: WorkDays.standard)
+        try store.checkOff(habitID: habits[1].id, at: date(7, 8, 1), workDays: WorkDays.standard)
         try store.undoMostRecent(on: "2026-12-07", now: date(7, 8, 2))
 
-        let status = try store.status(on: "2026-12-07")
-        #expect(status.progress == DayProgress(done: 1, total: 5))
-        #expect(status.nextHabit?.name == "Fiber")
-        #expect(status.canUndo == true)
+        let status = try store.todayStatus(at: date(7, 8, 2), workDays: WorkDays.standard)
+        #expect(status.doneCount == 1)
+        #expect(status.next?.name == "Fiber")
+        #expect(status.undoName == "External rotations")
         #expect(try store.completions(on: "2026-12-07").map { $0.habit?.name } == ["External rotations"])
 
         // A second undo steps back again, and then there is nothing left to undo.
         try store.undoMostRecent(on: "2026-12-07", now: date(7, 8, 3))
-        let empty = try store.status(on: "2026-12-07")
-        #expect(empty.progress == DayProgress(done: 0, total: 5))
-        #expect(empty.nextHabit?.name == "External rotations")
-        #expect(empty.canUndo == false)
+        let empty = try store.todayStatus(at: date(7, 8, 3), workDays: WorkDays.standard)
+        #expect(empty.doneCount == 0)
+        #expect(empty.next?.name == "External rotations")
+        #expect(empty.undoName == nil)
     }
 
     @Test func checkOffByIDUsesTheLocalDayAndIgnoresUnknownHabits() throws {
@@ -327,7 +309,7 @@ struct AnchorStoreTests {
         let habit = try store.createHabit(name: "Vitamins")
         let at = date(7, 23, 30)
 
-        let completion = try #require(try store.checkOff(habitID: habit.id, at: at))
+        let completion = try #require(try store.checkOff(habitID: habit.id, at: at, workDays: WorkDays.standard))
         #expect(completion.habit?.id == habit.id)
         #expect(completion.day == "2026-12-07")
         #expect(completion.completedAt == at)
@@ -335,10 +317,74 @@ struct AnchorStoreTests {
         #expect(completion.slot == .primary)
 
         // A second tap on the same habit returns the same record.
-        #expect(try store.checkOff(habitID: habit.id, at: date(7, 23, 31))?.id == completion.id)
+        #expect(try store.checkOff(habitID: habit.id, at: date(7, 23, 31), workDays: WorkDays.standard)?.id == completion.id)
 
-        #expect(try store.checkOff(habitID: UUID(), at: at) == nil)
+        #expect(try store.checkOff(habitID: UUID(), at: at, workDays: WorkDays.standard) == nil)
         #expect(try store.completions(on: "2026-12-07").count == 1)
+    }
+
+    // MARK: Check-off slots. Dec 7, 2026 is a Monday and Dec 12 a Saturday.
+
+    func slot(_ habit: Habit, at date: Date, in store: AnchorStore) throws -> CompletionSlot? {
+        try store.checkOff(habitID: habit.id, at: date, workDays: WorkDays.standard)?.slot
+    }
+
+    @Test func checkOffOnAFreeDayIsFreeDay() throws {
+        let store = try makeStore()
+        // A window and a second chance do not matter on a free day.
+        let windowed = try store.createHabit(name: "LeetCode", reminderMinutes: 9 * 60, windowEndMinutes: 17 * 60)
+        let late = try store.createHabit(name: "Fiber", reminderMinutes: 7 * 60, secondChanceMinutes: 22 * 60)
+        let plain = try store.createHabit(name: "Workout")
+
+        #expect(try slot(windowed, at: date(12, 10), in: store) == .freeDay)
+        #expect(try slot(late, at: date(12, 21), in: store) == .freeDay)
+        #expect(try slot(plain, at: date(12, 10), in: store) == .freeDay)
+
+        // A Monday marked free is a free day too.
+        try store.setDayType(.free, for: "2026-12-07")
+        #expect(try slot(plain, at: date(7, 10), in: store) == .freeDay)
+    }
+
+    @Test func checkOffOfAHabitWithAWindowIsWindow() throws {
+        let store = try makeStore()
+        let habit = try store.createHabit(
+            name: "LeetCode",
+            reminderMinutes: 9 * 60,
+            secondChanceMinutes: 22 * 60,
+            windowEndMinutes: 17 * 60
+        )
+
+        // The window wins over the second chance, even late in the day.
+        #expect(try slot(habit, at: date(7, 21), in: store) == .window)
+    }
+
+    @Test func checkOffAfterHalfwayToTheSecondChanceIsSecondChance() throws {
+        let store = try makeStore()
+        // Reminder 7:00, second chance 22:00: halfway is 14:30.
+        let monday = try store.createHabit(name: "Fiber", reminderMinutes: 7 * 60, secondChanceMinutes: 22 * 60)
+        let tuesday = try store.createHabit(name: "Vitamins", reminderMinutes: 7 * 60, secondChanceMinutes: 22 * 60)
+        let wednesday = try store.createHabit(name: "Floss", reminderMinutes: 7 * 60, secondChanceMinutes: 22 * 60)
+
+        #expect(try slot(monday, at: date(7, 14, 30), in: store) == .primary)
+        #expect(try slot(tuesday, at: date(8, 14, 31), in: store) == .secondChance)
+        #expect(try slot(wednesday, at: date(9, 23), in: store) == .secondChance)
+    }
+
+    @Test func otherCheckOffsArePrimary() throws {
+        let store = try makeStore()
+        let early = try store.createHabit(name: "Fiber", reminderMinutes: 7 * 60, secondChanceMinutes: 22 * 60)
+        let noSecondChance = try store.createHabit(name: "Rotations", reminderMinutes: 7 * 60)
+        let noReminder = try store.createHabit(name: "Vitamins", secondChanceMinutes: 22 * 60)
+        let plain = try store.createHabit(name: "Workout")
+
+        #expect(try slot(early, at: date(7, 8), in: store) == .primary)
+        #expect(try slot(noSecondChance, at: date(7, 23), in: store) == .primary)
+        #expect(try slot(noReminder, at: date(7, 23), in: store) == .primary)
+        #expect(try slot(plain, at: date(7, 23), in: store) == .primary)
+
+        // A Saturday marked routine uses the routine rules.
+        try store.setDayType(.routine, for: "2026-12-12")
+        #expect(try slot(plain, at: date(12, 10), in: store) == .primary)
     }
 
     @Test func addSampleHabitsAddsFiveOnlyWhenNoneExist() throws {

@@ -34,7 +34,7 @@ struct TodayStatusTests {
         try #require(status.habits.first { $0.name == name })
     }
 
-    @Test func aDayWithNoOverrideIsARoutineDay() throws {
+    @Test func aWorkDayWithNoOverrideIsARoutineDay() throws {
         let store = try makeStore()
         #expect(try store.todayStatus(at: date(10)).dayType == .routine)
 
