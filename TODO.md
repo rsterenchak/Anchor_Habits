@@ -73,7 +73,7 @@
   - File: `Anchor/Anchor/ContentView.swift`, `Anchor/Anchor/TodayView.swift`, `Anchor/Shared/TodayStatus.swift`, `Anchor/AnchorTests/TodayStatusTests.swift`, `docs/mockups/today-screen.html`
   <!-- id: e0fe2b3f-0c7a-4166-8d5a-617afd9f4494 -->
 
-- [ ] **[LOW]** Stop long habit names being cut off on the free-day widget
+- [x] **[LOW]** Stop long habit names being cut off on the free-day widget — Completed: 2026-12-08
   - Type: bug
   - Description: On the medium free-day face, "External rotations" is truncated to "External rotati…" because the short streak shares the row. Let the name shrink to 85% of its size before truncating, and hide the row's short streak when the full name still does not fit. Keep the times-per-week count visible, since that is the only place it shows.
   - File: `Anchor/AnchorWidget/AnchorWidget.swift`

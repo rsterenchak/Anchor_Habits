@@ -320,18 +320,14 @@ private struct FreeDayRow: View {
         Button(intent: ToggleCheckOffIntent(habitID: habit.id)) {
             HStack(spacing: 8) {
                 CheckCircle(isDone: habit.isDone)
-                Text(habit.name)
-                    .font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(habit.isDone ? Palette.secondary : Palette.text)
-                    .strikethrough(habit.isDone, color: Palette.secondary)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.8)
-                Spacer(minLength: 0)
-                if let shortStreak = habit.shortStreak {
-                    Text(shortStreak)
-                        .font(.system(size: 11))
-                        .foregroundStyle(Palette.secondary)
-                        .lineLimit(1)
+                // The first layout whose full name fits wins: full size with
+                // the streak, then 85% with the streak, then the name alone.
+                // A times-per-week count stays in the last layout too, since
+                // the widget shows it nowhere else.
+                ViewThatFits(in: .horizontal) {
+                    nameAndStreak(nameSize: Self.nameSize, showsStreak: true)
+                    nameAndStreak(nameSize: Self.nameSize * Self.minimumNameScale, showsStreak: true)
+                    nameAndStreak(nameSize: Self.nameSize, showsStreak: habit.week != nil)
                 }
             }
             .padding(.horizontal, 8)
@@ -340,6 +336,29 @@ private struct FreeDayRow: View {
         }
         .buttonStyle(.plain)
         .accessibilityLabel(habit.isDone ? "Uncheck \(habit.name)" : "Mark \(habit.name) done")
+    }
+
+    private static let nameSize: CGFloat = 13
+    /// How far the name shrinks before it truncates.
+    private static let minimumNameScale: CGFloat = 0.85
+
+    private func nameAndStreak(nameSize: CGFloat, showsStreak: Bool) -> some View {
+        HStack(spacing: 8) {
+            Text(habit.name)
+                .font(.system(size: nameSize, weight: .semibold))
+                .foregroundStyle(habit.isDone ? Palette.secondary : Palette.text)
+                .strikethrough(habit.isDone, color: Palette.secondary)
+                .lineLimit(1)
+                .minimumScaleFactor(Self.minimumNameScale)
+            Spacer(minLength: 0)
+            if showsStreak, let shortStreak = habit.shortStreak {
+                Text(shortStreak)
+                    .font(.system(size: 11))
+                    .foregroundStyle(Palette.secondary)
+                    .lineLimit(1)
+                    .fixedSize()
+            }
+        }
     }
 }
 
