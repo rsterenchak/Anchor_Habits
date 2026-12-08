@@ -1,0 +1,228 @@
+//
+//  TodayView.swift
+//  Anchor
+//
+//  The Today tab from docs/mockups/today-screen.html: the date and day type,
+//  the score card, then today's due habits grouped by reminder time.
+//
+
+import SwiftUI
+import WidgetKit
+
+/// The app's colours, from project.md's "Look and feel".
+enum AppColor {
+    static let background = Color(red: 0x0f / 255, green: 0x12 / 255, blue: 0x15 / 255)
+    static let card = Color(red: 0x15 / 255, green: 0x18 / 255, blue: 0x1c / 255)
+    static let text = Color(red: 0xf2 / 255, green: 0xf4 / 255, blue: 0xf5 / 255)
+    static let secondary = Color(red: 0xa3 / 255, green: 0xab / 255, blue: 0xb3 / 255)
+    static let accent = Color(red: 0x4a / 255, green: 0xde / 255, blue: 0x80 / 255)
+    static let border = Color(red: 0x4a / 255, green: 0x52 / 255, blue: 0x5b / 255)
+    static let divider = Color(red: 0x25 / 255, green: 0x2b / 255, blue: 0x31 / 255)
+}
+
+struct TodayView: View {
+    let store: AnchorStore
+    /// Today's `DayKey`, so the screen reads again when the day changes.
+    let day: String
+
+    @State private var status: TodayStatus?
+    @State private var errorMessage: String?
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 0) {
+                header
+                VStack(alignment: .leading, spacing: 14) {
+                    if let status {
+                        ScoreCard(status: status)
+                        ForEach(status.groups, id: \.timeOfDay) { group in
+                            VStack(alignment: .leading, spacing: 6) {
+                                Text(group.timeOfDay.title.uppercased())
+                                    .font(.system(size: 11, weight: .bold))
+                                    .tracking(0.66)
+                                    .foregroundStyle(AppColor.secondary)
+                                ForEach(group.habits, id: \.id) { habit in
+                                    TodayRow(habit: habit) { toggle(habit) }
+                                }
+                            }
+                        }
+                        if status.habits.isEmpty {
+                            Text("Nothing due today.")
+                                .font(.system(size: 15))
+                                .foregroundStyle(AppColor.secondary)
+                        }
+                    }
+                    if let errorMessage {
+                        Text(errorMessage)
+                            .font(.system(size: 13))
+                            .foregroundStyle(AppColor.secondary)
+                    }
+                }
+                .padding(.horizontal, 20)
+                .padding(.bottom, 20)
+            }
+        }
+        .background(AppColor.background)
+        .foregroundStyle(AppColor.text)
+        .task(id: day) { load() }
+        // The Habits tab can add, edit or delete habits; read again on return.
+        .onAppear { load() }
+    }
+
+    private var header: some View {
+        HStack(alignment: .bottom) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(Date.now.formatted(.dateTime.weekday(.wide)))
+                    .font(.system(size: 28, weight: .bold))
+                Text(Date.now.formatted(.dateTime.month(.wide).day()))
+                    .font(.system(size: 13))
+                    .foregroundStyle(AppColor.secondary)
+            }
+            Spacer()
+            if let status {
+                Button(status.dayType == .routine ? "Routine day" : "Free day") {
+                    switchDayType(from: status.dayType)
+                }
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(AppColor.text)
+                .padding(.horizontal, 14)
+                .frame(height: 44)
+                .overlay(Capsule().stroke(AppColor.border, lineWidth: 1))
+                .accessibilityHint("Switches today between a routine day and a free day")
+            }
+        }
+        .padding(.horizontal, 20)
+        .padding(.top, 16)
+        .padding(.bottom, 14)
+    }
+
+    private func load() {
+        do {
+            status = try store.todayStatus()
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    /// Makes today the other day type. Only today changes; the weekday
+    /// default stays as it is.
+    private func switchDayType(from dayType: DayType) {
+        write { try store.setDayType(dayType == .routine ? .free : .routine, for: DayKey.string(for: .now)) }
+    }
+
+    /// Checks the habit off, or unchecks it if it is already done.
+    private func toggle(_ habit: TodayHabit) {
+        write {
+            let now = Date.now
+            if !habit.isDone {
+                try store.checkOff(habitID: habit.id, at: now)
+            } else if let stored = try store.habits().first(where: { $0.id == habit.id }),
+                      let completion = try store.liveCompletion(of: stored, on: DayKey.string(for: now)) {
+                try store.undo(completion, now: now)
+            }
+        }
+    }
+
+    /// Runs a store write, reads today again, then reloads the widget so it
+    /// follows.
+    private func write(_ change: () throws -> Void) {
+        do {
+            try change()
+            errorMessage = nil
+            WidgetCenter.shared.reloadAllTimelines()
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+        load()
+    }
+}
+
+/// "N of M done today", the banked freezes and one segment per due habit.
+private struct ScoreCard: View {
+    let status: TodayStatus
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(alignment: .firstTextBaseline) {
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    Text("\(status.doneCount)")
+                        .font(.system(size: 32, weight: .bold))
+                        .foregroundStyle(AppColor.accent)
+                    Text("of \(status.habits.count) done today")
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundStyle(AppColor.secondary)
+                }
+                Spacer()
+                Text(status.freezeLine)
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(AppColor.secondary)
+            }
+            HStack(spacing: 4) {
+                ForEach(Array(status.habits.enumerated()), id: \.offset) { index, _ in
+                    Capsule()
+                        .fill(index < status.doneCount ? AppColor.accent : AppColor.border)
+                        .frame(height: 6)
+                }
+            }
+            .accessibilityHidden(true)
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 14)
+        .background(AppColor.card, in: RoundedRectangle(cornerRadius: 18))
+    }
+}
+
+/// One due habit: check-off circle, name, anchor line and streak. Tapping
+/// the row checks it off or unchecks it.
+private struct TodayRow: View {
+    let habit: TodayHabit
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 12) {
+                ZStack {
+                    Circle()
+                        .strokeBorder(habit.isDone ? AppColor.accent : AppColor.secondary, lineWidth: 2)
+                        .background(Circle().fill(habit.isDone ? AppColor.accent : .clear))
+                    if habit.isDone {
+                        Image(systemName: "checkmark")
+                            .font(.system(size: 11, weight: .heavy))
+                            .foregroundStyle(AppColor.card)
+                    }
+                }
+                .frame(width: 24, height: 24)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(habit.name)
+                        .font(.system(size: 15, weight: .semibold))
+                        .lineLimit(1)
+                    if let line = habit.anchorLine() {
+                        Text(line)
+                            .font(.system(size: 12))
+                            .foregroundStyle(AppColor.secondary)
+                            .lineLimit(1)
+                    }
+                }
+                Spacer(minLength: 8)
+                if let streak = habit.todayStreak {
+                    Text(streak)
+                        .font(.system(size: 13, weight: .bold))
+                }
+            }
+            .padding(.horizontal, 14)
+            .frame(minHeight: 56)
+            .background(AppColor.card, in: RoundedRectangle(cornerRadius: 14))
+            .contentShape(RoundedRectangle(cornerRadius: 14))
+        }
+        .buttonStyle(.plain)
+        .foregroundStyle(AppColor.text)
+        .accessibilityAddTraits(habit.isDone ? .isSelected : [])
+    }
+}
+
+#Preview {
+    let store = AnchorStore(container: try! AnchorPersistence.makeContainer(inMemory: true))
+    try! store.addSampleHabits()
+    return TodayView(store: store, day: DayKey.string(for: .now))
+        .preferredColorScheme(.dark)
+}

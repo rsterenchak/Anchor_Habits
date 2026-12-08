@@ -67,7 +67,7 @@
   - File: `Anchor/Anchor/HabitEditorView.swift`, `Anchor/Anchor/ContentView.swift`, `Anchor/Shared/AnchorStore.swift`, `Anchor/AnchorTests/AnchorStoreTests.swift`, `docs/mockups/habit-editor.html`
   <!-- id: d6eb3803-885a-4374-a5a3-cfeac6806046 -->
 
-- [ ] **[MEDIUM]** Add the tab bar and build the Today screen from the mockup
+- [x] **[MEDIUM]** Add the tab bar and build the Today screen from the mockup — Completed: 2026-12-08
   - Type: feature
   - Description: Replace the plain list in ContentView with a three-tab app: Today, Stats and Habits, with the icons and graphite colours in docs/mockups/today-screen.html, dark regardless of the system setting. Build the Today tab from that mockup: weekday and date header with a day-type button that switches today between routine and free, a score card with "N of M done today", the segment bar and the banked freeze count, then today's due habits as rows with a check-off circle, name, anchor line and streak. Group rows by reminder time into Morning, Afternoon and Evening, with "Any time" for habits that have none, and show "again <second-chance anchor>" or "Open until <time>" on the anchor line where they apply. Until their own screens exist, put the current plain "All habits" list and "New habit" button on the Habits tab and a one-line placeholder on the Stats tab, and open the app on Today.
   - File: `Anchor/Anchor/ContentView.swift`, `Anchor/Anchor/TodayView.swift`, `Anchor/Shared/TodayStatus.swift`, `Anchor/AnchorTests/TodayStatusTests.swift`, `docs/mockups/today-screen.html`

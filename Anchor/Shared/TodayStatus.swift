@@ -23,6 +23,14 @@ nonisolated struct TodayHabit: Equatable, Sendable {
     /// nil when there is no history yet. From
     /// `HabitStats.thirtyDayPercentage(for:)`.
     let thirtyDayPercentage: Double?
+    /// "Remind at", as minutes after local midnight. Nil when the habit has
+    /// no reminder time, which puts it under "Any time" on the Today screen.
+    var reminderMinutes: Int? = nil
+    /// The second-chance slot's anchor name, or nil when it has none.
+    var secondChanceAnchorName: String? = nil
+    /// When the habit's window closes, as minutes after local midnight, or
+    /// nil when it has no window.
+    var windowEndMinutes: Int? = nil
 
     /// The streak and 30-day percentage under the habit's name on the routine
     /// medium face: "3-day streak · 60% of last 30 days", "3-week streak"
@@ -46,12 +54,82 @@ nonisolated struct TodayHabit: Equatable, Sendable {
         if let week { return "\(week.done)/\(week.target) wk" }
         return streak == 0 ? nil : "\(streak)d"
     }
+
+    /// The streak at the right of a Today screen row, such as "3d". A
+    /// times-per-week habit shows "2 of 4 wk" instead. Nil when there is
+    /// nothing to show.
+    var todayStreak: String? {
+        if let week { return "\(week.done) of \(week.target) wk" }
+        return streak == 0 ? nil : "\(streak)d"
+    }
+
+    /// The Today screen group this habit's reminder time falls in.
+    var timeOfDay: TimeOfDay { TimeOfDay(minutes: reminderMinutes) }
+
+    /// The line under the name on a Today screen row: the anchor, then
+    /// "again <second-chance anchor>" and "Open until <time>" where they
+    /// apply, joined by " · ". `formatTime` turns minutes after midnight
+    /// into a clock time. Nil when there is nothing to show.
+    func anchorLine(formatTime: (Int) -> String = TimeOfDay.clockTime) -> String? {
+        var parts: [String] = []
+        if let anchorName { parts.append(anchorName) }
+        if let secondChanceAnchorName {
+            parts.append("again \(secondChanceAnchorName.prefix(1).lowercased())\(secondChanceAnchorName.dropFirst())")
+        }
+        if let windowEndMinutes { parts.append("Open until \(formatTime(windowEndMinutes))") }
+        return parts.isEmpty ? nil : parts.joined(separator: " · ")
+    }
+}
+
+/// The groups the Today screen sorts rows into, by reminder time.
+nonisolated enum TimeOfDay: CaseIterable, Sendable {
+    /// Before noon.
+    case morning
+    /// Noon until 5 PM.
+    case afternoon
+    /// 5 PM onwards.
+    case evening
+    /// No reminder time.
+    case anyTime
+
+    init(minutes: Int?) {
+        guard let minutes else { self = .anyTime; return }
+        switch minutes {
+        case ..<(12 * 60): self = .morning
+        case ..<(17 * 60): self = .afternoon
+        default: self = .evening
+        }
+    }
+
+    var title: String {
+        switch self {
+        case .morning: "Morning"
+        case .afternoon: "Afternoon"
+        case .evening: "Evening"
+        case .anyTime: "Any time"
+        }
+    }
+
+    /// Minutes after local midnight as a clock time in the current locale,
+    /// such as "5:00 PM".
+    static func clockTime(_ minutes: Int) -> String {
+        let date = Calendar.current.date(
+            bySettingHour: minutes / 60, minute: minutes % 60, second: 0, of: .now
+        ) ?? .now
+        return date.formatted(date: .omitted, time: .shortened)
+    }
 }
 
 /// Days done this week against a weekly target.
 nonisolated struct WeekCount: Equatable, Sendable {
     let done: Int
     let target: Int
+}
+
+/// One time-of-day group of rows on the Today screen.
+nonisolated struct TodayGroup: Equatable, Sendable {
+    let timeOfDay: TimeOfDay
+    let habits: [TodayHabit]
 }
 
 /// What the widget shows for today.
@@ -62,8 +140,25 @@ nonisolated struct TodayStatus: Equatable, Sendable {
     /// The habit name of today's most recent check-off, which undo would
     /// remove. Nil when there is nothing to undo.
     let undoName: String?
+    /// Freezes banked in the shared pool, from `HabitStats.bankedFreezes`.
+    var bankedFreezes: Int = 0
 
     var doneCount: Int { habits.filter(\.isDone).count }
+
+    /// Today's habits in the Today screen's groups, in `TimeOfDay` order.
+    /// Each group keeps the order of `habits`, and empty groups are left out.
+    var groups: [TodayGroup] {
+        TimeOfDay.allCases.compactMap { timeOfDay in
+            let rows = habits.filter { $0.timeOfDay == timeOfDay }
+            return rows.isEmpty ? nil : TodayGroup(timeOfDay: timeOfDay, habits: rows)
+        }
+    }
+
+    /// The freeze count on the Today screen's score card, such as
+    /// "2 freezes banked".
+    var freezeLine: String {
+        "\(bankedFreezes) \(bankedFreezes == 1 ? "freeze" : "freezes") banked"
+    }
 
     /// The first due habit that is not checked off yet.
     var next: TodayHabit? { habits.first { !$0.isDone } }
@@ -116,14 +211,18 @@ extension AnchorStore {
                 isDone: doneToday.contains(habit.id),
                 week: week,
                 streak: stats.streak(for: habit),
-                thirtyDayPercentage: stats.thirtyDayPercentage(for: habit)
+                thirtyDayPercentage: stats.thirtyDayPercentage(for: habit),
+                reminderMinutes: habit.reminderMinutes,
+                secondChanceAnchorName: habit.secondChanceAnchor?.name,
+                windowEndMinutes: habit.windowEndMinutes
             )
         }
 
         return TodayStatus(
             dayType: dayType,
             habits: habits,
-            undoName: todayCompletions.last?.habit?.name
+            undoName: todayCompletions.last?.habit?.name,
+            bankedFreezes: stats.bankedFreezes
         )
     }
 

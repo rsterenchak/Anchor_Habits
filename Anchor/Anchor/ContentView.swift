@@ -4,16 +4,24 @@
 //
 //  Created by Robert Sterenchak on 12/6/26.
 //
-//  Plumbing only: a plain list that proves the shared store works. Not the
-//  Today screen.
+//  The app's three tabs: Today, Stats and Habits. Stats and Habits are
+//  placeholders until their own screens from docs/mockups/ are built.
 //
 
 import SwiftUI
 import SwiftData
 import WidgetKit
 
+/// The app's tabs.
+private enum AppTab: Hashable {
+    case today
+    case stats
+    case habits
+}
+
 struct ContentView: View {
     @Environment(\.scenePhase) private var scenePhase
+    @State private var tab: AppTab = .today
     @State private var store: AnchorStore
     @State private var today = DayKey.string(for: .now)
     @State private var hasLeftForeground = false
@@ -24,14 +32,39 @@ struct ContentView: View {
     }
 
     var body: some View {
-        VStack {
+        VStack(spacing: 0) {
             if let reloadError {
                 Text(reloadError)
+                    .font(.system(size: 13))
+                    .foregroundStyle(AppColor.secondary)
+                    .padding()
             }
-            HabitList(store: store, day: today)
-                // A new store means a new context, so rebuild the list and read again.
-                .id(ObjectIdentifier(store))
+            TabView(selection: $tab) {
+                // A new store means a new context, so each tab is rebuilt and
+                // reads again.
+                TodayView(store: store, day: today)
+                    .id(ObjectIdentifier(store))
+                    .tabItem { Label("Today", systemImage: "checkmark.circle") }
+                    .tag(AppTab.today)
+                    .toolbarBackground(AppColor.background, for: .tabBar)
+                    .toolbarBackground(.visible, for: .tabBar)
+                StatsPlaceholder()
+                    .tabItem { Label("Stats", systemImage: "chart.bar") }
+                    .tag(AppTab.stats)
+                    .toolbarBackground(AppColor.background, for: .tabBar)
+                    .toolbarBackground(.visible, for: .tabBar)
+                HabitList(store: store)
+                    .id(ObjectIdentifier(store))
+                    .tabItem { Label("Habits", systemImage: "list.bullet") }
+                    .tag(AppTab.habits)
+                    .toolbarBackground(AppColor.background, for: .tabBar)
+                    .toolbarBackground(.visible, for: .tabBar)
+            }
+            .tint(AppColor.accent)
         }
+        .background(AppColor.background)
+        // The app is dark graphite whatever the system setting.
+        .preferredColorScheme(.dark)
         .onChange(of: scenePhase) { old, new in
             if old == .active {
                 hasLeftForeground = true
@@ -86,52 +119,36 @@ private struct HabitRow {
     let name: String
 }
 
-/// Today's due habits, from `AnchorStore.todayStatus`, in the order the
-/// widget shows them, then every habit so one not due today can be edited.
+/// The Habits tab until its own screen is built: every habit, so any one
+/// can be opened in the editor, and "New habit".
 private struct HabitList: View {
     let store: AnchorStore
-    let day: String
 
-    @State private var status: TodayStatus?
     @State private var allHabits: [HabitRow] = []
     @State private var errorMessage: String?
     @State private var editing: EditorTarget?
 
     var body: some View {
         List {
-            Section("Today") {
-                if allHabits.isEmpty {
-                    Button("Add sample habits") {
-                        write { try store.addSampleHabits() }
-                    }
-                }
-                ForEach(status?.habits ?? [], id: \.id) { habit in
-                    HStack {
-                        Button(habit.name) { editing = .habit(habit.id) }
-                            .buttonStyle(.borderless)
-                            .foregroundStyle(.primary)
-                        Spacer()
-                        Toggle(habit.name, isOn: Binding(
-                            get: { habit.isDone },
-                            set: { isDone in setDone(isDone, habit.id) }
-                        ))
-                        .labelsHidden()
-                    }
-                }
-                Button("New habit") { editing = .new }
-            }
             Section("All habits") {
                 ForEach(allHabits, id: \.id) { habit in
                     Button(habit.name) { editing = .habit(habit.id) }
                         .foregroundStyle(.primary)
+                }
+                Button("New habit") { editing = .new }
+                if allHabits.isEmpty {
+                    Button("Add sample habits") {
+                        write { try store.addSampleHabits() }
+                    }
                 }
             }
             if let errorMessage {
                 Text(errorMessage)
             }
         }
-        // Read again when the day changes, as well as on first appearance.
-        .task(id: day) { load() }
+        .scrollContentBackground(.hidden)
+        .background(AppColor.background)
+        .task { load() }
         .sheet(item: $editing) { target in
             HabitEditorView(store: store, habitID: target.habitID, onChange: load)
         }
@@ -139,27 +156,14 @@ private struct HabitList: View {
 
     private func load() {
         do {
-            status = try store.todayStatus()
             allHabits = try store.habits().map { HabitRow(id: $0.id, name: $0.name) }
         } catch {
             errorMessage = error.localizedDescription
         }
     }
 
-    private func setDone(_ isDone: Bool, _ habitID: UUID) {
-        write {
-            let now = Date.now
-            if isDone {
-                try store.checkOff(habitID: habitID, at: now)
-            } else if let habit = try store.habits().first(where: { $0.id == habitID }),
-                      let completion = try store.liveCompletion(of: habit, on: DayKey.string(for: now)) {
-                try store.undo(completion, now: now)
-            }
-        }
-    }
-
-    /// Runs a store write, reads today's list again, then reloads the
-    /// widget so it follows.
+    /// Runs a store write, reads the list again, then reloads the widget so
+    /// it follows.
     private func write(_ change: () throws -> Void) {
         do {
             try change()
@@ -169,6 +173,17 @@ private struct HabitList: View {
             errorMessage = error.localizedDescription
         }
         load()
+    }
+}
+
+/// The Stats tab until its screen is built.
+private struct StatsPlaceholder: View {
+    var body: some View {
+        Text("Stats are coming soon.")
+            .font(.system(size: 15))
+            .foregroundStyle(AppColor.secondary)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(AppColor.background)
     }
 }
 
