@@ -55,7 +55,7 @@
   - File: `Anchor/Shared/TodayStatus.swift`, `Anchor/AnchorWidget/AnchorWidget.swift`, `Anchor/AnchorTests/TodayStatusTests.swift`, `docs/mockups/widget.html`
   <!-- id: 0c95f69e-f815-4400-b803-1cd2bb3ffc4c -->
 
-- [ ] **[MEDIUM]** Add streak freezes, derived from completion records
+- [x] **[MEDIUM]** Add streak freezes, derived from completion records — Completed: 2026-12-08
   - Type: feature
   - Description: Extend HabitStats so streaks account for freezes, computed by replaying completion history day by day with nothing stored. There is one shared pool: it gains a freeze each time any every-day or certain-days habit's streak reaches a multiple of 7, and holds at most 3. When a day ends with such a habit due and not done, one banked freeze is spent on it, in the same habit order as DaySchedule.dueHabits; a frozen day keeps the streak unbroken without adding to it, and still counts as missed in the 30-day percentage. Times-per-week habits neither earn nor use freezes. Expose the current banked count, cover earning, the cap, spending order, a miss with an empty pool and weekly habits with tests, update the freeze line in project.md to state these rules, and make no UI changes.
   - File: `Anchor/Shared/HabitStats.swift`, `Anchor/AnchorTests/HabitStatsTests.swift`, `project.md`

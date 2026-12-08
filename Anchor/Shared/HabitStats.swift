@@ -14,14 +14,32 @@ nonisolated struct DailyScore: Equatable, Sendable {
     var fraction: Double? { due == 0 ? nil : Double(done) / Double(due) }
 }
 
-/// Streaks, 30-day percentages and daily scores, derived from completion
-/// records as of `date`. Nothing here is stored.
+/// Streaks, freezes, 30-day percentages and daily scores, derived from
+/// completion records as of `date`. Nothing here is stored.
 ///
 /// Undone completions are ignored, and several check-offs of one habit on
 /// one day count once. A habit's history starts on the earlier of the day it
 /// was created and the day of its first completion; days before that are
 /// neither due nor missed.
+///
+/// Freezes come from one pool shared by every every-day and certain-days
+/// habit in `habits`, so pass all of them, not only today's. The pool is
+/// worked out by replaying each day from the first habit's start:
+///
+/// - A habit whose streak reaches a multiple of 7 adds a freeze, up to
+///   `maxFreezes`.
+/// - When a day ends with such a habit due and not done, a banked freeze is
+///   spent on it and its streak holds without growing. The habits missed that
+///   day draw on the pool in `DaySchedule.dueHabits` order, after that day's
+///   check-offs have added theirs. With the pool empty the streak breaks.
+/// - Times-per-week habits neither earn nor use freezes.
+///
+/// A frozen day still counts as missed in the 30-day percentage.
 nonisolated struct HabitStats {
+    /// The most freezes the pool holds.
+    static let maxFreezes = 3
+
+
     let habits: [Habit]
     let date: Date
     let calendar: Calendar
@@ -32,6 +50,8 @@ nonisolated struct HabitStats {
     private let completions: [Completion]
     /// For each habit, the `DayKey` strings of the days it was checked off.
     private let doneDays: [UUID: Set<String>]
+    /// Streaks and the freeze pool after replaying every day up to `date`.
+    private var replay = FreezeReplay()
 
     init(
         habits: [Habit],
@@ -53,7 +73,14 @@ nonisolated struct HabitStats {
             doneDays[id, default: []].insert(completion.day)
         }
         self.doneDays = doneDays
+        self.replay = replayFreezes()
     }
+
+    // MARK: Freezes
+
+    /// The freezes banked as of `date`, from 0 to `maxFreezes`. Includes any
+    /// earned by today's check-offs.
+    var bankedFreezes: Int { replay.banked }
 
     // MARK: Streak
 
@@ -61,7 +88,8 @@ nonisolated struct HabitStats {
     ///
     /// Today still open does not break the streak. Days the habit is not
     /// scheduled, and free days for a habit that skips them, are passed over
-    /// rather than counted as misses.
+    /// rather than counted as misses. A missed day covered by a freeze is
+    /// passed over too. A habit not in `habits` has no streak.
     ///
     /// A times-per-week habit counts weeks instead: consecutive weeks that met
     /// the target, where the current week counts only once it is met and does
@@ -70,22 +98,7 @@ nonisolated struct HabitStats {
         if case .timesPerWeek(let target) = habit.schedule {
             return weekStreak(for: habit, target: target)
         }
-        let today = calendar.startOfDay(for: date)
-        let start = startDay(of: habit)
-        var streak = 0
-        var day = today
-        while day >= start {
-            if isDue(habit, on: day) {
-                if isDone(habit, on: day) {
-                    streak += 1
-                } else if day != today {
-                    break
-                }
-            }
-            guard let previous = calendar.date(byAdding: .day, value: -1, to: day) else { break }
-            day = previous
-        }
-        return streak
+        return replay.streaks[habit.id] ?? 0
     }
 
     private func weekStreak(for habit: Habit, target: Int) -> Int {
@@ -160,6 +173,60 @@ nonisolated struct HabitStats {
             calendar: calendar
         )
         return DailyScore(done: due.filter { isDone($0, on: day) }.count, due: due.count)
+    }
+
+    // MARK: Replay
+
+    private struct FreezeReplay {
+        /// The day streak of each every-day and certain-days habit.
+        var streaks: [UUID: Int] = [:]
+        var banked = 0
+    }
+
+    /// Walks every day from the earliest habit start to `date`, counting
+    /// day streaks and earning and spending freezes as described on the type.
+    private func replayFreezes() -> FreezeReplay {
+        var result = FreezeReplay()
+        let tracked = habits.filter {
+            if case .timesPerWeek = $0.schedule { return false }
+            return true
+        }
+        let starts = Dictionary(tracked.map { ($0.id, startDay(of: $0)) }, uniquingKeysWith: min)
+        let today = calendar.startOfDay(for: date)
+        guard var day = starts.values.min() else { return result }
+
+        while day <= today {
+            let started = tracked.filter { starts[$0.id].map { $0 <= day } ?? false }
+            let due = DaySchedule.dueHabits(
+                started,
+                on: day,
+                dayType: dayType(day),
+                weekCompletions: [],
+                calendar: calendar
+            )
+            var missed: [Habit] = []
+            for habit in due {
+                if isDone(habit, on: day) {
+                    let streak = result.streaks[habit.id, default: 0] + 1
+                    result.streaks[habit.id] = streak
+                    if streak % 7 == 0 {
+                        result.banked = min(Self.maxFreezes, result.banked + 1)
+                    }
+                } else if day != today {
+                    missed.append(habit)
+                }
+            }
+            for habit in missed {
+                if result.banked > 0 {
+                    result.banked -= 1
+                } else {
+                    result.streaks[habit.id] = 0
+                }
+            }
+            guard let next = calendar.date(byAdding: .day, value: 1, to: day) else { break }
+            day = next
+        }
+        return result
     }
 
     // MARK: Helpers
