@@ -210,4 +210,76 @@ struct TodayStatusTests {
         #expect(status.streak == 2)
         #expect(status.thirtyDayPercentage == 1)
     }
+
+    // MARK: Today screen
+
+    @Test func reminderTimesSortRowsIntoMorningAfternoonEveningAndAnyTime() throws {
+        let store = try makeStore()
+        try store.createHabit(name: "Late", reminderMinutes: 17 * 60, now: date(6, 1))
+        try store.createHabit(name: "Free", now: date(6, 2))
+        try store.createHabit(name: "Noon", reminderMinutes: 12 * 60, now: date(6, 3))
+        try store.createHabit(name: "Early", reminderMinutes: 11 * 60 + 59, now: date(6, 4))
+        try store.createHabit(name: "Teatime", reminderMinutes: 16 * 60 + 59, now: date(6, 5))
+
+        let groups = try store.todayStatus(at: date(10), workDays: WorkDays.standard).groups
+        #expect(groups.map(\.timeOfDay) == [.morning, .afternoon, .evening, .anyTime])
+        #expect(groups.map { $0.habits.map(\.name) } == [["Early"], ["Noon", "Teatime"], ["Late"], ["Free"]])
+        #expect(groups.map(\.timeOfDay.title) == ["Morning", "Afternoon", "Evening", "Any time"])
+    }
+
+    @Test func emptyGroupsAreLeftOut() throws {
+        let store = try makeStore()
+        try store.createHabit(name: "Fiber", reminderMinutes: 7 * 60)
+        let groups = try store.todayStatus(at: date(10)).groups
+        #expect(groups.map(\.timeOfDay) == [.morning])
+
+        let empty = try makeStore()
+        #expect(try empty.todayStatus(at: date(10)).groups.isEmpty)
+    }
+
+    @Test func anchorLineAddsTheSecondChanceAnchorAndTheWindowEnd() throws {
+        let store = try makeStore()
+        try store.addSampleHabits(now: date(6, 6))
+        let status = try store.todayStatus(at: date(10, 8), workDays: WorkDays.standard)
+        func line(_ name: String) throws -> String? {
+            try habit(status, name).anchorLine { minutes in "\(minutes / 60):\(String(format: "%02d", minutes % 60))" }
+        }
+
+        #expect(try line("External rotations") == "Before shower")
+        #expect(try line("Fiber") == "With coffee · again before sleep")
+        #expect(try line("LeetCode") == "During work hours · Open until 17:00")
+        #expect(try line("Workout") == nil)
+    }
+
+    @Test func todayStreakShowsDaysOrTheWeekCount() throws {
+        let store = try makeStore()
+        let fiber = try store.createHabit(name: "Fiber", now: date(6, 1))
+        let workout = try store.createHabit(name: "Workout", schedule: .timesPerWeek(4), now: date(6, 2))
+        try store.createHabit(name: "Vitamins", now: date(10, 1))
+        for day in [7, 8, 9] {
+            try store.recordCompletion(of: fiber, slot: .primary, at: date(day, 9))
+        }
+        try store.recordCompletion(of: workout, slot: .primary, at: date(8, 18))
+        try store.recordCompletion(of: workout, slot: .primary, at: date(9, 18))
+
+        let status = try store.todayStatus(at: date(10), workDays: WorkDays.standard)
+        #expect(try habit(status, "Fiber").todayStreak == "3d")
+        #expect(try habit(status, "Workout").todayStreak == "2 of 4 wk")
+        #expect(try habit(status, "Vitamins").todayStreak == nil)
+    }
+
+    @Test func statusCarriesTheBankedFreezes() throws {
+        let store = try makeStore()
+        #expect(try store.todayStatus(at: date(10)).bankedFreezes == 0)
+        #expect(try store.todayStatus(at: date(10)).freezeLine == "0 freezes banked")
+
+        // Seven days in a row, Dec 3 to 9, earn one freeze.
+        let fiber = try store.createHabit(name: "Fiber", now: date(3, 1))
+        for day in 3...9 {
+            try store.recordCompletion(of: fiber, slot: .primary, at: date(day, 9))
+        }
+        let status = try store.todayStatus(at: date(10), workDays: WorkDays.standard)
+        #expect(status.bankedFreezes == 1)
+        #expect(status.freezeLine == "1 freeze banked")
+    }
 }
