@@ -77,7 +77,7 @@ struct ToggleCheckOffIntent: AppIntent {
            let done = try store.liveCompletion(of: habit, on: DayKey.string(for: now)) {
             try store.undo(done, now: now)
         } else {
-            try store.checkOff(habitID: id, slot: .freeDay, at: now)
+            try store.checkOff(habitID: id, at: now)
         }
         WidgetCenter.shared.reloadAllTimelines()
         return .result()

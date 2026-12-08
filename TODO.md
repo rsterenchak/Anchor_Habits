@@ -36,7 +36,7 @@
   - File: `Anchor/Shared/DayTypeResolver.swift`, `Anchor/Shared/TodayStatus.swift`, `Anchor/AnchorTests/DayTypeResolverTests.swift`
   <!-- id: 0bea5fee-b6b9-431f-bd4e-838747b328b2 -->
 
-- [ ] **[MEDIUM]** Show only due habits in the app list and stamp the real slot on check-offs
+- [x] **[MEDIUM]** Show only due habits in the app list and stamp the real slot on check-offs — Completed: 2026-12-08
   - Type: feature
   - Description: The app's list in Anchor/Anchor/ContentView.swift still shows every habit every day and records every check-off as slot primary, while the widget already uses AnchorStore.todayStatus. Build the app list from todayStatus so it shows today's due habits in the same order as the widget. Move the slot choice into AnchorStore.checkOff so callers stop passing one: freeDay on a free day, window for a habit with a window end, secondChance when the habit has a second-chance time and the check-off is later than halfway between its reminder time and that time, otherwise primary. Cover each slot rule with tests, remove AnchorStore.status(on:), DayStatus and DayProgress if nothing else uses them, and rename the stale test aDayWithNoOverrideIsARoutineDay.
   - File: `Anchor/Anchor/ContentView.swift`, `Anchor/Shared/AnchorStore.swift`, `Anchor/Shared/TodayStatus.swift`, `Anchor/AnchorWidget/WidgetIntents.swift`, `Anchor/AnchorTests/AnchorStoreTests.swift`, `Anchor/AnchorTests/TodayStatusTests.swift`

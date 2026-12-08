@@ -29,8 +29,7 @@ struct ContentView: View {
                 Text(reloadError)
             }
             HabitList(store: store, day: today)
-                .modelContainer(store.container)
-                // A new store means a new context, so rebuild the list's queries.
+                // A new store means a new context, so rebuild the list and read again.
                 .id(ObjectIdentifier(store))
         }
         .onChange(of: scenePhase) { old, new in
@@ -61,57 +60,60 @@ struct ContentView: View {
     }
 }
 
+/// Today's due habits, from `AnchorStore.todayStatus`, in the order the
+/// widget shows them.
 private struct HabitList: View {
     let store: AnchorStore
     let day: String
 
-    @Query private var habits: [Habit]
-    @Query private var completions: [Completion]
+    @State private var status: TodayStatus?
+    @State private var hasHabits = true
     @State private var errorMessage: String?
-
-    init(store: AnchorStore, day: String) {
-        self.store = store
-        self.day = day
-        _habits = Query(filter: #Predicate<Habit> { $0.deletedAt == nil }, sort: \.createdAt)
-        _completions = Query(filter: #Predicate<Completion> { $0.day == day && $0.deletedAt == nil })
-    }
 
     var body: some View {
         List {
-            if habits.isEmpty {
+            if !hasHabits {
                 Button("Add sample habits") {
                     write { try store.addSampleHabits() }
                 }
             }
-            ForEach(habits) { habit in
+            ForEach(status?.habits ?? [], id: \.id) { habit in
                 Toggle(habit.name, isOn: Binding(
-                    get: { completion(of: habit) != nil },
-                    set: { isDone in setDone(isDone, habit) }
+                    get: { habit.isDone },
+                    set: { isDone in setDone(isDone, habit.id) }
                 ))
             }
             if let errorMessage {
                 Text(errorMessage)
             }
         }
+        // Read again when the day changes, as well as on first appearance.
+        .task(id: day) { load() }
     }
 
-    private func completion(of habit: Habit) -> Completion? {
-        completions.first { $0.habit?.id == habit.id }
+    private func load() {
+        do {
+            status = try store.todayStatus()
+            hasHabits = try !store.habits().isEmpty
+        } catch {
+            errorMessage = error.localizedDescription
+        }
     }
 
-    private func setDone(_ isDone: Bool, _ habit: Habit) {
+    private func setDone(_ isDone: Bool, _ habitID: UUID) {
         write {
+            let now = Date.now
             if isDone {
-                // The slot is always primary here. Picking the real slot needs
-                // day types and reminder times, which this screen does not have.
-                try store.recordCompletion(of: habit, slot: .primary, day: day)
-            } else if let completion = completion(of: habit) {
-                try store.undo(completion)
+                try store.checkOff(habitID: habitID, at: now)
+            } else if let habit = try store.habits().first(where: { $0.id == habitID }),
+                      let completion = try store.liveCompletion(of: habit, on: DayKey.string(for: now)) {
+                try store.undo(completion, now: now)
             }
         }
     }
 
-    /// Runs a store write, then reloads the widget so its count follows.
+    /// Runs a store write, reads today's list again, then reloads the
+    /// widget so it follows.
     private func write(_ change: () throws -> Void) {
         do {
             try change()
@@ -120,6 +122,7 @@ private struct HabitList: View {
         } catch {
             errorMessage = error.localizedDescription
         }
+        load()
     }
 }
 
