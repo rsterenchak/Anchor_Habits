@@ -79,7 +79,7 @@
   - File: `Anchor/AnchorWidget/AnchorWidget.swift`
   <!-- id: ade6dde9-1b40-4094-b97e-7346ba9e9583 -->
 
-- [ ] **[MEDIUM]** Build the Habits screen from the mockup
+- [x] **[MEDIUM]** Build the Habits screen from the mockup — Completed: 2026-12-08
   - Type: feature
   - Description: Replace the plain list on the Habits tab with the screen in docs/mockups/habits-screen.html: a "Habits" header with the active count, the banked freezes and a "New habit" button, then one card per habit, including habits not due today. Each card shows the name, a schedule and anchor line, the streak and 30-day percentage, a four-week heatmap with the oldest day first, and a check-off circle for today that is disabled when the habit is not due. Tapping a card opens the existing editor. Add a HabitStats function that returns done, missed or not due for each of a habit's last 28 days, with tests.
   - File: `Anchor/Anchor/HabitsView.swift`, `Anchor/Anchor/ContentView.swift`, `Anchor/Shared/HabitStats.swift`, `Anchor/AnchorTests/HabitStatsTests.swift`, `docs/mockups/habits-screen.html`
