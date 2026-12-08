@@ -29,3 +29,9 @@
   - Description: PR #9 deleted docs/mockups/widget.html and removed the sentence in project.md that referenced it, before the widget had been checked on screen and before its streak line was built. Restore both from the commit before 24f8249. In CLAUDE.md, change the mockups rule so that a run never deletes a mockup; only Robert deletes one, after confirming the surface on screen.
   - File: `docs/mockups/widget.html`, `project.md`, `CLAUDE.md`
   <!-- id: 88c97b65-49db-4d1b-a78e-efb22b7cb3e4 -->
+
+- [ ] **[MEDIUM]** Add work-day settings and resolve each day's type
+  - Type: feature
+  - Description: Store which weekdays are work days in the App Group, defaulting to Monday through Friday, readable by both the app and the widget. Add a function in Anchor/Shared that resolves any date to routine or free: that day's DayOverride wins, otherwise a work day is routine and any other day is free. Make AnchorStore.todayStatus use it in place of treating a day with no override as routine. Cover the default, an override in each direction and a changed work-day set with tests, and add no settings screen.
+  - File: `Anchor/Shared/DayTypeResolver.swift`, `Anchor/Shared/TodayStatus.swift`, `Anchor/AnchorTests/DayTypeResolverTests.swift`
+  <!-- id: 0bea5fee-b6b9-431f-bd4e-838747b328b2 -->
