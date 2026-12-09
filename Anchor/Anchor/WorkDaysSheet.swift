@@ -4,7 +4,8 @@
 //
 //  The sheet behind the Habits screen's "Work days" row: seven weekday chips
 //  in the calendar's week order, styled like the habit editor's "Certain
-//  days" chips. Saving writes `WorkDays` and reloads the widget.
+//  days" chips. Saving writes `WorkDays` and reloads the widget and the
+//  reminders.
 //
 
 import SwiftUI
@@ -14,12 +15,14 @@ import WidgetKit
 private let selectedChip = Color(red: 0x1f / 255, green: 0x24 / 255, blue: 0x29 / 255)
 
 struct WorkDaysSheet: View {
-    var calendar: Calendar = .current
+    let store: AnchorStore
     /// Called after a save, before the sheet closes.
     var onSave: () -> Void = {}
 
     @Environment(\.dismiss) private var dismiss
     @State private var workDays = WorkDays.current()
+
+    private var calendar: Calendar { store.calendar }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
@@ -79,16 +82,19 @@ struct WorkDaysSheet: View {
         .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 
-    /// The widget shows today's day type and due habits, so it reloads too.
+    /// The widget shows today's day type and due habits, and the reminders
+    /// follow the day types, so both reload too.
     private func save() {
         WorkDays.save(workDays)
         WidgetCenter.shared.reloadAllTimelines()
+        ReminderScheduler.refresh(store: store)
         onSave()
         dismiss()
     }
 }
 
 #Preview {
-    Text("Habits")
-        .sheet(isPresented: .constant(true)) { WorkDaysSheet() }
+    let store = AnchorStore(container: try! AnchorPersistence.makeContainer(inMemory: true))
+    return Text("Habits")
+        .sheet(isPresented: .constant(true)) { WorkDaysSheet(store: store) }
 }

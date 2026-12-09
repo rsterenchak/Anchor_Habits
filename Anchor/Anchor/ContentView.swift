@@ -64,6 +64,7 @@ struct ContentView: View {
         .background(AppColor.background)
         // The app is dark graphite whatever the system setting.
         .preferredColorScheme(.dark)
+        .task { ReminderScheduler.refresh(store: store) }
         .onChange(of: scenePhase) { old, new in
             if old == .active {
                 hasLeftForeground = true
@@ -80,12 +81,14 @@ struct ContentView: View {
     /// The widget writes to the store from its own process, and this
     /// process's context is not told. Opening a new container, as the widget
     /// does for each read, shows what is on disk now. The app can also sit in
-    /// memory past midnight, so the day is read again too.
+    /// memory past midnight, so the day is read again too. The reminders
+    /// follow, since the widget's check-offs never reach them on their own.
     private func reloadFromDisk() {
         today = DayKey.string(for: .now)
         do {
             store = AnchorStore(container: try AnchorPersistence.makeContainer())
             reloadError = nil
+            ReminderScheduler.refresh(store: store)
         } catch {
             reloadError = "Could not reload habits. \(error.localizedDescription)"
         }

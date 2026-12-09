@@ -224,12 +224,13 @@ struct StatsView: View {
     }
 
     /// Runs a store write, reads the screen again, then reloads the widget
-    /// so it follows.
+    /// and the reminders so they follow.
     private func write(_ change: () throws -> Void) {
         do {
             try change()
             errorMessage = nil
             WidgetCenter.shared.reloadAllTimelines()
+            ReminderScheduler.refresh(store: store)
         } catch {
             errorMessage = error.localizedDescription
         }

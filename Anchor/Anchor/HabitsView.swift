@@ -5,10 +5,13 @@
 //  The Habits tab from docs/mockups/habits-screen.html: the header with the
 //  active count, the banked freezes and "New habit", then one card per
 //  habit, due today or not. Tapping a card opens the habit editor. The
-//  "Work days" row at the bottom opens WorkDaysSheet.
+//  "Work days" row at the bottom opens WorkDaysSheet. When notifications
+//  are turned off, a "Reminders are off" row under it opens the app's
+//  notification settings.
 //
 
 import SwiftUI
+import UIKit
 import WidgetKit
 
 /// One habit's card, copied out of the store.
@@ -75,6 +78,8 @@ struct HabitsView: View {
     @State private var editing: EditorTarget?
     @State private var workDaysLabel = ""
     @State private var isEditingWorkDays = false
+    @State private var remindersOff = false
+    @Environment(\.openURL) private var openURL
 
     var body: some View {
         ScrollView {
@@ -105,6 +110,9 @@ struct HabitsView: View {
                     }
                     workDaysRow
                         .padding(.top, 10)
+                    if remindersOff {
+                        remindersOffRow
+                    }
                 }
                 .padding(.horizontal, 20)
                 .padding(.bottom, 20)
@@ -113,6 +121,11 @@ struct HabitsView: View {
         .background(AppColor.background)
         .foregroundStyle(AppColor.text)
         .task(id: day) { load() }
+        // Returning from Settings rebuilds this screen, so this reads again.
+        .task { remindersOff = await ReminderScheduler.isDenied() }
+        .onReceive(NotificationCenter.default.publisher(for: ReminderScheduler.authorizationDidChange)) { _ in
+            Task { remindersOff = await ReminderScheduler.isDenied() }
+        }
         // The Today tab and the widget can check habits off; read again on return.
         .onAppear { load() }
         .sheet(item: $editing) { target in
@@ -120,7 +133,7 @@ struct HabitsView: View {
         }
         // A changed work-day set can change today's day type and what is due.
         .sheet(isPresented: $isEditingWorkDays, onDismiss: load) {
-            WorkDaysSheet(calendar: store.calendar)
+            WorkDaysSheet(store: store)
         }
     }
 
@@ -145,6 +158,34 @@ struct HabitsView: View {
         }
         .buttonStyle(.plain)
         .accessibilityHint("Opens the work-days setting")
+    }
+
+    /// Shown when notifications are denied. Opens the app's notification
+    /// settings, the only place they can be turned back on.
+    private var remindersOffRow: some View {
+        Button {
+            if let url = URL(string: UIApplication.openNotificationSettingsURLString) {
+                openURL(url)
+            }
+        } label: {
+            HStack {
+                Text("Reminders are off")
+                    .font(.system(size: 15, weight: .semibold))
+                Spacer()
+                Text("Settings")
+                    .font(.system(size: 15))
+                    .foregroundStyle(AppColor.secondary)
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(AppColor.secondary)
+            }
+            .padding(.horizontal, 14)
+            .frame(minHeight: 52)
+            .background(AppColor.card, in: RoundedRectangle(cornerRadius: 18))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityHint("Opens notification settings for Anchor")
     }
 
     private var header: some View {
@@ -209,13 +250,14 @@ struct HabitsView: View {
         }
     }
 
-    /// Runs a store write, reads the cards again, then reloads the widget so
-    /// it follows.
+    /// Runs a store write, reads the cards again, then reloads the widget and
+    /// the reminders so they follow.
     private func write(_ change: () throws -> Void) {
         do {
             try change()
             errorMessage = nil
             WidgetCenter.shared.reloadAllTimelines()
+            ReminderScheduler.refresh(store: store)
         } catch {
             errorMessage = error.localizedDescription
         }

@@ -517,9 +517,11 @@ struct HabitEditorView: View {
         finish()
     }
 
-    /// After a write: the widget shows habits, so it reloads too.
+    /// After a write: the widget shows habits and the reminders follow
+    /// them, so both reload too.
     private func finish() {
         WidgetCenter.shared.reloadAllTimelines()
+        ReminderScheduler.refresh(store: store)
         onChange()
         dismiss()
     }
