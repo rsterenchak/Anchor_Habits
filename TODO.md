@@ -150,3 +150,9 @@
   - Description: The habit editor's "Certain days" chips come from a fixed Monday-first list (`weekdayChips` in HabitEditorView), while the work-days sheet orders its chips with `WorkDays.weekOrder(calendar:)`, which follows the phone's calendar. On a US phone one starts on Monday and the other on Sunday. Build the editor's chips from `WorkDays.weekOrder` with the store's calendar so both screens start the week on the same day, and keep each chip's letter, accessibility name and weekday number unchanged.
   - File: `Anchor/Anchor/HabitEditorView.swift`
   <!-- id: c6b05332-8b00-4154-8d20-69e35ac83370 -->
+
+- [ ] **[LOW]** Clear two leftovers in the reminder code
+  - Type: bug
+  - Description: `ReminderActions.snoozeRequest` is nonisolated but reads `ReminderScheduler.fireAtComponents`, which is on the main actor; the compiler warns today and Swift 6 mode makes it an error. Make the constant reachable from nonisolated code without changing what it holds. Separately, the Done handler in AnchorApp.swift clears delivered reminders with its own inline copy of the logic that `ReminderScheduler.clearDelivered(habitID:day:)` now provides; call the helper instead so the app and the widget clear the same way. No behaviour changes, and the existing tests must pass unchanged.
+  - File: `Anchor/Shared/ReminderScheduler.swift`, `Anchor/Anchor/AnchorApp.swift`
+  <!-- id: d69e0263-7d93-4e67-b8ac-299d8478a85d -->
