@@ -133,7 +133,7 @@
   - File: `Anchor/Shared/ReminderScheduler.swift`, `Anchor/Anchor/AnchorApp.swift`, `Anchor/Anchor/ContentView.swift`, `Anchor/AnchorTests/ReminderSchedulerTests.swift`
   <!-- id: 3208513f-4551-4dd4-8073-eb343f7dd247 -->
 
-- [ ] **[LOW]** Fire reminders at the right clock time on daylight-saving days
+- [x] **[LOW]** Fire reminders at the right clock time on daylight-saving days — Completed: 2026-12-09
   - Type: bug
   - Description: ReminderPlan turns a reminder's minutes after midnight into a date by adding minutes to the start of the day. On the two days a year the clocks change, the day is 23 or 25 hours long, so every reminder after the change fires an hour early or late. Build each time from the day's hour and minute in the calendar instead, so 8:00 AM means 8:00 AM on the clock; a time inside the skipped hour in spring moves to the next valid time. Add tests for the spring and autumn changeover days in a time zone that observes them, and for an ordinary day.
   - File: `Anchor/Shared/ReminderPlan.swift`, `Anchor/AnchorTests/ReminderPlanTests.swift`
