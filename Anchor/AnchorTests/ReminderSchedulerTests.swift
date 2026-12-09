@@ -201,6 +201,14 @@ struct ReminderSchedulerTests {
         #expect(!ReminderScheduler.shouldAskPermission(.notDetermined, habits: [logged, gentle]))
     }
 
+    @Test func aRefreshThatMayNotAskNeverAsksForPermission() throws {
+        let store = try makeStore()
+        let gentle = try store.createHabit(name: "Fiber", reminderMinutes: 7 * 60, reminderLevel: .gentle)
+        #expect(ReminderScheduler.shouldAskPermission(.notDetermined, habits: [gentle], mayAsk: true))
+        #expect(!ReminderScheduler.shouldAskPermission(.notDetermined, habits: [gentle], mayAsk: false))
+        #expect(!ReminderScheduler.shouldAskPermission(.denied, habits: [gentle], mayAsk: false))
+    }
+
     // MARK: From the store
 
     @Test func theRequestsCoverSevenDaysWithEachDaysType() throws {
