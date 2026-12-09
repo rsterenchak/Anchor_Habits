@@ -138,3 +138,9 @@
   - Description: ReminderPlan turns a reminder's minutes after midnight into a date by adding minutes to the start of the day. On the two days a year the clocks change, the day is 23 or 25 hours long, so every reminder after the change fires an hour early or late. Build each time from the day's hour and minute in the calendar instead, so 8:00 AM means 8:00 AM on the clock; a time inside the skipped hour in spring moves to the next valid time. Add tests for the spring and autumn changeover days in a time zone that observes them, and for an ordinary day.
   - File: `Anchor/Shared/ReminderPlan.swift`, `Anchor/AnchorTests/ReminderPlanTests.swift`
   <!-- id: ca43325a-23c7-4f60-bec3-6b2ad33670aa -->
+
+- [ ] **[MEDIUM]** Refresh reminders from the widget's buttons
+  - Type: feature
+  - Description: A check-off, undo or day-type switch made on the widget leaves the pending notifications as they were until the app is next opened, so a habit checked off on the widget still gets its follow-up and last call. After each intent in WidgetIntents.swift writes, await a reminder refresh through the same newly opened store, before the intent returns. Give ReminderScheduler's refresh a way to never ask for notification permission and use it here: the widget must not show the permission prompt, and does nothing when notifications are not authorized. A check-off from the widget also clears that habit's delivered reminders for today, as Done on a notification does. Update the scheduler's comment that says only the app calls it. Whether a widget process is allowed to read and change the app's pending notifications is not confirmed; this task builds it and Robert checks the result on a simulator, so do not describe the behaviour as verified in the PR or in CLAUDE.md.
+  - File: `Anchor/AnchorWidget/WidgetIntents.swift`, `Anchor/Shared/ReminderScheduler.swift`, `Anchor/AnchorTests/ReminderSchedulerTests.swift`
+  <!-- id: 709ff87b-704e-417f-94fb-77ceed2f2989 -->
