@@ -97,7 +97,7 @@
   - File: `Anchor/Anchor/StatsView.swift`, `Anchor/Shared/HabitStats.swift`, `Anchor/AnchorTests/HabitStatsTests.swift`, `docs/mockups/stats-screen.html`
   <!-- id: 0f9f97ca-1e89-4eda-bd94-a3ceecbf499d -->
 
-- [ ] **[MEDIUM]** Add a work-days setting to the Habits screen
+- [x] **[MEDIUM]** Add a work-days setting to the Habits screen — Completed: 2026-12-09
   - Type: feature
   - Description: The weekday default for a day's type reads WorkDays, which cannot be changed anywhere in the app. Add a "Work days" row at the bottom of the Habits screen showing the current days in short form, such as "Mon–Fri". It opens a sheet with seven weekday chips in calendar order, styled like the "Certain days" chips in HabitEditorView, and one line explaining that other days default to free days. Save through WorkDays.save, reload the widget timelines after saving, and refresh the day-type button and due lists when the sheet closes. Cover the short-form label with tests, including non-adjacent days and no days.
   - File: `Anchor/Anchor/HabitsView.swift`, `Anchor/Anchor/WorkDaysSheet.swift`, `Anchor/Shared/DayTypeResolver.swift`, `Anchor/AnchorTests/DayTypeResolverTests.swift`
