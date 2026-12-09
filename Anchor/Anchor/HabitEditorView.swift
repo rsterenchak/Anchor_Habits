@@ -26,6 +26,8 @@ private enum EditorColor {
 /// writes nothing.
 struct HabitDraft: Equatable {
     var name = ""
+    /// "Why it matters". Empty means no reason.
+    var why = ""
     var scheduleKind: ScheduleKind = .daily
     /// `Calendar` weekday numbers for "Certain days".
     var weekdays: Set<Int> = []
@@ -45,6 +47,7 @@ struct HabitDraft: Equatable {
 
     init(habit: Habit) {
         name = habit.name
+        why = habit.why ?? ""
         switch habit.schedule {
         case .daily:
             scheduleKind = .daily
@@ -66,6 +69,10 @@ struct HabitDraft: Equatable {
     }
 
     var trimmedName: String { name.trimmingCharacters(in: .whitespacesAndNewlines) }
+
+    /// The reason as Save stores it: trimmed, at most `Habit.whyLimit`
+    /// characters, nil when empty.
+    var trimmedWhy: String? { Habit.normalizedWhy(why) }
 
     var schedule: HabitSchedule {
         switch scheduleKind {
@@ -179,6 +186,17 @@ struct HabitEditorView: View {
                 .frame(height: 44)
                 .background(EditorColor.background, in: RoundedRectangle(cornerRadius: 10))
                 .overlay(RoundedRectangle(cornerRadius: 10).stroke(EditorColor.border, lineWidth: 1))
+            sectionLabel("Why it matters")
+                .padding(.top, 6)
+            TextField("So my shoulder stays fixed", text: $draft.why)
+                .font(.system(size: 15))
+                .padding(.horizontal, 12)
+                .frame(height: 44)
+                .background(EditorColor.background, in: RoundedRectangle(cornerRadius: 10))
+                .overlay(RoundedRectangle(cornerRadius: 10).stroke(EditorColor.border, lineWidth: 1))
+                .onChange(of: draft.why) { _, why in
+                    if why.count > Habit.whyLimit { draft.why = String(why.prefix(Habit.whyLimit)) }
+                }
         }
     }
 
@@ -476,6 +494,7 @@ struct HabitEditorView: View {
                 try store.updateHabit(
                     habit,
                     name: draft.trimmedName,
+                    why: draft.trimmedWhy,
                     schedule: draft.schedule,
                     skipOnFreeDays: draft.skipOnFreeDays,
                     anchor: anchor,
@@ -488,6 +507,7 @@ struct HabitEditorView: View {
             } else {
                 try store.createHabit(
                     name: draft.trimmedName,
+                    why: draft.trimmedWhy,
                     schedule: draft.schedule,
                     skipOnFreeDays: draft.skipOnFreeDays,
                     anchor: anchor,

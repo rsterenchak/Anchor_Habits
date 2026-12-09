@@ -121,7 +121,7 @@
   - File: `Anchor/Shared/ReminderPlan.swift`, `Anchor/AnchorTests/ReminderPlanTests.swift`
   <!-- id: 2349c640-a24b-4a38-975f-952c1d9ce1ed -->
 
-- [ ] **[MEDIUM]** Add an optional reason to each habit and show it in its reminders
+- [x] **[MEDIUM]** Add an optional reason to each habit and show it in its reminders — Completed: 2026-12-09
   - Type: feature
   - Description: Add an optional `why` string to Habit, set through AnchorStore's createHabit and updateHabit, with an existing store opening unchanged and old habits having none. In the habit editor add a single-line "Why it matters" field directly under the habit name, optional, trimmed, limited to 120 characters, with a placeholder such as "So my shoulder stays fixed". In ReminderText, when a habit has a reason, a per-habit notification's body is the reason and its subtitle carries what the body carries today, except that the first nudge's subtitle is only the anchor name, or empty when there is no anchor; a habit with no reason keeps today's title and body exactly. ReminderRequest and the remove/add decision must treat a changed subtitle like a changed body, so editing a reason replaces the pending notifications. Free-day reminders do not change. Cover the text for each kind with and without a reason, and saving, editing and clearing a reason, with tests.
   - File: `Anchor/Shared/Habit.swift`, `Anchor/Shared/AnchorStore.swift`, `Anchor/Shared/ReminderScheduler.swift`, `Anchor/Anchor/HabitEditorView.swift`, `Anchor/AnchorTests/ReminderSchedulerTests.swift`, `Anchor/AnchorTests/AnchorStoreTests.swift`

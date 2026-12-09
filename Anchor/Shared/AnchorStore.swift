@@ -70,6 +70,7 @@ final class AnchorStore {
     @discardableResult
     func createHabit(
         name: String,
+        why: String? = nil,
         schedule: HabitSchedule = .daily,
         skipOnFreeDays: Bool = false,
         anchor: HabitAnchor? = nil,
@@ -82,6 +83,7 @@ final class AnchorStore {
     ) throws -> Habit {
         let habit = Habit(
             name: name,
+            why: why,
             schedule: schedule,
             skipOnFreeDays: skipOnFreeDays,
             anchor: anchor,
@@ -112,6 +114,7 @@ final class AnchorStore {
     func updateHabit(
         _ habit: Habit,
         name: String,
+        why: String?,
         schedule: HabitSchedule,
         skipOnFreeDays: Bool,
         anchor: HabitAnchor?,
@@ -123,6 +126,7 @@ final class AnchorStore {
         now: Date = .now
     ) throws {
         habit.name = name
+        habit.why = Habit.normalizedWhy(why)
         habit.schedule = schedule
         habit.skipOnFreeDays = skipOnFreeDays
         habit.anchor = anchor
