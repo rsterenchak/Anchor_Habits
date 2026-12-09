@@ -117,4 +117,40 @@ struct DayTypeResolverTests {
         #expect(overridden.dayType == .routine)
         #expect(overridden.habits.map(\.name) == ["Vitamins", "Fiber"])
     }
+
+    /// An English calendar whose week starts on `firstWeekday`.
+    func labelCalendar(firstWeekday: Int) -> Calendar {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.locale = Locale(identifier: "en_US_POSIX")
+        calendar.firstWeekday = firstWeekday
+        return calendar
+    }
+
+    @Test func theShortLabelJoinsNeighbouringDaysIntoARange() {
+        let mondayFirst = labelCalendar(firstWeekday: 2)
+        #expect(WorkDays.shortLabel(for: WorkDays.standard, calendar: mondayFirst) == "Mon–Fri")
+        #expect(WorkDays.shortLabel(for: [1, 2, 3, 4, 5], calendar: labelCalendar(firstWeekday: 1)) == "Sun–Thu")
+        #expect(WorkDays.shortLabel(for: [2, 3, 4, 6, 7, 1], calendar: mondayFirst) == "Mon–Wed, Fri–Sun")
+    }
+
+    @Test func theShortLabelListsNonAdjacentDays() {
+        let mondayFirst = labelCalendar(firstWeekday: 2)
+        #expect(WorkDays.shortLabel(for: [2, 4, 6], calendar: mondayFirst) == "Mon, Wed, Fri")
+        // Two neighbouring days are listed, not a range.
+        #expect(WorkDays.shortLabel(for: [7, 1], calendar: mondayFirst) == "Sat, Sun")
+        #expect(WorkDays.shortLabel(for: [3], calendar: mondayFirst) == "Tue")
+        #expect(WorkDays.shortLabel(for: [2, 3, 4, 6], calendar: mondayFirst) == "Mon–Wed, Fri")
+    }
+
+    @Test func theShortLabelFollowsTheCalendarsWeekOrder() {
+        // Sunday ends a Monday-first week and starts a Sunday-first one.
+        #expect(WorkDays.shortLabel(for: [1, 2, 3], calendar: labelCalendar(firstWeekday: 2)) == "Mon, Tue, Sun")
+        #expect(WorkDays.shortLabel(for: [1, 2, 3], calendar: labelCalendar(firstWeekday: 1)) == "Sun–Tue")
+    }
+
+    @Test func theShortLabelCoversNoDaysAndEveryDay() {
+        let mondayFirst = labelCalendar(firstWeekday: 2)
+        #expect(WorkDays.shortLabel(for: [], calendar: mondayFirst) == "None")
+        #expect(WorkDays.shortLabel(for: Set(1...7), calendar: mondayFirst) == "Every day")
+    }
 }

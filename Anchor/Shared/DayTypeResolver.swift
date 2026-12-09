@@ -26,6 +26,39 @@ nonisolated enum WorkDays {
         let defaults = defaults ?? .standard
         defaults.set(workDays.sorted(), forKey: key)
     }
+
+    /// The seven weekday numbers in the calendar's week order, so a
+    /// Monday-first locale starts on Monday.
+    static func weekOrder(calendar: Calendar = .current) -> [Int] {
+        (0..<7).map { (calendar.firstWeekday - 1 + $0) % 7 + 1 }
+    }
+
+    /// The work days in short form, in the calendar's week order: a run of
+    /// three or more neighbouring days is a range, such as "Mon–Fri", and
+    /// other days are listed, such as "Mon, Wed, Fri". All seven days read
+    /// "Every day" and no days read "None".
+    static func shortLabel(for workDays: Set<Int>, calendar: Calendar = .current) -> String {
+        let ordered = weekOrder(calendar: calendar).filter(workDays.contains)
+        if ordered.isEmpty { return "None" }
+        if ordered.count == 7 { return "Every day" }
+        let positions = Dictionary(uniqueKeysWithValues: weekOrder(calendar: calendar).enumerated().map { ($1, $0) })
+        var runs: [[Int]] = []
+        for day in ordered {
+            if let last = runs.last?.last, positions[last]! + 1 == positions[day]! {
+                runs[runs.count - 1].append(day)
+            } else {
+                runs.append([day])
+            }
+        }
+        let symbols = calendar.shortWeekdaySymbols
+        return runs.flatMap { run -> [String] in
+            if run.count >= 3 {
+                return ["\(symbols[run.first! - 1])–\(symbols[run.last! - 1])"]
+            }
+            return run.map { symbols[$0 - 1] }
+        }
+        .joined(separator: ", ")
+    }
 }
 
 /// Decides whether a date is a routine day or a free day.

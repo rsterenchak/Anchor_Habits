@@ -4,7 +4,8 @@
 //
 //  The Habits tab from docs/mockups/habits-screen.html: the header with the
 //  active count, the banked freezes and "New habit", then one card per
-//  habit, due today or not. Tapping a card opens the habit editor.
+//  habit, due today or not. Tapping a card opens the habit editor. The
+//  "Work days" row at the bottom opens WorkDaysSheet.
 //
 
 import SwiftUI
@@ -72,6 +73,8 @@ struct HabitsView: View {
     @State private var hasLoaded = false
     @State private var errorMessage: String?
     @State private var editing: EditorTarget?
+    @State private var workDaysLabel = ""
+    @State private var isEditingWorkDays = false
 
     var body: some View {
         ScrollView {
@@ -100,6 +103,8 @@ struct HabitsView: View {
                             .font(.system(size: 13))
                             .foregroundStyle(AppColor.secondary)
                     }
+                    workDaysRow
+                        .padding(.top, 10)
                 }
                 .padding(.horizontal, 20)
                 .padding(.bottom, 20)
@@ -113,6 +118,33 @@ struct HabitsView: View {
         .sheet(item: $editing) { target in
             HabitEditorView(store: store, habitID: target.habitID, onChange: load)
         }
+        // A changed work-day set can change today's day type and what is due.
+        .sheet(isPresented: $isEditingWorkDays, onDismiss: load) {
+            WorkDaysSheet(calendar: store.calendar)
+        }
+    }
+
+    /// The current work days in short form, such as "Mon–Fri".
+    private var workDaysRow: some View {
+        Button { isEditingWorkDays = true } label: {
+            HStack {
+                Text("Work days")
+                    .font(.system(size: 15, weight: .semibold))
+                Spacer()
+                Text(workDaysLabel)
+                    .font(.system(size: 15))
+                    .foregroundStyle(AppColor.secondary)
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(AppColor.secondary)
+            }
+            .padding(.horizontal, 14)
+            .frame(minHeight: 52)
+            .background(AppColor.card, in: RoundedRectangle(cornerRadius: 18))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityHint("Opens the work-days setting")
     }
 
     private var header: some View {
@@ -138,6 +170,7 @@ struct HabitsView: View {
     }
 
     private func load() {
+        workDaysLabel = WorkDays.shortLabel(for: WorkDays.current(), calendar: store.calendar)
         do {
             let now = Date.now
             let today = DayKey.string(for: now, calendar: store.calendar)
