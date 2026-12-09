@@ -1,0 +1,144 @@
+//
+//  ReminderPlan.swift
+//  Shared (Anchor app and AnchorWidgetExtension)
+//
+
+import Foundation
+
+/// One notification the reminder plan wants scheduled.
+nonisolated struct PlannedReminder: Equatable, Sendable {
+    nonisolated enum Kind: String, CaseIterable, Sendable {
+        /// A habit's reminder time on a routine day.
+        case nudge
+        /// A persistent habit, one hour after its nudge.
+        case followUp
+        /// A persistent habit, three hours after its nudge, or 30 minutes
+        /// before its window closes when it has one.
+        case lastCall
+        /// A habit's second-chance time on a routine day.
+        case secondChance
+        /// 12:00 on a free day.
+        case freeDayNudge
+        /// 8:00 PM on a free day.
+        case freeDaySweep
+    }
+
+    /// Stable across plans: `<habit id>.<day>.<kind>`, with `free` in place
+    /// of the habit id for the free-day reminders. Rescheduling with the
+    /// same identifier replaces the pending notification.
+    let identifier: String
+    let kind: Kind
+    /// The habit reminded about, or nil for a free-day reminder.
+    let habitID: UUID?
+    /// The `DayKey` string of the day the reminder belongs to.
+    let day: String
+    let date: Date
+}
+
+/// Decides which notifications are due and when. Schedules nothing itself.
+nonisolated enum ReminderPlan {
+    /// iOS keeps at most 64 pending local notifications per app.
+    static let maxReminders = 60
+
+    /// Minutes after midnight of the free-day reminders.
+    static let freeDayNudgeMinutes = 12 * 60
+    static let freeDaySweepMinutes = 20 * 60
+
+    /// The reminders for `days` days starting with the day `now` falls on,
+    /// in time order, at most `maxReminders`. Reminders at or before `now`
+    /// are left out.
+    ///
+    /// On a routine day, for each habit due and not done:
+    /// - a gentle or persistent habit with a reminder time gets a nudge then;
+    /// - a persistent one also gets a follow-up an hour later and a last
+    ///   call three hours after the nudge, or 30 minutes before its window
+    ///   closes when it has one;
+    /// - a gentle or persistent habit with a second-chance time gets a
+    ///   nudge then.
+    /// Log-only habits get none.
+    ///
+    /// On a free day there are no per-habit reminders, only a nudge at 12:00
+    /// and a sweep at 8:00 PM, each only when a due habit is still open.
+    ///
+    /// Due comes from `DaySchedule.dueHabits`; done means a live completion
+    /// on that day.
+    static func reminders(
+        habits: [Habit],
+        completions: [Completion],
+        dayType: (Date) -> DayType,
+        now: Date,
+        days: Int,
+        calendar: Calendar = .current
+    ) -> [PlannedReminder] {
+        let live = completions.filter { $0.deletedAt == nil }
+        let liveHabits = habits.filter { $0.deletedAt == nil }
+        var doneOn: [String: Set<UUID>] = [:]
+        for completion in live {
+            guard let id = completion.habit?.id else { continue }
+            doneOn[completion.day, default: []].insert(id)
+        }
+
+        let start = calendar.startOfDay(for: now)
+        var plan: [PlannedReminder] = []
+
+        for offset in 0..<max(days, 0) {
+            guard let dayStart = calendar.date(byAdding: .day, value: offset, to: start) else { continue }
+            let day = DayKey.string(for: dayStart, calendar: calendar)
+            let type = dayType(dayStart)
+            let done = doneOn[day, default: []]
+            let open = DaySchedule.dueHabits(
+                liveHabits,
+                on: dayStart,
+                dayType: type,
+                weekCompletions: live,
+                calendar: calendar
+            )
+            .filter { !done.contains($0.id) }
+
+            func at(_ minutes: Int) -> Date? {
+                calendar.date(byAdding: .minute, value: minutes, to: dayStart)
+            }
+
+            switch type {
+            case .free:
+                guard !open.isEmpty else { continue }
+                for (kind, minutes) in [(PlannedReminder.Kind.freeDayNudge, freeDayNudgeMinutes),
+                                        (.freeDaySweep, freeDaySweepMinutes)] {
+                    if let date = at(minutes) {
+                        plan.append(PlannedReminder(
+                            identifier: "free.\(day).\(kind.rawValue)",
+                            kind: kind, habitID: nil, day: day, date: date
+                        ))
+                    }
+                }
+            case .routine:
+                for habit in open where habit.reminderLevel != .logOnly {
+                    var times: [(PlannedReminder.Kind, Int)] = []
+                    if let reminder = habit.reminderMinutes {
+                        times.append((.nudge, reminder))
+                        if habit.reminderLevel == .persistent {
+                            times.append((.followUp, reminder + 60))
+                            times.append((.lastCall, habit.windowEndMinutes.map { $0 - 30 } ?? reminder + 180))
+                        }
+                    }
+                    if let secondChance = habit.secondChanceMinutes {
+                        times.append((.secondChance, secondChance))
+                    }
+                    for (kind, minutes) in times {
+                        guard let date = at(minutes) else { continue }
+                        plan.append(PlannedReminder(
+                            identifier: "\(habit.id.uuidString).\(day).\(kind.rawValue)",
+                            kind: kind, habitID: habit.id, day: day, date: date
+                        ))
+                    }
+                }
+            }
+        }
+
+        return plan
+            .filter { $0.date > now }
+            .sorted { $0.date != $1.date ? $0.date < $1.date : $0.identifier < $1.identifier }
+            .prefix(maxReminders)
+            .map { $0 }
+    }
+}
