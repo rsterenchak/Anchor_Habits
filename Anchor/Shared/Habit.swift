@@ -19,6 +19,8 @@ nonisolated final class Habit: SyncedRecord {
     var deletedAt: Date?
 
     var name: String
+    /// Why the habit matters, in the user's words. Nil means no reason.
+    var why: String?
 
     // Schedule, stored flat. Use `schedule` to read or write it as one value.
     var scheduleKindRaw: String
@@ -50,6 +52,7 @@ nonisolated final class Habit: SyncedRecord {
 
     init(
         name: String,
+        why: String? = nil,
         schedule: HabitSchedule = .daily,
         skipOnFreeDays: Bool = false,
         anchor: HabitAnchor? = nil,
@@ -68,6 +71,7 @@ nonisolated final class Habit: SyncedRecord {
         self.updatedAt = now
         self.deletedAt = nil
         self.name = name
+        self.why = Habit.normalizedWhy(why)
         self.scheduleKindRaw = ScheduleKind.daily.rawValue
         self.weekdays = []
         self.timesPerWeek = nil
@@ -105,6 +109,17 @@ nonisolated final class Habit: SyncedRecord {
                 timesPerWeek = count
             }
         }
+    }
+
+    /// The longest reason a habit keeps.
+    static let whyLimit = 120
+
+    /// A reason as it is stored: trimmed, cut to `whyLimit` characters, and
+    /// nil when nothing is left.
+    static func normalizedWhy(_ why: String?) -> String? {
+        let trimmed = String((why ?? "").trimmingCharacters(in: .whitespacesAndNewlines).prefix(whyLimit))
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty ? nil : trimmed
     }
 
     var reminderLevel: ReminderLevel {

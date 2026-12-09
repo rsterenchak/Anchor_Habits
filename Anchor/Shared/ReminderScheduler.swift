@@ -11,9 +11,19 @@ import UserNotifications
 nonisolated struct ReminderRequest: Equatable, Sendable {
     let identifier: String
     let title: String
+    /// Empty when the notification has no subtitle.
+    let subtitle: String
     let body: String
     /// Year, month, day, hour and minute in local time.
     let fireAt: DateComponents
+
+    init(identifier: String, title: String, subtitle: String = "", body: String, fireAt: DateComponents) {
+        self.identifier = identifier
+        self.title = title
+        self.subtitle = subtitle
+        self.body = body
+        self.fireAt = fireAt
+    }
 }
 
 /// What it takes to make the pending notifications match the plan.
@@ -31,25 +41,35 @@ nonisolated enum ReminderText {
     static let freeDayTitle = "Free day"
 
     /// A per-habit reminder's title is the habit's name. Its body says which
-    /// reminder it is, followed by the anchor name where there is one. The
-    /// free-day ones say habits are still open and give no count, because a
-    /// count goes stale between scheduling and delivery.
+    /// reminder it is, followed by the anchor name where there is one, and it
+    /// has no subtitle.
+    ///
+    /// When the habit has a reason, the reason becomes the body and the
+    /// subtitle carries what the body would have, except that the first
+    /// nudge's subtitle is only the anchor name, or empty with no anchor.
+    ///
+    /// The free-day ones say habits are still open and give no count, because
+    /// a count goes stale between scheduling and delivery.
     static func content(
         for kind: PlannedReminder.Kind,
         habitName: String?,
-        anchorName: String?
-    ) -> (title: String, body: String) {
+        anchorName: String?,
+        reason: String? = nil
+    ) -> (title: String, subtitle: String, body: String) {
         let label: String
         switch kind {
         case .nudge: label = "Time for it"
         case .followUp: label = "Still open"
         case .lastCall: label = "Last call"
         case .secondChance: label = "Second chance"
-        case .freeDayNudge: return (freeDayTitle, "Some habits are still open today.")
-        case .freeDaySweep: return (freeDayTitle, "Evening check: some habits are still open.")
+        case .freeDayNudge: return (freeDayTitle, "", "Some habits are still open today.")
+        case .freeDaySweep: return (freeDayTitle, "", "Evening check: some habits are still open.")
         }
-        let body = anchorName.map { "\(label) · \($0)" } ?? label
-        return (habitName ?? "Anchor", body)
+        let title = habitName ?? "Anchor"
+        let kindLine = anchorName.map { "\(label) · \($0)" } ?? label
+        guard let reason, !reason.isEmpty else { return (title, "", kindLine) }
+        let subtitle = kind == .nudge ? (anchorName ?? "") : kindLine
+        return (title, subtitle, reason)
     }
 
     /// The anchor named in a habit's reminder: the second-chance anchor for
@@ -97,7 +117,8 @@ enum ReminderScheduler {
     }
 
     /// Removes the pending identifiers the plan no longer contains and adds
-    /// every planned request not already pending with the same time and text.
+    /// every planned request not already pending with the same time and text,
+    /// counting the title, subtitle and body as text.
     nonisolated static func changes(planned: [ReminderRequest], pending: [ReminderRequest]) -> ReminderChanges {
         let plannedIDs = Set(planned.map(\.identifier))
         var seen: Set<String> = []
@@ -129,11 +150,13 @@ enum ReminderScheduler {
             let text = ReminderText.content(
                 for: reminder.kind,
                 habitName: habit?.name,
-                anchorName: habit.flatMap { ReminderText.anchorName(for: reminder.kind, habit: $0) }
+                anchorName: habit.flatMap { ReminderText.anchorName(for: reminder.kind, habit: $0) },
+                reason: habit?.why
             )
             return ReminderRequest(
                 identifier: reminder.identifier,
                 title: text.title,
+                subtitle: text.subtitle,
                 body: text.body,
                 fireAt: store.calendar.dateComponents(fireAtComponents, from: reminder.date)
             )
@@ -172,6 +195,7 @@ enum ReminderScheduler {
             ReminderRequest(
                 identifier: request.identifier,
                 title: request.content.title,
+                subtitle: request.content.subtitle,
                 body: request.content.body,
                 fireAt: (request.trigger as? UNCalendarNotificationTrigger)?.dateComponents ?? DateComponents()
             )
@@ -184,6 +208,7 @@ enum ReminderScheduler {
         for request in changes.add {
             let content = UNMutableNotificationContent()
             content.title = request.title
+            content.subtitle = request.subtitle
             content.body = request.body
             content.sound = .default
             let trigger = UNCalendarNotificationTrigger(dateMatching: request.fireAt, repeats: false)

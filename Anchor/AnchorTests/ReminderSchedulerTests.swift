@@ -33,10 +33,11 @@ struct ReminderSchedulerTests {
         calendar.date(from: DateComponents(year: 2026, month: 12, day: day, hour: hour, minute: minute))!
     }
 
-    func request(_ id: String, title: String = "Fiber", body: String = "Time for it", hour: Int = 7) -> ReminderRequest {
+    func request(_ id: String, title: String = "Fiber", subtitle: String = "", body: String = "Time for it", hour: Int = 7) -> ReminderRequest {
         ReminderRequest(
             identifier: id,
             title: title,
+            subtitle: subtitle,
             body: body,
             fireAt: DateComponents(year: 2026, month: 12, day: 10, hour: hour, minute: 0)
         )
@@ -58,6 +59,52 @@ struct ReminderSchedulerTests {
         let kinds: [PlannedReminder.Kind] = [.nudge, .followUp, .lastCall, .secondChance]
         let bodies = kinds.map { ReminderText.content(for: $0, habitName: "Fiber", anchorName: nil).body }
         #expect(bodies == ["Time for it", "Still open", "Last call", "Second chance"])
+    }
+
+    @Test func aHabitWithNoReasonHasNoSubtitle() {
+        let kinds: [PlannedReminder.Kind] = [.nudge, .followUp, .lastCall, .secondChance]
+        for kind in kinds {
+            #expect(ReminderText.content(for: kind, habitName: "Fiber", anchorName: "With coffee").subtitle == "")
+            #expect(ReminderText.content(for: kind, habitName: "Fiber", anchorName: "With coffee", reason: nil).subtitle == "")
+        }
+    }
+
+    @Test func aReasonBecomesTheBodyAndTheKindMovesToTheSubtitle() {
+        let reason = "So my shoulder stays fixed"
+        let nudge = ReminderText.content(for: .nudge, habitName: "Rotations", anchorName: "Before shower", reason: reason)
+        #expect(nudge.title == "Rotations")
+        #expect(nudge.subtitle == "Before shower")
+        #expect(nudge.body == reason)
+
+        let followUp = ReminderText.content(for: .followUp, habitName: "Rotations", anchorName: "With coffee", reason: reason)
+        #expect(followUp.title == "Rotations")
+        #expect(followUp.subtitle == "Still open · With coffee")
+        #expect(followUp.body == reason)
+
+        let lastCall = ReminderText.content(for: .lastCall, habitName: "Rotations", anchorName: "With coffee", reason: reason)
+        #expect(lastCall.subtitle == "Last call · With coffee")
+        #expect(lastCall.body == reason)
+
+        let secondChance = ReminderText.content(for: .secondChance, habitName: "Rotations", anchorName: "After dinner", reason: reason)
+        #expect(secondChance.subtitle == "Second chance · After dinner")
+        #expect(secondChance.body == reason)
+    }
+
+    @Test func aReasonWithNoAnchorLeavesTheNudgeWithoutASubtitle() {
+        let reason = "So my shoulder stays fixed"
+        let kinds: [PlannedReminder.Kind] = [.nudge, .followUp, .lastCall, .secondChance]
+        let texts = kinds.map { ReminderText.content(for: $0, habitName: "Rotations", anchorName: nil, reason: reason) }
+        #expect(texts.map(\.subtitle) == ["", "Still open", "Last call", "Second chance"])
+        #expect(texts.allSatisfy { $0.body == reason && $0.title == "Rotations" })
+    }
+
+    @Test func freeDayRemindersIgnoreAReason() {
+        for kind in [PlannedReminder.Kind.freeDayNudge, .freeDaySweep] {
+            let plain = ReminderText.content(for: kind, habitName: nil, anchorName: nil)
+            let withReason = ReminderText.content(for: kind, habitName: nil, anchorName: nil, reason: "So my shoulder stays fixed")
+            #expect(withReason == plain)
+            #expect(withReason.subtitle == "")
+        }
     }
 
     @Test func freeDayRemindersSayHabitsAreOpenWithoutACount() {
@@ -106,6 +153,22 @@ struct ReminderSchedulerTests {
         )
         #expect(changes.remove.isEmpty)
         #expect(changes.add == [request("a", hour: 8), request("b", title: "Psyllium")])
+    }
+
+    @Test func aPendingRequestWithANewSubtitleIsAddedAgainNotRemoved() {
+        let changes = ReminderScheduler.changes(
+            planned: [request("a", subtitle: "Before shower", body: "So I can lift my kid")],
+            pending: [request("a", subtitle: "Before shower", body: "So my shoulder stays fixed"), request("b", subtitle: "Still open")]
+        )
+        #expect(changes.remove == ["b"])
+        #expect(changes.add == [request("a", subtitle: "Before shower", body: "So I can lift my kid")])
+
+        let subtitleOnly = ReminderScheduler.changes(
+            planned: [request("a", subtitle: "With coffee")],
+            pending: [request("a", subtitle: "Before shower")]
+        )
+        #expect(subtitleOnly.remove.isEmpty)
+        #expect(subtitleOnly.add == [request("a", subtitle: "With coffee")])
     }
 
     @Test func anEmptyPlanRemovesEverythingPending() {
@@ -164,6 +227,38 @@ struct ReminderSchedulerTests {
         let sweep = try #require(requests.first { $0.identifier == "free.2026-12-12.freeDaySweep" })
         #expect(sweep.title == "Free day")
         #expect(sweep.fireAt == DateComponents(year: 2026, month: 12, day: 12, hour: 20, minute: 0))
+    }
+
+    @Test func editingAReasonReplacesTheHabitsPendingRequests() throws {
+        let store = try makeStore()
+        let shower = try store.createAnchor(name: "Before shower", sortOrder: 0)
+        let habit = try store.createHabit(
+            name: "Rotations", why: "So my shoulder stays fixed", anchor: shower,
+            reminderMinutes: 7 * 60, now: date(1)
+        )
+        let nudgeID = "\(habit.id.uuidString).2026-12-14.nudge"
+
+        let before = try ReminderScheduler.requests(store: store, now: date(10, 6), workDays: workDays)
+        let nudge = try #require(before.first { $0.identifier == nudgeID })
+        #expect(nudge.title == "Rotations")
+        #expect(nudge.subtitle == "Before shower")
+        #expect(nudge.body == "So my shoulder stays fixed")
+        #expect(ReminderScheduler.changes(planned: before, pending: before).add.isEmpty)
+
+        try store.updateHabit(
+            habit, name: "Rotations", why: nil, schedule: .daily, skipOnFreeDays: false,
+            anchor: shower, reminderMinutes: 7 * 60, secondChanceAnchor: nil,
+            secondChanceMinutes: nil, windowEndMinutes: nil, reminderLevel: .gentle
+        )
+        let after = try ReminderScheduler.requests(store: store, now: date(10, 6), workDays: workDays)
+        let cleared = try #require(after.first { $0.identifier == nudgeID })
+        #expect(cleared.subtitle == "")
+        #expect(cleared.body == "Time for it · Before shower")
+
+        let changes = ReminderScheduler.changes(planned: after, pending: before)
+        #expect(changes.remove.isEmpty)
+        #expect(Set(changes.add.map(\.identifier)) == Set(before.filter { $0.identifier.hasPrefix(habit.id.uuidString) }.map(\.identifier)))
+        #expect(changes.add.contains(cleared))
     }
 
     @Test func anUndoneCheckOffBringsTodaysReminderBack() throws {

@@ -422,6 +422,7 @@ struct AnchorStoreTests {
         try store.updateHabit(
             habit,
             name: "LeetCode",
+            why: nil,
             schedule: .weekdays([2, 4]),
             skipOnFreeDays: true,
             anchor: sleep,
@@ -454,13 +455,57 @@ struct AnchorStoreTests {
         #expect(try fresh.completions(on: "2026-12-07").count == 1)
     }
 
+    @Test func aHabitCreatedWithoutAReasonHasNone() throws {
+        let store = try makeStore()
+        try store.createHabit(name: "Fiber")
+        let fresh = AnchorStore(container: store.container, ownerID: owner, calendar: calendar)
+        #expect(try #require(try fresh.habits().first).why == nil)
+    }
+
+    @Test func createHabitSavesATrimmedReason() throws {
+        let store = try makeStore()
+        try store.createHabit(name: "Rotations", why: "  So my shoulder stays fixed \n")
+        let fresh = AnchorStore(container: store.container, ownerID: owner, calendar: calendar)
+        #expect(try #require(try fresh.habits().first).why == "So my shoulder stays fixed")
+    }
+
+    @Test func aReasonIsCutTo120CharactersAndABlankOneIsNone() throws {
+        let store = try makeStore()
+        let long = try store.createHabit(name: "Fiber", why: String(repeating: "a", count: 130))
+        let blank = try store.createHabit(name: "Vitamins", why: "   ")
+        #expect(long.why == String(repeating: "a", count: 120))
+        #expect(blank.why == nil)
+    }
+
+    @Test func updateHabitEditsAndClearsTheReason() throws {
+        let store = try makeStore()
+        let habit = try store.createHabit(name: "Rotations", why: "So my shoulder stays fixed")
+
+        func update(why: String?) throws {
+            try store.updateHabit(
+                habit, name: habit.name, why: why, schedule: .daily, skipOnFreeDays: false,
+                anchor: nil, reminderMinutes: nil, secondChanceAnchor: nil,
+                secondChanceMinutes: nil, windowEndMinutes: nil, reminderLevel: .gentle
+            )
+        }
+
+        try update(why: " So I can lift my kid ")
+        let fresh = AnchorStore(container: store.container, ownerID: owner, calendar: calendar)
+        #expect(try #require(try fresh.habits().first).why == "So I can lift my kid")
+        try update(why: "")
+        #expect(habit.why == nil)
+        try update(why: "Back again")
+        try update(why: nil)
+        #expect(habit.why == nil)
+    }
+
     @Test func updateHabitCanSwitchBetweenScheduleShapes() throws {
         let store = try makeStore()
         let habit = try store.createHabit(name: "Workout", schedule: .weekdays([2, 6]))
 
         func update(_ schedule: HabitSchedule) throws {
             try store.updateHabit(
-                habit, name: habit.name, schedule: schedule, skipOnFreeDays: false,
+                habit, name: habit.name, why: nil, schedule: schedule, skipOnFreeDays: false,
                 anchor: nil, reminderMinutes: nil, secondChanceAnchor: nil,
                 secondChanceMinutes: nil, windowEndMinutes: nil, reminderLevel: .logOnly
             )
