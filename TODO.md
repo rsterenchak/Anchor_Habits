@@ -151,7 +151,7 @@
   - File: `Anchor/Anchor/HabitEditorView.swift`
   <!-- id: c6b05332-8b00-4154-8d20-69e35ac83370 -->
 
-- [ ] **[LOW]** Clear two leftovers in the reminder code
+- [x] **[LOW]** Clear two leftovers in the reminder code — Completed: 2026-12-09
   - Type: bug
   - Description: `ReminderActions.snoozeRequest` is nonisolated but reads `ReminderScheduler.fireAtComponents`, which is on the main actor; the compiler warns today and Swift 6 mode makes it an error. Make the constant reachable from nonisolated code without changing what it holds. Separately, the Done handler in AnchorApp.swift clears delivered reminders with its own inline copy of the logic that `ReminderScheduler.clearDelivered(habitID:day:)` now provides; call the helper instead so the app and the widget clear the same way. No behaviour changes, and the existing tests must pass unchanged.
   - File: `Anchor/Shared/ReminderScheduler.swift`, `Anchor/Anchor/AnchorApp.swift`
