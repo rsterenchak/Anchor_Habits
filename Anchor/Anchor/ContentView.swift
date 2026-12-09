@@ -65,6 +65,21 @@ struct ContentView: View {
         // The app is dark graphite whatever the system setting.
         .preferredColorScheme(.dark)
         .task { ReminderScheduler.refresh(store: store) }
+        .onAppear {
+            if ReminderResponder.wantsToday {
+                ReminderResponder.wantsToday = false
+                tab = .today
+            }
+        }
+        // A tapped reminder opens on Today.
+        .onReceive(NotificationCenter.default.publisher(for: ReminderActions.openToday)) { _ in
+            ReminderResponder.wantsToday = false
+            tab = .today
+        }
+        // A reminder's Done button wrote to the store from a container of its own.
+        .onReceive(NotificationCenter.default.publisher(for: ReminderActions.storeDidChange)) { _ in
+            reloadFromDisk()
+        }
         .onChange(of: scenePhase) { old, new in
             if old == .active {
                 hasLeftForeground = true

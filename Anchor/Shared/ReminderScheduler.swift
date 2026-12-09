@@ -16,13 +16,76 @@ nonisolated struct ReminderRequest: Equatable, Sendable {
     let body: String
     /// Year, month, day, hour and minute in local time.
     let fireAt: DateComponents
+    /// `ReminderActions.categoryIdentifier` for a per-habit reminder, which
+    /// gives it the Done and Snooze buttons, or empty for none.
+    let categoryIdentifier: String
+    /// The habit reminded about, carried in the notification's userInfo.
+    let habitID: UUID?
+    /// The `DayKey` string of the reminder's day, carried in the
+    /// notification's userInfo. Empty for a free-day reminder.
+    let day: String
+    /// The kind of reminder, carried in the notification's userInfo. For a
+    /// snooze it is the kind of the reminder that was snoozed, whose anchor
+    /// the snooze names.
+    let kind: PlannedReminder.Kind?
 
-    init(identifier: String, title: String, subtitle: String = "", body: String, fireAt: DateComponents) {
+    init(
+        identifier: String,
+        title: String,
+        subtitle: String = "",
+        body: String,
+        fireAt: DateComponents,
+        categoryIdentifier: String = "",
+        habitID: UUID? = nil,
+        day: String = "",
+        kind: PlannedReminder.Kind? = nil
+    ) {
         self.identifier = identifier
         self.title = title
         self.subtitle = subtitle
         self.body = body
         self.fireAt = fireAt
+        self.categoryIdentifier = categoryIdentifier
+        self.habitID = habitID
+        self.day = day
+        self.kind = kind
+    }
+
+    /// The userInfo keys.
+    static let habitIDKey = "habitID"
+    static let dayKey = "day"
+    static let kindKey = "kind"
+
+    /// What goes in the notification's userInfo.
+    var userInfo: [String: String] {
+        var info: [String: String] = [:]
+        if let habitID { info[Self.habitIDKey] = habitID.uuidString }
+        if !day.isEmpty { info[Self.dayKey] = day }
+        if let kind { info[Self.kindKey] = kind.rawValue }
+        return info
+    }
+
+    /// Reads a request back from a notification's content.
+    init(
+        identifier: String,
+        title: String,
+        subtitle: String,
+        body: String,
+        fireAt: DateComponents,
+        categoryIdentifier: String,
+        userInfo: [AnyHashable: Any]
+    ) {
+        self.init(
+            identifier: identifier,
+            title: title,
+            subtitle: subtitle,
+            body: body,
+            fireAt: fireAt,
+            categoryIdentifier: categoryIdentifier,
+            habitID: (userInfo[Self.habitIDKey] as? String).flatMap(UUID.init(uuidString:)),
+            day: userInfo[Self.dayKey] as? String ?? "",
+            kind: (userInfo[Self.kindKey] as? String).flatMap(PlannedReminder.Kind.init(rawValue:))
+        )
     }
 }
 
@@ -62,6 +125,7 @@ nonisolated enum ReminderText {
         case .followUp: label = "Still open"
         case .lastCall: label = "Last call"
         case .secondChance: label = "Second chance"
+        case .snooze: label = "Snoozed"
         case .freeDayNudge: return (freeDayTitle, "", "Some habits are still open today.")
         case .freeDaySweep: return (freeDayTitle, "", "Evening check: some habits are still open.")
         }
@@ -73,11 +137,12 @@ nonisolated enum ReminderText {
     }
 
     /// The anchor named in a habit's reminder: the second-chance anchor for
-    /// a second chance, the habit's anchor for the rest.
+    /// a second chance, the habit's anchor for the rest. A snooze names the
+    /// anchor of the reminder it snoozed, so pass that reminder's kind.
     static func anchorName(for kind: PlannedReminder.Kind, habit: Habit) -> String? {
         switch kind {
         case .secondChance: habit.secondChanceAnchor?.name
-        case .nudge, .followUp, .lastCall: habit.anchor?.name
+        case .nudge, .followUp, .lastCall, .snooze: habit.anchor?.name
         case .freeDayNudge, .freeDaySweep: nil
         }
     }
@@ -97,7 +162,7 @@ enum ReminderScheduler {
     /// been answered, so a screen showing the permission can read it again.
     static let authorizationDidChange = Notification.Name("ReminderScheduler.authorizationDidChange")
 
-    private static let fireAtComponents: Set<Calendar.Component> = [.year, .month, .day, .hour, .minute]
+    static let fireAtComponents: Set<Calendar.Component> = [.year, .month, .day, .hour, .minute]
 
     // MARK: Pure decisions
 
@@ -117,12 +182,22 @@ enum ReminderScheduler {
     }
 
     /// Removes the pending identifiers the plan no longer contains and adds
-    /// every planned request not already pending with the same time and text,
-    /// counting the title, subtitle and body as text.
-    nonisolated static func changes(planned: [ReminderRequest], pending: [ReminderRequest]) -> ReminderChanges {
+    /// every planned request not already pending with the same time, text,
+    /// category and userInfo, counting the title, subtitle and body as text.
+    ///
+    /// A pending request the plan does not contain stays when `keep` says so,
+    /// which is how a pending snooze outlives the refreshes after it.
+    nonisolated static func changes(
+        planned: [ReminderRequest],
+        pending: [ReminderRequest],
+        keep: (ReminderRequest) -> Bool = { _ in false }
+    ) -> ReminderChanges {
         let plannedIDs = Set(planned.map(\.identifier))
         var seen: Set<String> = []
-        let remove = pending.map(\.identifier).filter { !plannedIDs.contains($0) && seen.insert($0).inserted }
+        let remove = pending
+            .filter { !plannedIDs.contains($0.identifier) && !keep($0) }
+            .map(\.identifier)
+            .filter { seen.insert($0).inserted }
         let add = planned.filter { !pending.contains($0) }
         return ReminderChanges(remove: remove, add: add)
     }
@@ -158,7 +233,11 @@ enum ReminderScheduler {
                 title: text.title,
                 subtitle: text.subtitle,
                 body: text.body,
-                fireAt: store.calendar.dateComponents(fireAtComponents, from: reminder.date)
+                fireAt: store.calendar.dateComponents(fireAtComponents, from: reminder.date),
+                categoryIdentifier: reminder.habitID == nil ? "" : ReminderActions.categoryIdentifier,
+                habitID: reminder.habitID,
+                day: reminder.habitID == nil ? "" : reminder.day,
+                kind: reminder.habitID == nil ? nil : reminder.kind
             )
         }
     }
@@ -180,6 +259,14 @@ enum ReminderScheduler {
         }
     }
 
+    /// `refresh(store:)`, returning once it has finished. A notification
+    /// action awaits this, because the system suspends the app as soon as
+    /// the action's handler returns.
+    static func refreshAndWait(store: AnchorStore) async {
+        refresh(store: store)
+        await latest?.value
+    }
+
     private static func update(store: AnchorStore) async {
         let center = UNUserNotificationCenter.current()
         var status = await center.notificationSettings().authorizationStatus
@@ -190,34 +277,202 @@ enum ReminderScheduler {
         }
         guard canSchedule(status) else { return }
 
-        guard let planned = try? requests(store: store) else { return }
+        guard let planned = try? requests(store: store),
+              let habits = try? store.habits(),
+              let completions = try? store.liveCompletions(),
+              let dayType = try? store.dayTypeLookup(workDays: WorkDays.current()) else { return }
         let pending = await center.pendingNotificationRequests().map { request in
             ReminderRequest(
                 identifier: request.identifier,
                 title: request.content.title,
                 subtitle: request.content.subtitle,
                 body: request.content.body,
-                fireAt: (request.trigger as? UNCalendarNotificationTrigger)?.dateComponents ?? DateComponents()
+                fireAt: (request.trigger as? UNCalendarNotificationTrigger)?.dateComponents ?? DateComponents(),
+                categoryIdentifier: request.content.categoryIdentifier,
+                userInfo: request.content.userInfo
             )
         }
-        let changes = changes(planned: planned, pending: pending)
+        let calendar = store.calendar
+        let changes = changes(planned: planned, pending: pending) { request in
+            ReminderActions.keepsSnooze(
+                request, habits: habits, completions: completions, dayType: dayType, calendar: calendar
+            )
+        }
 
         if !changes.remove.isEmpty {
             center.removePendingNotificationRequests(withIdentifiers: changes.remove)
         }
         for request in changes.add {
-            let content = UNMutableNotificationContent()
-            content.title = request.title
-            content.subtitle = request.subtitle
-            content.body = request.body
-            content.sound = .default
-            let trigger = UNCalendarNotificationTrigger(dateMatching: request.fireAt, repeats: false)
-            try? await center.add(UNNotificationRequest(identifier: request.identifier, content: content, trigger: trigger))
+            await add(request)
         }
+    }
+
+    /// Schedules one request, replacing any pending under its identifier.
+    static func add(_ request: ReminderRequest) async {
+        let content = UNMutableNotificationContent()
+        content.title = request.title
+        content.subtitle = request.subtitle
+        content.body = request.body
+        content.sound = .default
+        content.categoryIdentifier = request.categoryIdentifier
+        content.userInfo = request.userInfo
+        let trigger = UNCalendarNotificationTrigger(dateMatching: request.fireAt, repeats: false)
+        try? await UNUserNotificationCenter.current()
+            .add(UNNotificationRequest(identifier: request.identifier, content: content, trigger: trigger))
     }
 
     /// Whether the user has turned notifications off for the app.
     static func isDenied() async -> Bool {
         await UNUserNotificationCenter.current().notificationSettings().authorizationStatus == .denied
+    }
+}
+
+/// What a reminder's Done and Snooze buttons, and a tap on a reminder, do.
+nonisolated enum ReminderResponse: Equatable, Sendable {
+    /// The notification itself was tapped: open the app on the Today tab.
+    case openToday
+    /// Done: check the habit off when `checkOff`, which is only when the
+    /// reminder's day is today, then clear the habit's delivered reminders
+    /// for `day`.
+    case done(habitID: UUID, day: String, checkOff: Bool)
+    /// Snooze: remind again at `at`, or schedule nothing when that is nil
+    /// because 30 minutes later falls on another day. `kind` is the kind of
+    /// the reminder snoozed.
+    case snooze(habitID: UUID, day: String, kind: PlannedReminder.Kind?, at: Date?)
+    /// Dismissed, or a reminder without the habit and day it is about.
+    case ignore
+}
+
+/// The Done and Snooze buttons on a per-habit reminder, and the pure
+/// decisions behind them. The app carries them out.
+nonisolated enum ReminderActions {
+    static let categoryIdentifier = "habitReminder"
+    static let doneIdentifier = "done"
+    static let snoozeIdentifier = "snooze"
+    static let snoozeMinutes = 30
+
+    /// Neither button opens the app.
+    static var categories: Set<UNNotificationCategory> {
+        [UNNotificationCategory(
+            identifier: categoryIdentifier,
+            actions: [
+                UNNotificationAction(identifier: doneIdentifier, title: "Done", options: []),
+                UNNotificationAction(identifier: snoozeIdentifier, title: "Snooze", options: []),
+            ],
+            intentIdentifiers: [],
+            options: []
+        )]
+    }
+
+    /// Posted on the main actor after a button has written to the store, so
+    /// an open app reloads it as it does on a return to the foreground.
+    static let storeDidChange = Notification.Name("ReminderActions.storeDidChange")
+    /// Posted on the main actor when a reminder is tapped.
+    static let openToday = Notification.Name("ReminderActions.openToday")
+
+    /// What to do for `actionIdentifier` on a notification with `userInfo`,
+    /// answered at `now`.
+    static func response(
+        actionIdentifier: String,
+        userInfo: [String: String],
+        now: Date,
+        calendar: Calendar = .current
+    ) -> ReminderResponse {
+        if actionIdentifier == UNNotificationDefaultActionIdentifier { return .openToday }
+        guard let habitID = userInfo[ReminderRequest.habitIDKey].flatMap(UUID.init(uuidString:)),
+              let day = userInfo[ReminderRequest.dayKey], !day.isEmpty else { return .ignore }
+        switch actionIdentifier {
+        case doneIdentifier:
+            return .done(habitID: habitID, day: day, checkOff: day == DayKey.string(for: now, calendar: calendar))
+        case snoozeIdentifier:
+            return .snooze(
+                habitID: habitID,
+                day: day,
+                kind: userInfo[ReminderRequest.kindKey].flatMap(PlannedReminder.Kind.init(rawValue:)),
+                at: snoozeTime(day: day, now: now, calendar: calendar)
+            )
+        default:
+            return .ignore
+        }
+    }
+
+    /// 30 minutes after `now`, or nil when that is not on the reminder's day.
+    static func snoozeTime(day: String, now: Date, calendar: Calendar = .current) -> Date? {
+        guard let date = calendar.date(byAdding: .minute, value: snoozeMinutes, to: now),
+              DayKey.string(for: date, calendar: calendar) == day else { return nil }
+        return date
+    }
+
+    /// The identifier of a habit's snooze on a day.
+    static func snoozeIdentifier(habitID: UUID, day: String) -> String {
+        "\(habitID.uuidString).\(day).\(PlannedReminder.Kind.snooze.rawValue)"
+    }
+
+    /// The snooze notification: worded like the other reminders with the
+    /// label "Snoozed", naming the anchor of the reminder snoozed, and with
+    /// the same buttons.
+    static func snoozeRequest(
+        habit: Habit,
+        day: String,
+        snoozedKind: PlannedReminder.Kind?,
+        at date: Date,
+        calendar: Calendar = .current
+    ) -> ReminderRequest {
+        let text = ReminderText.content(
+            for: .snooze,
+            habitName: habit.name,
+            anchorName: ReminderText.anchorName(for: snoozedKind ?? .snooze, habit: habit),
+            reason: habit.why
+        )
+        return ReminderRequest(
+            identifier: snoozeIdentifier(habitID: habit.id, day: day),
+            title: text.title,
+            subtitle: text.subtitle,
+            body: text.body,
+            fireAt: calendar.dateComponents(ReminderScheduler.fireAtComponents, from: date),
+            categoryIdentifier: categoryIdentifier,
+            habitID: habit.id,
+            day: day,
+            kind: snoozedKind
+        )
+    }
+
+    /// Whether a refresh keeps a pending request the plan does not contain:
+    /// only a snooze whose habit is live, due on the snooze's day and not
+    /// done that day.
+    static func keepsSnooze(
+        _ request: ReminderRequest,
+        habits: [Habit],
+        completions: [Completion],
+        dayType: (Date) -> DayType,
+        calendar: Calendar = .current
+    ) -> Bool {
+        guard request.identifier.hasSuffix(".\(PlannedReminder.Kind.snooze.rawValue)"),
+              let habitID = request.habitID,
+              let date = date(ofDay: request.day, calendar: calendar) else { return false }
+        let live = completions.filter { $0.deletedAt == nil }
+        if live.contains(where: { $0.day == request.day && $0.habit?.id == habitID }) { return false }
+        let due = DaySchedule.dueHabits(
+            habits.filter { $0.deletedAt == nil },
+            on: date,
+            dayType: dayType(date),
+            weekCompletions: live,
+            calendar: calendar
+        )
+        return due.contains { $0.id == habitID }
+    }
+
+    /// Of the delivered notification identifiers, the ones for this habit on
+    /// this day, which Done clears from Notification Center.
+    static func deliveredToClear(_ identifiers: [String], habitID: UUID, day: String) -> [String] {
+        let prefix = "\(habitID.uuidString).\(day)."
+        return identifiers.filter { $0.hasPrefix(prefix) }
+    }
+
+    /// The start of the day a `DayKey` string names.
+    static func date(ofDay day: String, calendar: Calendar = .current) -> Date? {
+        let parts = day.split(separator: "-").compactMap { Int($0) }
+        guard parts.count == 3 else { return nil }
+        return calendar.date(from: DateComponents(year: parts[0], month: parts[1], day: parts[2]))
     }
 }
