@@ -84,3 +84,9 @@
   - Description: Replace the plain list on the Habits tab with the screen in docs/mockups/habits-screen.html: a "Habits" header with the active count, the banked freezes and a "New habit" button, then one card per habit, including habits not due today. Each card shows the name, a schedule and anchor line, the streak and 30-day percentage, a four-week heatmap with the oldest day first, and a check-off circle for today that is disabled when the habit is not due. Tapping a card opens the existing editor. Add a HabitStats function that returns done, missed or not due for each of a habit's last 28 days, with tests.
   - File: `Anchor/Anchor/HabitsView.swift`, `Anchor/Anchor/ContentView.swift`, `Anchor/Shared/HabitStats.swift`, `Anchor/AnchorTests/HabitStatsTests.swift`, `docs/mockups/habits-screen.html`
   <!-- id: b4ea4267-670d-482a-a398-d2753d11a284 -->
+
+- [ ] **[MEDIUM]** Build the Stats screen from the mockup and make it the home tab
+  - Type: feature
+  - Description: Replace the placeholder on the Stats tab with the screen in docs/mockups/stats-screen.html and open the app on it. Build the header with the anchor mark drawn from the mockup's SVG paths, the name "Anchor", the date and the day-type button; a strip of today's due habits as check-off circles with names, scrolling sideways past five; a "This week" card with one bar per day of the calendar week for the daily score, today highlighted and future days as stubs, plus the line "N% so far · last week M%"; and a "Last 30 days" card with one row per habit showing its percentage bar, percentage and streak. Add HabitStats functions for a week's daily scores and a week's overall percentage, with tests.
+  - File: `Anchor/Anchor/StatsView.swift`, `Anchor/Anchor/ContentView.swift`, `Anchor/Shared/HabitStats.swift`, `Anchor/AnchorTests/HabitStatsTests.swift`, `docs/mockups/stats-screen.html`
+  <!-- id: 7820aa65-54e0-4098-a95d-c3cd0d339fca -->
