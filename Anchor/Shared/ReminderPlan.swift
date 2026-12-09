@@ -53,6 +53,9 @@ nonisolated enum ReminderPlan {
     /// - a persistent one also gets a follow-up an hour later and a last
     ///   call three hours after the nudge, or 30 minutes before its window
     ///   closes when it has one;
+    /// - with a window, a nudge or follow-up at or after the window's end
+    ///   is left out, as is a last call not after the nudge and a follow-up
+    ///   not before the last call;
     /// - a gentle or persistent habit with a second-chance time gets a
     ///   nudge then.
     /// Log-only habits get none.
@@ -115,10 +118,25 @@ nonisolated enum ReminderPlan {
                 for habit in open where habit.reminderLevel != .logOnly {
                     var times: [(PlannedReminder.Kind, Int)] = []
                     if let reminder = habit.reminderMinutes {
-                        times.append((.nudge, reminder))
+                        let windowEnd = habit.windowEndMinutes
+                        if windowEnd.map({ reminder < $0 }) ?? true {
+                            times.append((.nudge, reminder))
+                        }
                         if habit.reminderLevel == .persistent {
-                            times.append((.followUp, reminder + 60))
-                            times.append((.lastCall, habit.windowEndMinutes.map { $0 - 30 } ?? reminder + 180))
+                            let followUp = reminder + 60
+                            if let windowEnd {
+                                let lastCall = windowEnd - 30
+                                // Before the last call is also before the window's end.
+                                if followUp < lastCall {
+                                    times.append((.followUp, followUp))
+                                }
+                                if lastCall > reminder {
+                                    times.append((.lastCall, lastCall))
+                                }
+                            } else {
+                                times.append((.followUp, followUp))
+                                times.append((.lastCall, reminder + 180))
+                            }
                         }
                     }
                     if let secondChance = habit.secondChanceMinutes {
