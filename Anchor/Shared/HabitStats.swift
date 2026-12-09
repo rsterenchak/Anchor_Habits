@@ -173,16 +173,53 @@ nonisolated struct HabitStats {
     /// The habits due on the day `day` falls on, and how many of them were
     /// checked off. Which habits are due follows `DaySchedule.dueHabits`, so
     /// for today it matches what the widget shows. Defaults to `date`.
+    ///
+    /// Habits whose history starts after that day are left out. A
+    /// times-per-week habit is due until its week's target was met on
+    /// earlier days of that week, as in `lastFourWeeks(for:)`.
     func dailyScore(on day: Date? = nil) -> DailyScore {
         let day = day ?? date
+        let start = calendar.startOfDay(for: day)
+        let key = DayKey.string(for: day, calendar: calendar)
+        // Only the days before this one count toward its week's target;
+        // `DaySchedule` would also count later days of a past week.
         let due = DaySchedule.dueHabits(
-            habits,
+            habits.filter { startDay(of: $0) <= start },
             on: day,
             dayType: dayType(day),
-            weekCompletions: completions,
+            weekCompletions: completions.filter { $0.day < key },
             calendar: calendar
         )
         return DailyScore(done: due.filter { isDone($0, on: day) }.count, due: due.count)
+    }
+
+    // MARK: Week
+
+    /// The daily score of each of the seven days in the calendar week
+    /// containing `day`, in the calendar's week order. Days after `date` have
+    /// not happened yet and are nil. Today's score counts what is done so
+    /// far. Defaults to the week containing `date`.
+    func weekDailyScores(inWeekOf day: Date? = nil) -> [DailyScore?] {
+        let today = calendar.startOfDay(for: date)
+        return weekDays(of: day ?? date).map { $0 > today ? nil : dailyScore(on: $0) }
+    }
+
+    /// The share of due habits checked off across the calendar week
+    /// containing `day`, up to and including `date`, from 0 to 1. Nil when
+    /// nothing in that span was due. Defaults to the week containing `date`.
+    ///
+    /// As in `thirtyDayPercentage(for:)`, today counts only what is done, so
+    /// an open today does not pull the percentage down.
+    func weekPercentage(inWeekOf day: Date? = nil) -> Double? {
+        let today = calendar.startOfDay(for: date)
+        var done = 0
+        var due = 0
+        for weekDay in weekDays(of: day ?? date) where weekDay <= today {
+            let score = dailyScore(on: weekDay)
+            done += score.done
+            due += weekDay == today ? score.done : score.due
+        }
+        return due == 0 ? nil : Double(done) / Double(due)
     }
 
     // MARK: Heatmap
@@ -295,6 +332,15 @@ nonisolated struct HabitStats {
 
     private func isDone(_ habit: Habit, on day: Date) -> Bool {
         doneDays[habit.id]?.contains(DayKey.string(for: day, calendar: calendar)) ?? false
+    }
+
+    /// The start of each of the seven days in the calendar week containing
+    /// `day`, first day first.
+    private func weekDays(of day: Date) -> [Date] {
+        guard let week = calendar.dateInterval(of: .weekOfYear, for: day) else {
+            return [calendar.startOfDay(for: day)]
+        }
+        return (0..<7).compactMap { calendar.date(byAdding: .day, value: $0, to: week.start) }
     }
 
     /// The number of distinct days in `week` that `habit` was checked off.
