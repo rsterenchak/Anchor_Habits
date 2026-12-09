@@ -103,7 +103,7 @@
   - File: `Anchor/Anchor/HabitsView.swift`, `Anchor/Anchor/WorkDaysSheet.swift`, `Anchor/Shared/DayTypeResolver.swift`, `Anchor/AnchorTests/DayTypeResolverTests.swift`
   <!-- id: bc9160a5-895d-4812-b8cb-75c092f55aa5 -->
 
-- [ ] **[MEDIUM]** Add the reminder plan: which notifications are due and when
+- [x] **[MEDIUM]** Add the reminder plan: which notifications are due and when — Completed: 2026-12-09
   - Type: feature
   - Description: Add a pure function in Anchor/Shared that returns the notifications to schedule for a span of days, given the habits, completions, each day's type and the current time, and schedules nothing itself. On a routine day a gentle habit gets one nudge at its reminder time; a persistent habit also gets a follow-up one hour later and a last call three hours after the nudge, or 30 minutes before its window closes when it has one; any habit with a second chance gets a nudge at that time; log-only habits and habits that are done or not due get none. On a free day there are no per-habit reminders, only a nudge at 12:00 and a sweep at 8:00 PM, each only when something due is still open. Give every planned notification a stable identifier built from habit, day and kind, drop any whose time has passed, return at most 60 in time order, and cover each rule with tests.
   - File: `Anchor/Shared/ReminderPlan.swift`, `Anchor/AnchorTests/ReminderPlanTests.swift`
