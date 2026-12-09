@@ -237,6 +237,38 @@ final class AnchorStore {
         return try recordCompletion(of: habit, slot: slot, at: now, now: now)
     }
 
+    /// The day before the one `date` falls on, the only past day the app
+    /// corrects.
+    func yesterday(of date: Date) -> Date {
+        calendar.date(byAdding: .day, value: -1, to: calendar.startOfDay(for: date)) ?? date
+    }
+
+    /// Checks off the live habit with this ID for yesterday, as the
+    /// yesterday card's "I did it" does: the completion's day is the day
+    /// before `now`, its `completedAt` is `now` and its slot is
+    /// `loggedLater`. Returns nil, writing nothing, if there is no such
+    /// habit. A habit already checked off yesterday keeps that completion.
+    @discardableResult
+    func logLater(habitID: UUID, at now: Date = .now) throws -> Completion? {
+        guard let habit = try habits().first(where: { $0.id == habitID }) else { return nil }
+        let day = DayKey.string(for: yesterday(of: now), calendar: calendar)
+        return try recordCompletion(of: habit, slot: .loggedLater, at: now, day: day, now: now)
+    }
+
+    /// Undoes the yesterday card's "I did it" for the habit with this ID by
+    /// soft-deleting its `loggedLater` completion for the day before `now`.
+    /// A check-off made yesterday itself is left alone. Returns the undone
+    /// completion, or nil if there was none.
+    @discardableResult
+    func undoLogLater(habitID: UUID, at now: Date = .now) throws -> Completion? {
+        let day = DayKey.string(for: yesterday(of: now), calendar: calendar)
+        guard let completion = try completions(on: day).first(where: {
+            $0.habit?.id == habitID && $0.slot == .loggedLater
+        }) else { return nil }
+        try undo(completion, now: now)
+        return completion
+    }
+
     /// The slot a check-off of `habit` at `date` lands in.
     ///
     /// - On a free day, `freeDay`.
