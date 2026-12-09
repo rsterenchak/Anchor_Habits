@@ -144,3 +144,9 @@
   - Description: A check-off, undo or day-type switch made on the widget leaves the pending notifications as they were until the app is next opened, so a habit checked off on the widget still gets its follow-up and last call. After each intent in WidgetIntents.swift writes, await a reminder refresh through the same newly opened store, before the intent returns. Give ReminderScheduler's refresh a way to never ask for notification permission and use it here: the widget must not show the permission prompt, and does nothing when notifications are not authorized. A check-off from the widget also clears that habit's delivered reminders for today, as Done on a notification does. Update the scheduler's comment that says only the app calls it. Whether a widget process is allowed to read and change the app's pending notifications is not confirmed; this task builds it and Robert checks the result on a simulator, so do not describe the behaviour as verified in the PR or in CLAUDE.md.
   - File: `Anchor/AnchorWidget/WidgetIntents.swift`, `Anchor/Shared/ReminderScheduler.swift`, `Anchor/AnchorTests/ReminderSchedulerTests.swift`
   <!-- id: 709ff87b-704e-417f-94fb-77ceed2f2989 -->
+
+- [ ] **[LOW]** Order the editor's weekday chips like the work-days sheet
+  - Type: bug
+  - Description: The habit editor's "Certain days" chips come from a fixed Monday-first list (`weekdayChips` in HabitEditorView), while the work-days sheet orders its chips with `WorkDays.weekOrder(calendar:)`, which follows the phone's calendar. On a US phone one starts on Monday and the other on Sunday. Build the editor's chips from `WorkDays.weekOrder` with the store's calendar so both screens start the week on the same day, and keep each chip's letter, accessibility name and weekday number unchanged.
+  - File: `Anchor/Anchor/HabitEditorView.swift`
+  <!-- id: c6b05332-8b00-4154-8d20-69e35ac83370 -->
