@@ -1,0 +1,65 @@
+<!doctype html>
+<!--
+Surface: Yesterday card. The only place a past day is corrected.
+It sits at the top of the Today screen, above the score card, and is drawn here on its own in two states.
+
+When it shows: yesterday had at least one habit that was due and is not checked off, or a habit
+that was logged later from this card, and the card has not been hidden for that day.
+Times-per-week habits are never listed. Only yesterday can be corrected; the card is gone the next day.
+
+State 1, rows still open: each open habit has an "I did it" button. The header button reads "They were missed".
+State 2, after a tap: that row shows a filled check, "Logged later" and an "Undo" button.
+When no row is still open the header button reads "Hide".
+Either header button hides the card until the next day and changes no check-off.
+
+"I did it" records a check-off for yesterday. It counts in full toward the streak, the freezes and the
+30-day percentage, and is stored as logged later so the "On time or rescued" card leaves it out.
+Habit names are sample values.
+-->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Anchor yesterday card</title>
+</head>
+<body style="margin:0;background:#0f1215;color:#f2f4f5;font-family:-apple-system,'SF Pro Text',system-ui,'Inter',sans-serif">
+<div style="width:390px;margin:0 auto;box-sizing:border-box;padding:24px 20px;background:#0f1215;display:flex;flex-direction:column;gap:10px">
+
+<span style="font-size:11px;font-weight:700;color:#a3abb3;letter-spacing:0.06em;text-transform:uppercase">State 1 · rows still open</span>
+<div style="box-sizing:border-box;padding:14px 16px;border-radius:18px;border:1px solid #4a525b;display:flex;flex-direction:column;gap:10px">
+<div style="display:flex;align-items:center;justify-content:space-between">
+<span style="font-size:14px;font-weight:700">Yesterday · 2 left open</span>
+<button style="height:44px;padding:0 6px;border:0;background:transparent;color:#a3abb3;font:600 13px -apple-system,'SF Pro Text',system-ui,'Inter',sans-serif">They were missed</button>
+</div>
+<div style="display:flex;align-items:center;gap:12px">
+<span style="flex:1;font-size:15px;font-weight:600">Vitamins</span>
+<button style="height:44px;flex:none;padding:0 16px;border:0;border-radius:22px;background:#4ade80;color:#0f1215;font:700 13px -apple-system,'SF Pro Text',system-ui,'Inter',sans-serif">I did it</button>
+</div>
+<div style="display:flex;align-items:center;gap:12px">
+<span style="flex:1;font-size:15px;font-weight:600">LeetCode or debugging drill</span>
+<button style="height:44px;flex:none;padding:0 16px;border:0;border-radius:22px;background:#4ade80;color:#0f1215;font:700 13px -apple-system,'SF Pro Text',system-ui,'Inter',sans-serif">I did it</button>
+</div>
+<span style="font-size:12px;color:#a3abb3">Only yesterday can be corrected. This card is gone tomorrow.</span>
+</div>
+
+<span style="margin-top:14px;font-size:11px;font-weight:700;color:#a3abb3;letter-spacing:0.06em;text-transform:uppercase">State 2 · one row logged later</span>
+<div style="box-sizing:border-box;padding:14px 16px;border-radius:18px;border:1px solid #4a525b;display:flex;flex-direction:column;gap:10px">
+<div style="display:flex;align-items:center;justify-content:space-between">
+<span style="font-size:14px;font-weight:700">Yesterday · 1 left open</span>
+<button style="height:44px;padding:0 6px;border:0;background:transparent;color:#a3abb3;font:600 13px -apple-system,'SF Pro Text',system-ui,'Inter',sans-serif">They were missed</button>
+</div>
+<div style="display:flex;align-items:center;gap:12px">
+<span style="width:24px;height:24px;flex:none;box-sizing:border-box;border-radius:50%;background:#4ade80;display:flex;align-items:center;justify-content:center"><svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true" style="fill:none;stroke:#15181c;stroke-width:3.5;stroke-linecap:round;stroke-linejoin:round"><path d="M5 12.5l4.5 4.5L19 7.5"></path></svg></span>
+<span style="flex:1;display:flex;flex-direction:column;gap:2px"><span style="font-size:15px;font-weight:600">Vitamins</span><span style="font-size:12px;color:#a3abb3">Logged later</span></span>
+<button style="height:44px;flex:none;padding:0 16px;border:1px solid #4a525b;border-radius:22px;background:transparent;color:#f2f4f5;font:600 13px -apple-system,'SF Pro Text',system-ui,'Inter',sans-serif">Undo</button>
+</div>
+<div style="display:flex;align-items:center;gap:12px">
+<span style="flex:1;font-size:15px;font-weight:600">LeetCode or debugging drill</span>
+<button style="height:44px;flex:none;padding:0 16px;border:0;border-radius:22px;background:#4ade80;color:#0f1215;font:700 13px -apple-system,'SF Pro Text',system-ui,'Inter',sans-serif">I did it</button>
+</div>
+<span style="font-size:12px;color:#a3abb3">Only yesterday can be corrected. This card is gone tomorrow.</span>
+</div>
+
+</div>
+</body>
+</html>
