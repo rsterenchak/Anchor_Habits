@@ -288,4 +288,96 @@ struct ReminderPlanTests {
         // 60 is five whole days of 12.
         #expect(reminders.last?.day == "2026-12-10")
     }
+
+    // MARK: Daylight-saving days
+
+    /// A clock time in New York on any day, for the changeover days
+    /// outside December 2026.
+    func clock(_ year: Int, _ month: Int, _ day: Int, _ hour: Int = 0, _ minute: Int = 0) -> Date {
+        calendar.date(from: DateComponents(year: year, month: month, day: day, hour: hour, minute: minute))!
+    }
+
+    func utc(_ iso: String) -> Date {
+        ISO8601DateFormatter().date(from: iso)!
+    }
+
+    @Test func anOrdinaryDayKeepsItsClockTimes() throws {
+        let store = try makeStore()
+        _ = try store.createHabit(
+            name: "Vitamins", reminderMinutes: 8 * 60, secondChanceMinutes: 21 * 60,
+            reminderLevel: .persistent, now: date(1)
+        )
+
+        let reminders = try plan(store, now: date(10))
+        // EST is UTC-5.
+        #expect(reminders.map(\.date) == [
+            utc("2026-12-10T13:00:00Z"), utc("2026-12-10T14:00:00Z"),
+            utc("2026-12-10T16:00:00Z"), utc("2026-12-11T02:00:00Z"),
+        ])
+    }
+
+    @Test func theSpringChangeoverKeepsClockTimes() throws {
+        let store = try makeStore()
+        _ = try store.createHabit(
+            name: "Vitamins", reminderMinutes: 8 * 60, secondChanceMinutes: 21 * 60,
+            reminderLevel: .persistent, now: clock(2027, 3, 1)
+        )
+
+        // Clocks go from 2:00 EST to 3:00 EDT on March 14, 2027.
+        let reminders = try plan(store, now: clock(2027, 3, 14))
+        #expect(reminders.map(\.kind) == [.nudge, .followUp, .lastCall, .secondChance])
+        // EDT is UTC-4.
+        #expect(reminders.map(\.date) == [
+            utc("2027-03-14T12:00:00Z"), utc("2027-03-14T13:00:00Z"),
+            utc("2027-03-14T15:00:00Z"), utc("2027-03-15T01:00:00Z"),
+        ])
+    }
+
+    @Test func aTimeInTheSkippedHourMovesToTheNextValidTime() throws {
+        let store = try makeStore()
+        _ = try store.createHabit(name: "Fiber", reminderMinutes: 2 * 60 + 30, now: clock(2027, 3, 1))
+
+        let reminders = try plan(store, now: clock(2027, 3, 14))
+        // 2:30 does not exist; 3:00 EDT is the next valid time.
+        #expect(reminders.map(\.date) == [utc("2027-03-14T07:00:00Z")])
+    }
+
+    @Test func theAutumnChangeoverKeepsClockTimes() throws {
+        let store = try makeStore()
+        _ = try store.createHabit(
+            name: "Vitamins", reminderMinutes: 8 * 60, secondChanceMinutes: 21 * 60,
+            reminderLevel: .persistent, now: clock(2026, 10, 1)
+        )
+
+        // Clocks go from 2:00 EDT back to 1:00 EST on November 1, 2026.
+        let reminders = try plan(store, now: clock(2026, 11, 1))
+        #expect(reminders.map(\.kind) == [.nudge, .followUp, .lastCall, .secondChance])
+        // EST is UTC-5.
+        #expect(reminders.map(\.date) == [
+            utc("2026-11-01T13:00:00Z"), utc("2026-11-01T14:00:00Z"),
+            utc("2026-11-01T16:00:00Z"), utc("2026-11-02T02:00:00Z"),
+        ])
+    }
+
+    @Test func aTimeInTheRepeatedHourIsItsFirstOccurrence() throws {
+        let store = try makeStore()
+        _ = try store.createHabit(name: "Fiber", reminderMinutes: 1 * 60 + 30, now: clock(2026, 10, 1))
+
+        let reminders = try plan(store, now: clock(2026, 11, 1))
+        // 1:30 EDT, before the clocks go back.
+        #expect(reminders.map(\.date) == [utc("2026-11-01T05:30:00Z")])
+    }
+
+    @Test func aLastCallPastMidnightFallsOnTheNextDaysClock() throws {
+        let store = try makeStore()
+        _ = try store.createHabit(name: "Vitamins", reminderMinutes: 23 * 60, reminderLevel: .persistent, now: clock(2027, 3, 1))
+
+        // March 13 at 11:00 PM EST; the last call is 2:00 AM on the 14th,
+        // inside the skipped hour, so 3:00 EDT.
+        let reminders = try plan(store, now: clock(2027, 3, 13))
+        #expect(reminders.map(\.kind) == [.nudge, .followUp, .lastCall])
+        #expect(reminders.map(\.date) == [
+            utc("2027-03-14T04:00:00Z"), utc("2027-03-14T05:00:00Z"), utc("2027-03-14T07:00:00Z"),
+        ])
+    }
 }

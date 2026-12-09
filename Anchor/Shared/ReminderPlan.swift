@@ -102,7 +102,7 @@ nonisolated enum ReminderPlan {
             .filter { !done.contains($0.id) }
 
             func at(_ minutes: Int) -> Date? {
-                calendar.date(byAdding: .minute, value: minutes, to: dayStart)
+                clockTime(minutes, on: dayStart, calendar: calendar)
             }
 
             switch type {
@@ -161,5 +161,28 @@ nonisolated enum ReminderPlan {
             .sorted { $0.date != $1.date ? $0.date < $1.date : $0.identifier < $1.identifier }
             .prefix(maxReminders)
             .map { $0 }
+    }
+
+    /// The clock time `minutes` after midnight on the day starting at
+    /// `dayStart`, built from the hour and minute rather than by adding
+    /// minutes, so 8:00 AM stays 8:00 AM on a day the clocks change.
+    /// Minutes past 24 hours fall on the following days. A time inside
+    /// the hour skipped in spring moves to the next valid time; a time in
+    /// the hour repeated in autumn is its first occurrence.
+    static func clockTime(_ minutes: Int, on dayStart: Date, calendar: Calendar) -> Date? {
+        guard minutes >= 0 else { return nil }
+        let minutesPerDay = 24 * 60
+        let dayOffset = minutes / minutesPerDay
+        let clock = minutes % minutesPerDay
+        guard let day = calendar.date(byAdding: .day, value: dayOffset, to: dayStart) else { return nil }
+        return calendar.date(
+            bySettingHour: clock / 60,
+            minute: clock % 60,
+            second: 0,
+            of: day,
+            matchingPolicy: .nextTime,
+            repeatedTimePolicy: .first,
+            direction: .forward
+        )
     }
 }
