@@ -85,7 +85,7 @@
   - File: `Anchor/Anchor/HabitsView.swift`, `Anchor/Anchor/ContentView.swift`, `Anchor/Shared/HabitStats.swift`, `Anchor/AnchorTests/HabitStatsTests.swift`, `docs/mockups/habits-screen.html`
   <!-- id: b4ea4267-670d-482a-a398-d2753d11a284 -->
 
-- [ ] **[MEDIUM]** Build the Stats screen from the mockup and make it the home tab
+- [x] **[MEDIUM]** Build the Stats screen from the mockup and make it the home tab — Completed: 2026-12-09
   - Type: feature
   - Description: Replace the placeholder on the Stats tab with the screen in docs/mockups/stats-screen.html and open the app on it. Build the header with the anchor mark drawn from the mockup's SVG paths, the name "Anchor", the date and the day-type button; a strip of today's due habits as check-off circles with names, scrolling sideways past five; a "This week" card with one bar per day of the calendar week for the daily score, today highlighted and future days as stubs, plus the line "N% so far · last week M%"; and a "Last 30 days" card with one row per habit showing its percentage bar, percentage and streak. Add HabitStats functions for a week's daily scores and a week's overall percentage, with tests.
   - File: `Anchor/Anchor/StatsView.swift`, `Anchor/Anchor/ContentView.swift`, `Anchor/Shared/HabitStats.swift`, `Anchor/AnchorTests/HabitStatsTests.swift`, `docs/mockups/stats-screen.html`

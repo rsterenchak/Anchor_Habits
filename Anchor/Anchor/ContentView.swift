@@ -4,8 +4,7 @@
 //
 //  Created by Robert Sterenchak on 12/6/26.
 //
-//  The app's three tabs: Today, Stats and Habits. Stats is a placeholder
-//  until its screen from docs/mockups/ is built.
+//  The app's three tabs: Today, Stats and Habits. The app opens on Stats.
 //
 
 import SwiftUI
@@ -20,7 +19,7 @@ private enum AppTab: Hashable {
 
 struct ContentView: View {
     @Environment(\.scenePhase) private var scenePhase
-    @State private var tab: AppTab = .today
+    @State private var tab: AppTab = .stats
     @State private var store: AnchorStore
     @State private var today = DayKey.string(for: .now)
     @State private var hasLeftForeground = false
@@ -47,7 +46,8 @@ struct ContentView: View {
                     .tag(AppTab.today)
                     .toolbarBackground(AppColor.background, for: .tabBar)
                     .toolbarBackground(.visible, for: .tabBar)
-                StatsPlaceholder()
+                StatsView(store: store, day: today)
+                    .id(ObjectIdentifier(store))
                     .tabItem { Label("Stats", systemImage: "chart.bar") }
                     .tag(AppTab.stats)
                     .toolbarBackground(AppColor.background, for: .tabBar)
@@ -89,17 +89,6 @@ struct ContentView: View {
         } catch {
             reloadError = "Could not reload habits. \(error.localizedDescription)"
         }
-    }
-}
-
-/// The Stats tab until its screen is built.
-private struct StatsPlaceholder: View {
-    var body: some View {
-        Text("Stats are coming soon.")
-            .font(.system(size: 15))
-            .foregroundStyle(AppColor.secondary)
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background(AppColor.background)
     }
 }
 

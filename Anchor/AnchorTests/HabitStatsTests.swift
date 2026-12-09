@@ -312,6 +312,93 @@ struct HabitStatsTests {
         #expect(score.fraction == nil)
     }
 
+    @Test func dailyScoreLeavesOutHabitsNotStartedYet() throws {
+        let store = try makeStore()
+        let fiber = try store.createHabit(name: "Fiber", now: date(1))
+        _ = try store.createHabit(name: "Vitamins", now: date(8))
+        let done = try checkOff(store, fiber, [7, 8])
+
+        let stats = try stats(store, done, at: date(10))
+        #expect(stats.dailyScore(on: date(7)) == DailyScore(done: 1, due: 1))
+        #expect(stats.dailyScore(on: date(8)) == DailyScore(done: 1, due: 2))
+    }
+
+    @Test func dailyScoreCountsOnlyEarlierDaysTowardAWeeklyTarget() throws {
+        let store = try makeStore()
+        let workout = try store.createHabit(name: "Workout", schedule: .timesPerWeek(2), now: date(1))
+        // The week of Nov 29 to Dec 5: done Dec 3 and 4, so met by Dec 5.
+        let done = try checkOff(store, workout, [3, 4])
+
+        let stats = try stats(store, done, at: date(10))
+        // Later check-offs that week do not make Dec 1 not due.
+        #expect(stats.dailyScore(on: date(1)) == DailyScore(done: 0, due: 1))
+        #expect(stats.dailyScore(on: date(4)) == DailyScore(done: 1, due: 1))
+        #expect(stats.dailyScore(on: date(5)) == DailyScore(done: 0, due: 0))
+    }
+
+    // MARK: Week
+
+    @Test func weekDailyScoresRunInWeekOrderWithFutureDaysNil() throws {
+        let store = try makeStore()
+        let fiber = try store.createHabit(name: "Fiber", now: date(1))
+        let vitamins = try store.createHabit(name: "Vitamins", now: date(8))
+        // The week of Dec 6 to Dec 12. Fiber missed Dec 8, Vitamins Dec 9.
+        let done = try checkOff(store, fiber, [6, 7, 9, 10]) + checkOff(store, vitamins, [8])
+
+        let scores = try stats(store, done, at: date(10)).weekDailyScores()
+        #expect(scores == [
+            DailyScore(done: 1, due: 1),
+            DailyScore(done: 1, due: 1),
+            DailyScore(done: 1, due: 2),
+            DailyScore(done: 1, due: 2),
+            // Today, with Vitamins still open.
+            DailyScore(done: 1, due: 2),
+            nil,
+            nil,
+        ])
+    }
+
+    @Test func weekDailyScoresForAPastWeekHaveNoFutureDays() throws {
+        let store = try makeStore()
+        let fiber = try store.createHabit(name: "Fiber", now: date(1))
+        let done = try checkOff(store, fiber, [1, 2])
+
+        let scores = try stats(store, done, at: date(10)).weekDailyScores(inWeekOf: date(3))
+        // Nov 29 and 30 come before Fiber starts.
+        #expect(scores == [
+            DailyScore(done: 0, due: 0),
+            DailyScore(done: 0, due: 0),
+            DailyScore(done: 1, due: 1),
+            DailyScore(done: 1, due: 1),
+            DailyScore(done: 0, due: 1),
+            DailyScore(done: 0, due: 1),
+            DailyScore(done: 0, due: 1),
+        ])
+    }
+
+    @Test func weekPercentageCountsTheWeekSoFarAndAnOpenTodayDoesNotPullItDown() throws {
+        let store = try makeStore()
+        let fiber = try store.createHabit(name: "Fiber", now: date(1))
+        let vitamins = try store.createHabit(name: "Vitamins", now: date(8))
+        let done = try checkOff(store, fiber, [1, 2, 3, 6, 7, 9, 10]) + checkOff(store, vitamins, [8])
+
+        let stats = try stats(store, done, at: date(10))
+        // Dec 6 to 9: 4 of 6 done. Today: Fiber done, Vitamins open.
+        #expect(stats.weekPercentage() == 5.0 / 7.0)
+        // Last week, Dec 1 to 5: 3 of 5 done.
+        #expect(stats.weekPercentage(inWeekOf: date(3)) == 0.6)
+    }
+
+    @Test func weekPercentageWithNothingDueIsNil() throws {
+        let store = try makeStore()
+        _ = try store.createHabit(name: "Fiber", now: date(10))
+
+        let stats = try stats(store, [], at: date(10))
+        // Fiber is open today and nothing came before it.
+        #expect(stats.weekPercentage() == nil)
+        #expect(stats.weekPercentage(inWeekOf: date(3)) == nil)
+    }
+
     // MARK: Heatmap
 
     @Test func lastFourWeeksRunsOldestFirstAndEndsToday() throws {
