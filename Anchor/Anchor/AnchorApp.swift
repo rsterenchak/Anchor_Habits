@@ -8,6 +8,7 @@
 import SwiftUI
 import SwiftData
 import UserNotifications
+import WidgetKit
 
 @main
 struct AnchorApp: App {
@@ -15,10 +16,12 @@ struct AnchorApp: App {
     private let store: AnchorStore?
     private let storeError: String?
     /// Held here because the notification center keeps only a weak reference.
-    private let banners = ForegroundBanners()
+    private let notifications = NotificationDelegate()
 
     init() {
-        UNUserNotificationCenter.current().delegate = banners
+        let center = UNUserNotificationCenter.current()
+        center.delegate = notifications
+        center.setNotificationCategories(ReminderActions.categories)
         do {
             store = AnchorStore(container: try AnchorPersistence.makeContainer())
             storeError = nil
@@ -40,13 +43,73 @@ struct AnchorApp: App {
     }
 }
 
-/// Shows reminders as banners while the app is open too; by default the
-/// system shows nothing for an app in the foreground.
-final class ForegroundBanners: NSObject, UNUserNotificationCenterDelegate {
+/// Shows reminders as banners while the app is open too, since by default
+/// the system shows nothing for an app in the foreground, and answers a
+/// reminder's buttons and taps.
+final class NotificationDelegate: NSObject, UNUserNotificationCenterDelegate {
     nonisolated func userNotificationCenter(
         _ center: UNUserNotificationCenter,
         willPresent notification: UNNotification
     ) async -> UNNotificationPresentationOptions {
         [.banner, .list, .sound]
+    }
+
+    /// The system suspends the app once this returns, so it returns only
+    /// after the action and the reminder refresh after it have finished.
+    nonisolated func userNotificationCenter(
+        _ center: UNUserNotificationCenter,
+        didReceive response: UNNotificationResponse
+    ) async {
+        let actionIdentifier = response.actionIdentifier
+        var userInfo: [String: String] = [:]
+        for (key, value) in response.notification.request.content.userInfo {
+            if let key = key as? String, let value = value as? String {
+                userInfo[key] = value
+            }
+        }
+        await ReminderResponder.handle(
+            ReminderActions.response(actionIdentifier: actionIdentifier, userInfo: userInfo, now: .now)
+        )
+    }
+}
+
+/// Carries out a reminder's buttons and taps in the app's process.
+@MainActor
+enum ReminderResponder {
+    /// Set by a tap that arrives before the tabs are on screen, as on a cold
+    /// launch, so `ContentView` opens on Today when it appears.
+    static var wantsToday = false
+
+    static func handle(_ response: ReminderResponse) async {
+        switch response {
+        case .ignore:
+            return
+        case .openToday:
+            wantsToday = true
+            NotificationCenter.default.post(name: ReminderActions.openToday, object: nil)
+        case let .done(habitID, day, checkOff):
+            // A new container, so the write lands on what is on disk now,
+            // including the widget's check-offs.
+            guard let store = try? AnchorStore(container: AnchorPersistence.makeContainer()) else { return }
+            if checkOff {
+                _ = try? store.checkOff(habitID: habitID)
+            }
+            let center = UNUserNotificationCenter.current()
+            let delivered = await center.deliveredNotifications().map(\.request.identifier)
+            center.removeDeliveredNotifications(
+                withIdentifiers: ReminderActions.deliveredToClear(delivered, habitID: habitID, day: day)
+            )
+            WidgetCenter.shared.reloadAllTimelines()
+            NotificationCenter.default.post(name: ReminderActions.storeDidChange, object: nil)
+            await ReminderScheduler.refreshAndWait(store: store)
+        case let .snooze(habitID, day, kind, date):
+            guard let store = try? AnchorStore(container: AnchorPersistence.makeContainer()) else { return }
+            if let date, let habit = try? store.habits().first(where: { $0.id == habitID }) {
+                await ReminderScheduler.add(
+                    ReminderActions.snoozeRequest(habit: habit, day: day, snoozedKind: kind, at: date, calendar: store.calendar)
+                )
+            }
+            await ReminderScheduler.refreshAndWait(store: store)
+        }
     }
 }

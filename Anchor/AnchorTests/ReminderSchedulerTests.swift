@@ -279,4 +279,207 @@ struct ReminderSchedulerTests {
         // Every day is a work day, so there are no free-day reminders either.
         #expect(try ReminderScheduler.requests(store: store, now: date(10, 7), workDays: Set(1...7)).isEmpty)
     }
+
+    // MARK: Buttons
+
+    @Test func aHabitsRequestsCarryTheButtonsAndTheHabitAndDay() throws {
+        let store = try makeStore()
+        let fiber = try store.createHabit(name: "Fiber", reminderMinutes: 7 * 60, now: date(1))
+        let requests = try ReminderScheduler.requests(store: store, now: date(10, 6), workDays: workDays)
+
+        let nudge = try #require(requests.first { $0.identifier == "\(fiber.id.uuidString).2026-12-10.nudge" })
+        #expect(nudge.categoryIdentifier == ReminderActions.categoryIdentifier)
+        #expect(nudge.habitID == fiber.id)
+        #expect(nudge.day == "2026-12-10")
+        #expect(nudge.userInfo == ["habitID": fiber.id.uuidString, "day": "2026-12-10", "kind": "nudge"])
+
+        let sweep = try #require(requests.first { $0.identifier == "free.2026-12-12.freeDaySweep" })
+        #expect(sweep.categoryIdentifier == "")
+        #expect(sweep.habitID == nil)
+        #expect(sweep.userInfo.isEmpty)
+    }
+
+    @Test func aRequestReadBackFromItsUserInfoMatchesTheOneScheduled() {
+        let id = UUID()
+        let scheduled = ReminderRequest(
+            identifier: "\(id.uuidString).2026-12-10.nudge", title: "Fiber", body: "Time for it",
+            fireAt: DateComponents(year: 2026, month: 12, day: 10, hour: 7, minute: 0),
+            categoryIdentifier: ReminderActions.categoryIdentifier, habitID: id, day: "2026-12-10", kind: .nudge
+        )
+        let readBack = ReminderRequest(
+            identifier: scheduled.identifier, title: "Fiber", subtitle: "", body: "Time for it",
+            fireAt: scheduled.fireAt, categoryIdentifier: scheduled.categoryIdentifier,
+            userInfo: scheduled.userInfo as [AnyHashable: Any]
+        )
+        #expect(readBack == scheduled)
+    }
+
+    @Test func aPendingReminderWithoutButtonsIsReplaced() {
+        let id = UUID()
+        let withButtons = ReminderRequest(
+            identifier: "a", title: "Fiber", body: "Time for it",
+            fireAt: DateComponents(year: 2026, month: 12, day: 10, hour: 7, minute: 0),
+            categoryIdentifier: ReminderActions.categoryIdentifier, habitID: id, day: "2026-12-10", kind: .nudge
+        )
+        let changes = ReminderScheduler.changes(planned: [withButtons], pending: [request("a")])
+        #expect(changes.remove.isEmpty)
+        #expect(changes.add == [withButtons])
+    }
+
+    @Test func theButtonsDoNotOpenTheApp() throws {
+        let category = try #require(ReminderActions.categories.first)
+        #expect(category.identifier == ReminderActions.categoryIdentifier)
+        #expect(category.actions.map(\.title) == ["Done", "Snooze"])
+        #expect(category.actions.allSatisfy { !$0.options.contains(.foreground) })
+    }
+
+    @Test func tappingAReminderOpensToday() {
+        let response = ReminderActions.response(
+            actionIdentifier: UNNotificationDefaultActionIdentifier, userInfo: [:], now: date(10, 7), calendar: calendar
+        )
+        #expect(response == .openToday)
+        #expect(ReminderActions.response(
+            actionIdentifier: UNNotificationDismissActionIdentifier, userInfo: [:], now: date(10, 7), calendar: calendar
+        ) == .ignore)
+    }
+
+    @Test func doneChecksOffOnlyOnTheReminderDay() {
+        let id = UUID()
+        let today = ReminderActions.response(
+            actionIdentifier: ReminderActions.doneIdentifier,
+            userInfo: ["habitID": id.uuidString, "day": "2026-12-10", "kind": "nudge"],
+            now: date(10, 7, 5), calendar: calendar
+        )
+        #expect(today == .done(habitID: id, day: "2026-12-10", checkOff: true))
+
+        let earlier = ReminderActions.response(
+            actionIdentifier: ReminderActions.doneIdentifier,
+            userInfo: ["habitID": id.uuidString, "day": "2026-12-09", "kind": "nudge"],
+            now: date(10, 7, 5), calendar: calendar
+        )
+        #expect(earlier == .done(habitID: id, day: "2026-12-09", checkOff: false))
+    }
+
+    @Test func aButtonWithoutAHabitAndDayDoesNothing() {
+        for action in [ReminderActions.doneIdentifier, ReminderActions.snoozeIdentifier] {
+            #expect(ReminderActions.response(actionIdentifier: action, userInfo: [:], now: date(10, 7), calendar: calendar) == .ignore)
+            #expect(ReminderActions.response(
+                actionIdentifier: action, userInfo: ["habitID": UUID().uuidString], now: date(10, 7), calendar: calendar
+            ) == .ignore)
+        }
+    }
+
+    @Test func snoozeRemindsThirtyMinutesLaterOnTheSameDayOnly() {
+        let id = UUID()
+        let info = ["habitID": id.uuidString, "day": "2026-12-10", "kind": "secondChance"]
+        let snooze = ReminderActions.response(
+            actionIdentifier: ReminderActions.snoozeIdentifier, userInfo: info, now: date(10, 19, 10), calendar: calendar
+        )
+        #expect(snooze == .snooze(habitID: id, day: "2026-12-10", kind: .secondChance, at: date(10, 19, 40)))
+
+        #expect(ReminderActions.snoozeTime(day: "2026-12-10", now: date(10, 23, 29), calendar: calendar) == date(10, 23, 59))
+        #expect(ReminderActions.snoozeTime(day: "2026-12-10", now: date(10, 23, 30), calendar: calendar) == nil)
+        let late = ReminderActions.response(
+            actionIdentifier: ReminderActions.snoozeIdentifier, userInfo: info, now: date(10, 23, 45), calendar: calendar
+        )
+        #expect(late == .snooze(habitID: id, day: "2026-12-10", kind: .secondChance, at: nil))
+        // An old reminder snoozed the next morning schedules nothing either.
+        #expect(ReminderActions.snoozeTime(day: "2026-12-09", now: date(10, 8), calendar: calendar) == nil)
+    }
+
+    @Test func aSnoozeIsWordedLikeTheOthersWithItsButtons() throws {
+        let store = try makeStore()
+        let shower = try store.createAnchor(name: "Before shower", sortOrder: 0)
+        let dinner = try store.createAnchor(name: "After dinner", sortOrder: 1)
+        let fiber = try store.createHabit(
+            name: "Fiber", anchor: shower, reminderMinutes: 7 * 60,
+            secondChanceAnchor: dinner, secondChanceMinutes: 19 * 60
+        )
+        let snooze = ReminderActions.snoozeRequest(habit: fiber, day: "2026-12-10", snoozedKind: .nudge, at: date(10, 7, 30), calendar: calendar)
+        #expect(snooze.identifier == "\(fiber.id.uuidString).2026-12-10.snooze")
+        #expect(snooze.title == "Fiber")
+        #expect(snooze.subtitle == "")
+        #expect(snooze.body == "Snoozed · Before shower")
+        #expect(snooze.categoryIdentifier == ReminderActions.categoryIdentifier)
+        #expect(snooze.habitID == fiber.id)
+        #expect(snooze.day == "2026-12-10")
+        #expect(snooze.fireAt == DateComponents(year: 2026, month: 12, day: 10, hour: 7, minute: 30))
+
+        let secondChance = ReminderActions.snoozeRequest(habit: fiber, day: "2026-12-10", snoozedKind: .secondChance, at: date(10, 19, 30), calendar: calendar)
+        #expect(secondChance.body == "Snoozed · After dinner")
+
+        let rotations = try store.createHabit(name: "Rotations", why: "So my shoulder stays fixed", anchor: shower, reminderMinutes: 7 * 60)
+        let reasoned = ReminderActions.snoozeRequest(habit: rotations, day: "2026-12-10", snoozedKind: .nudge, at: date(10, 7, 30), calendar: calendar)
+        #expect(reasoned.subtitle == "Snoozed · Before shower")
+        #expect(reasoned.body == "So my shoulder stays fixed")
+    }
+
+    @Test func aPendingSnoozeIsKeptWhileItsHabitIsOpenThatDay() throws {
+        let store = try makeStore()
+        let fiber = try store.createHabit(name: "Fiber", reminderMinutes: 7 * 60, now: date(1))
+        let snooze = ReminderActions.snoozeRequest(habit: fiber, day: "2026-12-10", snoozedKind: .nudge, at: date(10, 7, 30), calendar: calendar)
+        func keeps() throws -> Bool {
+            ReminderActions.keepsSnooze(
+                snooze, habits: try store.habits(), completions: try store.liveCompletions(),
+                dayType: try store.dayTypeLookup(workDays: workDays), calendar: calendar
+            )
+        }
+        #expect(try keeps())
+
+        let planned = try ReminderScheduler.requests(store: store, now: date(10, 7, 5), workDays: workDays)
+        let kept = ReminderScheduler.changes(planned: planned, pending: planned + [snooze]) { _ in try! keeps() }
+        #expect(!kept.remove.contains(snooze.identifier))
+        #expect(!kept.add.contains(snooze))
+
+        let completion = try store.recordCompletion(of: fiber, slot: .primary, at: date(10, 7, 10))
+        #expect(!(try keeps()))
+        let removed = ReminderScheduler.changes(planned: planned, pending: planned + [snooze]) { _ in try! keeps() }
+        #expect(removed.remove.contains(snooze.identifier))
+
+        try store.undo(completion)
+        #expect(try keeps())
+        try store.deleteHabit(fiber)
+        #expect(!(try keeps()))
+    }
+
+    @Test func aSnoozeForAHabitNotDueThatDayIsRemoved() throws {
+        let store = try makeStore()
+        // Due on Mondays only; Dec 10 is a Thursday.
+        let stretch = try store.createHabit(name: "Stretch", schedule: .weekdays([2]), reminderMinutes: 7 * 60, now: date(1))
+        let snooze = ReminderActions.snoozeRequest(habit: stretch, day: "2026-12-10", snoozedKind: .nudge, at: date(10, 7, 30), calendar: calendar)
+        #expect(!ReminderActions.keepsSnooze(
+            snooze, habits: try store.habits(), completions: try store.liveCompletions(),
+            dayType: try store.dayTypeLookup(workDays: workDays), calendar: calendar
+        ))
+    }
+
+    @Test func onlyASnoozeIsKeptOutsideThePlan() throws {
+        let store = try makeStore()
+        let fiber = try store.createHabit(name: "Fiber", reminderMinutes: 7 * 60, now: date(1))
+        let nudge = ReminderRequest(
+            identifier: "\(fiber.id.uuidString).2026-12-10.nudge", title: "Fiber", body: "Time for it",
+            fireAt: DateComponents(year: 2026, month: 12, day: 10, hour: 7, minute: 0),
+            categoryIdentifier: ReminderActions.categoryIdentifier, habitID: fiber.id, day: "2026-12-10", kind: .nudge
+        )
+        #expect(!ReminderActions.keepsSnooze(
+            nudge, habits: try store.habits(), completions: [],
+            dayType: try store.dayTypeLookup(workDays: workDays), calendar: calendar
+        ))
+    }
+
+    @Test func doneClearsOnlyThatHabitsDeliveredRemindersForTheDay() {
+        let id = UUID()
+        let other = UUID()
+        let delivered = [
+            "\(id.uuidString).2026-12-10.nudge",
+            "\(id.uuidString).2026-12-10.snooze",
+            "\(id.uuidString).2026-12-09.nudge",
+            "\(other.uuidString).2026-12-10.nudge",
+            "free.2026-12-10.freeDayNudge",
+        ]
+        #expect(ReminderActions.deliveredToClear(delivered, habitID: id, day: "2026-12-10") == [
+            "\(id.uuidString).2026-12-10.nudge",
+            "\(id.uuidString).2026-12-10.snooze",
+        ])
+    }
 }
