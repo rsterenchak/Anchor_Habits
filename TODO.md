@@ -139,7 +139,7 @@
   - File: `Anchor/Shared/ReminderPlan.swift`, `Anchor/AnchorTests/ReminderPlanTests.swift`
   <!-- id: ca43325a-23c7-4f60-bec3-6b2ad33670aa -->
 
-- [ ] **[MEDIUM]** Refresh reminders from the widget's buttons
+- [x] **[MEDIUM]** Refresh reminders from the widget's buttons — Completed: 2026-12-09
   - Type: feature
   - Description: A check-off, undo or day-type switch made on the widget leaves the pending notifications as they were until the app is next opened, so a habit checked off on the widget still gets its follow-up and last call. After each intent in WidgetIntents.swift writes, await a reminder refresh through the same newly opened store, before the intent returns. Give ReminderScheduler's refresh a way to never ask for notification permission and use it here: the widget must not show the permission prompt, and does nothing when notifications are not authorized. A check-off from the widget also clears that habit's delivered reminders for today, as Done on a notification does. Update the scheduler's comment that says only the app calls it. Whether a widget process is allowed to read and change the app's pending notifications is not confirmed; this task builds it and Robert checks the result on a simulator, so do not describe the behaviour as verified in the PR or in CLAUDE.md.
   - File: `Anchor/AnchorWidget/WidgetIntents.swift`, `Anchor/Shared/ReminderScheduler.swift`, `Anchor/AnchorTests/ReminderSchedulerTests.swift`

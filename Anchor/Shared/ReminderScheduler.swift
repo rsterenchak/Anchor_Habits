@@ -151,9 +151,9 @@ nonisolated enum ReminderText {
 /// Keeps the pending local notifications matching `ReminderPlan` for the
 /// next `days` days.
 ///
-/// Only the app calls it, after launch, on each return to the foreground and
-/// after each write. The widget's check-offs reach the notifications the next
-/// time the app refreshes.
+/// The app calls it after launch, on each return to the foreground and after
+/// each write. The widget's buttons call it after each write too, with
+/// `askPermission` false so the widget never shows the permission prompt.
 @MainActor
 enum ReminderScheduler {
     static let days = 7
@@ -175,10 +175,15 @@ enum ReminderScheduler {
         }
     }
 
-    /// Ask for permission only while it has never been asked, and only once
-    /// there is a habit that would be reminded about.
-    nonisolated static func shouldAskPermission(_ status: UNAuthorizationStatus, habits: [Habit]) -> Bool {
-        status == .notDetermined && habits.contains { $0.deletedAt == nil && $0.reminderLevel != .logOnly }
+    /// Ask for permission only when the caller may ask, only while it has
+    /// never been asked, and only once there is a habit that would be
+    /// reminded about.
+    nonisolated static func shouldAskPermission(
+        _ status: UNAuthorizationStatus,
+        habits: [Habit],
+        mayAsk: Bool = true
+    ) -> Bool {
+        mayAsk && status == .notDetermined && habits.contains { $0.deletedAt == nil && $0.reminderLevel != .logOnly }
     }
 
     /// Removes the pending identifiers the plan no longer contains and adds
@@ -249,28 +254,40 @@ enum ReminderScheduler {
     private static var latest: Task<Void, Never>?
 
     /// Brings the pending notifications in line with the store. Asks for
-    /// permission first when `shouldAskPermission` says so, and does nothing
-    /// more when notifications are not authorized.
-    static func refresh(store: AnchorStore) {
+    /// permission first when `shouldAskPermission` says so, never when
+    /// `askPermission` is false, and does nothing more when notifications are
+    /// not authorized.
+    static func refresh(store: AnchorStore, askPermission: Bool = true) {
         let previous = latest
         latest = Task {
             await previous?.value
-            await update(store: store)
+            await update(store: store, askPermission: askPermission)
         }
     }
 
-    /// `refresh(store:)`, returning once it has finished. A notification
-    /// action awaits this, because the system suspends the app as soon as
-    /// the action's handler returns.
-    static func refreshAndWait(store: AnchorStore) async {
-        refresh(store: store)
+    /// `refresh(store:askPermission:)`, returning once it has finished. A
+    /// notification action and a widget button await this, because the
+    /// system suspends the process as soon as they return.
+    static func refreshAndWait(store: AnchorStore, askPermission: Bool = true) async {
+        refresh(store: store, askPermission: askPermission)
         await latest?.value
     }
 
-    private static func update(store: AnchorStore) async {
+    /// Removes a habit's delivered reminders for a day from Notification
+    /// Center, as Done on a reminder does.
+    static func clearDelivered(habitID: UUID, day: String) async {
+        let center = UNUserNotificationCenter.current()
+        let delivered = await center.deliveredNotifications().map(\.request.identifier)
+        let identifiers = ReminderActions.deliveredToClear(delivered, habitID: habitID, day: day)
+        if !identifiers.isEmpty {
+            center.removeDeliveredNotifications(withIdentifiers: identifiers)
+        }
+    }
+
+    private static func update(store: AnchorStore, askPermission: Bool) async {
         let center = UNUserNotificationCenter.current()
         var status = await center.notificationSettings().authorizationStatus
-        if shouldAskPermission(status, habits: (try? store.habits()) ?? []) {
+        if shouldAskPermission(status, habits: (try? store.habits()) ?? [], mayAsk: askPermission) {
             _ = try? await center.requestAuthorization(options: [.alert, .sound])
             status = await center.notificationSettings().authorizationStatus
             NotificationCenter.default.post(name: authorizationDidChange, object: nil)

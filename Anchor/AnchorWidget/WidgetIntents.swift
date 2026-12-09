@@ -9,6 +9,11 @@
 //  tapped, but not other Anchor widgets on the home screen. Each intent
 //  therefore reloads all timelines itself.
 //
+//  Each intent then brings the pending reminders in line with what it wrote,
+//  through the same store, before it returns. It never asks for notification
+//  permission, so the widget never shows the prompt, and the refresh does
+//  nothing when notifications are not authorized.
+//
 
 import AppIntents
 import Foundation
@@ -33,8 +38,11 @@ struct CheckOffIntent: AppIntent {
     func perform() async throws -> some IntentResult {
         guard let id = UUID(uuidString: habitID) else { return .result() }
         let store = AnchorStore(container: try AnchorPersistence.makeContainer())
-        try store.checkOff(habitID: id)
+        let now = Date.now
+        try store.checkOff(habitID: id, at: now)
         WidgetCenter.shared.reloadAllTimelines()
+        await ReminderScheduler.clearDelivered(habitID: id, day: DayKey.string(for: now, calendar: store.calendar))
+        await ReminderScheduler.refreshAndWait(store: store, askPermission: false)
         return .result()
     }
 }
@@ -49,6 +57,7 @@ struct UndoCheckOffIntent: AppIntent {
         let store = AnchorStore(container: try AnchorPersistence.makeContainer())
         try store.undoMostRecent(on: DayKey.string(for: .now))
         WidgetCenter.shared.reloadAllTimelines()
+        await ReminderScheduler.refreshAndWait(store: store, askPermission: false)
         return .result()
     }
 }
@@ -78,8 +87,10 @@ struct ToggleCheckOffIntent: AppIntent {
             try store.undo(done, now: now)
         } else {
             try store.checkOff(habitID: id, at: now)
+            await ReminderScheduler.clearDelivered(habitID: id, day: DayKey.string(for: now, calendar: store.calendar))
         }
         WidgetCenter.shared.reloadAllTimelines()
+        await ReminderScheduler.refreshAndWait(store: store, askPermission: false)
         return .result()
     }
 }
@@ -106,6 +117,7 @@ struct SetDayTypeIntent: AppIntent {
         let store = AnchorStore(container: try AnchorPersistence.makeContainer())
         try store.setDayType(dayType, for: DayKey.string(for: .now))
         WidgetCenter.shared.reloadAllTimelines()
+        await ReminderScheduler.refreshAndWait(store: store, askPermission: false)
         return .result()
     }
 }
