@@ -104,11 +104,16 @@ struct HabitEditorView: View {
     @State private var isConfirmingDelete = false
     @State private var errorMessage: String?
 
-    /// M T W T F S S, as `Calendar` weekday numbers.
-    private static let weekdayChips: [(number: Int, letter: String, name: String)] = [
-        (2, "M", "Monday"), (3, "T", "Tuesday"), (4, "W", "Wednesday"), (5, "T", "Thursday"),
-        (6, "F", "Friday"), (7, "S", "Saturday"), (1, "S", "Sunday"),
-    ]
+    /// The "Certain days" chips as `Calendar` weekday numbers, each with its
+    /// letter and spoken name, in the calendar's week order so they start on
+    /// the same day as the work-days sheet.
+    static func weekdayChips(calendar: Calendar) -> [(number: Int, letter: String, name: String)] {
+        let chips: [Int: (letter: String, name: String)] = [
+            1: ("S", "Sunday"), 2: ("M", "Monday"), 3: ("T", "Tuesday"), 4: ("W", "Wednesday"),
+            5: ("T", "Thursday"), 6: ("F", "Friday"), 7: ("S", "Saturday"),
+        ]
+        return WorkDays.weekOrder(calendar: calendar).map { ($0, chips[$0]!.letter, chips[$0]!.name) }
+    }
 
     private var isNew: Bool { habitID == nil }
 
@@ -216,7 +221,7 @@ struct HabitEditorView: View {
                 EmptyView()
             case .weekdays:
                 HStack(spacing: 6) {
-                    ForEach(Self.weekdayChips, id: \.number) { chip in
+                    ForEach(Self.weekdayChips(calendar: store.calendar), id: \.number) { chip in
                         weekdayChip(chip.number, chip.letter, chip.name)
                     }
                 }
