@@ -115,7 +115,7 @@
   - File: `Anchor/Shared/ReminderScheduler.swift`, `Anchor/AnchorTests/ReminderSchedulerTests.swift`, `Anchor/Anchor/AnchorApp.swift`, `Anchor/Anchor/ContentView.swift`, `Anchor/Anchor/TodayView.swift`, `Anchor/Anchor/StatsView.swift`, `Anchor/Anchor/HabitsView.swift`, `Anchor/Anchor/HabitEditorView.swift`, `Anchor/Anchor/WorkDaysSheet.swift`
   <!-- id: 58f0822b-b1e0-4994-9dbd-157f212c4006 -->
 
-- [ ] **[LOW]** Keep a windowed habit's reminders inside its window
+- [x] **[LOW]** Keep a windowed habit's reminders inside its window — Completed: 2026-12-09
   - Type: bug
   - Description: ReminderPlan places a persistent habit's last call 30 minutes before its window closes without comparing it to the other reminders. A habit reminded at 9:00 with a window that closes at 9:45 gets its last call at 9:15 and its follow-up at 10:00, after the window has closed; a window that closes at 9:20 puts the last call at 8:50, before the nudge. For a habit with a window, drop the last call when it is not after the nudge, drop the follow-up when it is not before the last call, and drop a nudge or follow-up at or after the window's end. Leave the second-chance nudge as it is. Add a test for each case.
   - File: `Anchor/Shared/ReminderPlan.swift`, `Anchor/AnchorTests/ReminderPlanTests.swift`

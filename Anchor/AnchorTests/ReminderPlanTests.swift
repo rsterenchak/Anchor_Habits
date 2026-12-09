@@ -81,6 +81,85 @@ struct ReminderPlanTests {
         #expect(reminders.map(\.date) == [date(10, 18), date(10, 19), date(10, 22, 30)])
     }
 
+    @Test func aFollowUpThatIsNotBeforeTheLastCallIsDropped() throws {
+        let store = try makeStore()
+        // Last call 9:15, follow-up would be 10:00, after the window closes.
+        _ = try store.createHabit(
+            name: "Vitamins", reminderMinutes: 9 * 60, windowEndMinutes: 9 * 60 + 45,
+            reminderLevel: .persistent, now: date(1)
+        )
+
+        let reminders = try plan(store, now: date(10))
+        #expect(reminders.map(\.kind) == [.nudge, .lastCall])
+        #expect(reminders.map(\.date) == [date(10, 9), date(10, 9, 15)])
+    }
+
+    @Test func aFollowUpAtTheLastCallIsDropped() throws {
+        let store = try makeStore()
+        // Last call 10:00, the same minute as the follow-up.
+        _ = try store.createHabit(
+            name: "Vitamins", reminderMinutes: 9 * 60, windowEndMinutes: 10 * 60 + 30,
+            reminderLevel: .persistent, now: date(1)
+        )
+
+        let reminders = try plan(store, now: date(10))
+        #expect(reminders.map(\.kind) == [.nudge, .lastCall])
+        #expect(reminders.map(\.date) == [date(10, 9), date(10, 10)])
+    }
+
+    @Test func aLastCallThatIsNotAfterTheNudgeIsDropped() throws {
+        let store = try makeStore()
+        // Last call would be 8:50, before the 9:00 nudge.
+        _ = try store.createHabit(
+            name: "Vitamins", reminderMinutes: 9 * 60, windowEndMinutes: 9 * 60 + 20,
+            reminderLevel: .persistent, now: date(1)
+        )
+
+        let reminders = try plan(store, now: date(10))
+        #expect(reminders.map(\.kind) == [.nudge])
+        #expect(reminders.map(\.date) == [date(10, 9)])
+    }
+
+    @Test func aLastCallAtTheNudgeIsDropped() throws {
+        let store = try makeStore()
+        _ = try store.createHabit(
+            name: "Vitamins", reminderMinutes: 9 * 60, windowEndMinutes: 9 * 60 + 30,
+            reminderLevel: .persistent, now: date(1)
+        )
+
+        #expect(try plan(store, now: date(10)).map(\.kind) == [.nudge])
+    }
+
+    @Test func aNudgeAtOrAfterTheWindowsEndIsDropped() throws {
+        let store = try makeStore()
+        _ = try store.createHabit(
+            name: "Fiber", reminderMinutes: 10 * 60, windowEndMinutes: 10 * 60, now: date(1)
+        )
+        _ = try store.createHabit(
+            name: "Rotations", reminderMinutes: 11 * 60, windowEndMinutes: 10 * 60, now: date(1)
+        )
+        // Persistent: the last call (9:30) is before the nudge, so it goes too.
+        _ = try store.createHabit(
+            name: "Vitamins", reminderMinutes: 10 * 60, windowEndMinutes: 10 * 60,
+            reminderLevel: .persistent, now: date(1)
+        )
+
+        #expect(try plan(store, now: date(10)).isEmpty)
+    }
+
+    @Test func aWindowedSecondChanceIsKept() throws {
+        let store = try makeStore()
+        // The second chance is after the window closes and stays.
+        _ = try store.createHabit(
+            name: "Fiber", reminderMinutes: 11 * 60, secondChanceMinutes: 21 * 60,
+            windowEndMinutes: 10 * 60, now: date(1)
+        )
+
+        let reminders = try plan(store, now: date(10))
+        #expect(reminders.map(\.kind) == [.secondChance])
+        #expect(reminders.map(\.date) == [date(10, 21)])
+    }
+
     @Test func aSecondChanceGetsANudgeAtThatTime() throws {
         let store = try makeStore()
         _ = try store.createHabit(
