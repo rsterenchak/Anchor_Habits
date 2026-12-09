@@ -4,8 +4,9 @@
 //
 //  The Stats tab from docs/mockups/stats-screen.html, the tab the app opens
 //  on: the anchor mark and date with the day-type button, a strip of today's
-//  due habits to check off, this week's daily scores, and each habit's
-//  30-day percentage and streak.
+//  due habits to check off, this week's daily scores, each habit's 30-day
+//  percentage and streak, its weekday pattern, and how often a habit with a
+//  second chance was done on time or rescued.
 //
 
 import SwiftUI
@@ -39,6 +40,34 @@ struct ThirtyDayRow: Equatable {
     }
 }
 
+/// One row of the "Weekday pattern" card.
+struct WeekdayPatternRow: Equatable {
+    let id: UUID
+    let name: String
+    /// One cell per weekday in calendar order: the share done, from 0 to 1,
+    /// or nil for a weekday the habit was never due on.
+    let cells: [Double?]
+
+    /// The opacity of the accent green a cell is filled with, in the four
+    /// shades of the mockup.
+    static func shade(for fraction: Double) -> Double {
+        switch fraction {
+        case 0.9...: 1
+        case 0.7...: 0.7
+        case 0.45...: 0.4
+        default: 0.15
+        }
+    }
+}
+
+/// One bar of the "On time or rescued" card.
+struct RescueRow: Equatable {
+    let id: UUID
+    let name: String
+    /// Nil when no routine day was due in the last 30 days.
+    let split: SlotSplit?
+}
+
 /// A fraction as a whole percentage, such as "72%".
 private func percentText(_ fraction: Double) -> String {
     "\(Int((fraction * 100).rounded()))%"
@@ -54,6 +83,9 @@ struct StatsView: View {
     @State private var thisWeek: Double?
     @State private var lastWeek: Double?
     @State private var rows: [ThirtyDayRow] = []
+    @State private var weekdayLabels: [String] = []
+    @State private var patternRows: [WeekdayPatternRow] = []
+    @State private var rescueRows: [RescueRow] = []
     @State private var errorMessage: String?
 
     var body: some View {
@@ -66,6 +98,12 @@ struct StatsView: View {
                     }
                     WeekCard(bars: bars, summary: weekSummary)
                     ThirtyDayCard(rows: rows)
+                    if !patternRows.isEmpty {
+                        WeekdayPatternCard(labels: weekdayLabels, rows: patternRows)
+                    }
+                    if !rescueRows.isEmpty {
+                        RescueCard(rows: rescueRows)
+                    }
                     if let errorMessage {
                         Text(errorMessage)
                             .font(.system(size: 13))
@@ -144,7 +182,8 @@ struct StatsView: View {
             thisWeek = stats.weekPercentage()
             lastWeek = calendar.date(byAdding: .day, value: -7, to: today).flatMap { stats.weekPercentage(inWeekOf: $0) }
 
-            rows = try store.habits().map { habit in
+            let habits = try store.habits()
+            rows = habits.map { habit in
                 ThirtyDayRow(
                     id: habit.id,
                     name: habit.name,
@@ -152,6 +191,13 @@ struct StatsView: View {
                     streak: ThirtyDayRow.streakText(for: habit, stats: stats)
                 )
             }
+            weekdayLabels = stats.weekdayOrder.map { symbols[$0 - 1] }
+            patternRows = habits.map { habit in
+                WeekdayPatternRow(id: habit.id, name: habit.name, cells: stats.weekdayPattern(for: habit))
+            }
+            rescueRows = habits
+                .filter { $0.secondChanceMinutes != nil }
+                .map { RescueRow(id: $0.id, name: $0.name, split: stats.onTimeOrRescued(for: $0)) }
             errorMessage = nil
         } catch {
             errorMessage = error.localizedDescription
@@ -400,6 +446,176 @@ private struct ThirtyDayCard: View {
         .padding(.horizontal, 16)
         .padding(.vertical, 14)
         .background(AppColor.card, in: RoundedRectangle(cornerRadius: 18))
+    }
+}
+
+/// The border of a weekday the habit was never due on.
+private let notDueBorder = Color(red: 0x4a / 255, green: 0x52 / 255, blue: 0x5b / 255)
+
+/// "Weekday pattern": a row per habit and a column per weekday, each cell
+/// shaded by how often the habit was done on that weekday over the last 8
+/// weeks, or outlined when it was never due on it.
+private struct WeekdayPatternCard: View {
+    let labels: [String]
+    let rows: [WeekdayPatternRow]
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(alignment: .firstTextBaseline) {
+                Text("Weekday pattern")
+                    .font(.system(size: 14, weight: .bold))
+                Spacer()
+                Text("last 8 weeks")
+                    .font(.system(size: 12))
+                    .foregroundStyle(AppColor.secondary)
+            }
+            HStack(spacing: 6) {
+                Color.clear.frame(width: 74, height: 1)
+                ForEach(Array(labels.enumerated()), id: \.offset) { _, label in
+                    Text(label)
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(AppColor.secondary)
+                        .frame(maxWidth: .infinity)
+                }
+            }
+            .accessibilityHidden(true)
+            ForEach(rows, id: \.id) { row in
+                HStack(spacing: 6) {
+                    Text(row.name)
+                        .font(.system(size: 13, weight: .semibold))
+                        .lineLimit(1)
+                        .frame(width: 74, alignment: .leading)
+                    ForEach(Array(row.cells.enumerated()), id: \.offset) { _, cell in
+                        cellShape(cell)
+                            .frame(maxWidth: .infinity)
+                            .frame(height: 22)
+                    }
+                }
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(row.name)
+                .accessibilityValue(accessibilityValue(row))
+            }
+            legend
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 14)
+        .background(AppColor.card, in: RoundedRectangle(cornerRadius: 18))
+    }
+
+    @ViewBuilder
+    private func cellShape(_ cell: Double?, cornerRadius: CGFloat = 5) -> some View {
+        let shape = RoundedRectangle(cornerRadius: cornerRadius)
+        if let cell {
+            shape.fill(AppColor.accent.opacity(WeekdayPatternRow.shade(for: cell)))
+        } else {
+            shape.strokeBorder(notDueBorder, lineWidth: 1)
+        }
+    }
+
+    private var legend: some View {
+        HStack(spacing: 6) {
+            Text("Rarely done")
+            ForEach([0.0, 0.45, 0.7, 0.9], id: \.self) { fraction in
+                cellShape(fraction, cornerRadius: 3).frame(width: 14, height: 10)
+            }
+            Text("Always done")
+            Spacer(minLength: 0)
+            cellShape(nil, cornerRadius: 3).frame(width: 14, height: 10)
+            Text("Not due")
+        }
+        .font(.system(size: 11))
+        .foregroundStyle(AppColor.secondary)
+        .accessibilityHidden(true)
+    }
+
+    private func accessibilityValue(_ row: WeekdayPatternRow) -> String {
+        zip(labels, row.cells)
+            .map { label, cell in "\(label) \(cell.map(percentText) ?? "not due")" }
+            .joined(separator: ", ")
+    }
+}
+
+/// "On time or rescued": a bar per habit with a second-chance time, split
+/// into on-time check-offs, second-chance check-offs and missed days over
+/// the last 30 routine days.
+private struct RescueCard: View {
+    let rows: [RescueRow]
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(alignment: .firstTextBaseline) {
+                Text("On time or rescued")
+                    .font(.system(size: 14, weight: .bold))
+                Spacer()
+                Text("last 30 days")
+                    .font(.system(size: 12))
+                    .foregroundStyle(AppColor.secondary)
+            }
+            ForEach(rows, id: \.id) { row in
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(row.name)
+                        .font(.system(size: 13, weight: .semibold))
+                        .lineLimit(1)
+                    bar(row.split)
+                    Text(summary(row.split))
+                        .font(.system(size: 12))
+                        .foregroundStyle(AppColor.secondary)
+                }
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(row.name)
+                .accessibilityValue(summary(row.split))
+            }
+            HStack(spacing: 14) {
+                legendItem("On time") { RoundedRectangle(cornerRadius: 3).fill(AppColor.accent) }
+                legendItem("Second chance") { RoundedRectangle(cornerRadius: 3).strokeBorder(AppColor.accent, lineWidth: 2) }
+                legendItem("Missed") { RoundedRectangle(cornerRadius: 3).fill(trackColor) }
+            }
+            .font(.system(size: 11))
+            .foregroundStyle(AppColor.secondary)
+            .accessibilityHidden(true)
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 14)
+        .background(AppColor.card, in: RoundedRectangle(cornerRadius: 18))
+    }
+
+    /// The three segments side by side, each as wide as its share, leaving
+    /// out any that is empty.
+    private func bar(_ split: SlotSplit?) -> some View {
+        let gap: CGFloat = 3
+        let parts: [Double] = split.map { [$0.onTimeFraction, $0.rescuedFraction, $0.missedFraction] } ?? [0, 0, 1]
+        let shown: [Int] = parts.indices.filter { parts[$0] > 0 }
+        return GeometryReader { proxy in
+            let width = max(0, proxy.size.width - gap * CGFloat(max(0, shown.count - 1)))
+            HStack(spacing: gap) {
+                ForEach(shown, id: \.self) { index in
+                    segment(index).frame(width: width * parts[index])
+                }
+            }
+        }
+        .frame(height: 12)
+    }
+
+    @ViewBuilder
+    private func segment(_ index: Int) -> some View {
+        let shape = RoundedRectangle(cornerRadius: 4)
+        switch index {
+        case 0: shape.fill(AppColor.accent)
+        case 1: shape.strokeBorder(AppColor.accent, lineWidth: 2)
+        default: shape.fill(trackColor)
+        }
+    }
+
+    private func summary(_ split: SlotSplit?) -> String {
+        guard let split else { return "No routine days due yet" }
+        return "On time \(percentText(split.onTimeFraction)) · Rescued \(percentText(split.rescuedFraction)) · Missed \(percentText(split.missedFraction))"
+    }
+
+    private func legendItem<Swatch: View>(_ title: String, @ViewBuilder swatch: () -> Swatch) -> some View {
+        HStack(spacing: 5) {
+            swatch().frame(width: 12, height: 10)
+            Text(title)
+        }
     }
 }
 
