@@ -474,4 +474,117 @@ struct HabitStatsTests {
         ])
         #expect(stats.daysDoneThisWeek(for: workout) == 1)
     }
+
+    // MARK: Weekday pattern
+
+    @Test func weekdayPatternIsTheShareOfEachWeekdaysDueDaysDone() throws {
+        let store = try makeStore()
+        let fiber = try store.createHabit(name: "Fiber", now: date(1, month: 10))
+        // The 8 weeks ending Thursday Dec 10 start Friday Oct 16. Every day
+        // before today is done except Wednesdays and Mondays Nov 2 and 9.
+        let skipped: Set<String> = ["2026-11-02", "2026-11-09"]
+        let days = (1..<56).map { calendar.date(byAdding: .day, value: -$0, to: date(10, hour: 9))! }
+        var done = try days
+            .filter { calendar.component(.weekday, from: $0) != 4 }
+            .filter { !skipped.contains(DayKey.string(for: $0, calendar: calendar)) }
+            .map { try store.recordCompletion(of: fiber, slot: .primary, at: $0) }
+
+        // Sunday first. An open today does not pull Thursday down.
+        #expect(try stats(store, done, at: date(10)).weekdayPattern(for: fiber) == [1, 0.75, 1, 0, 1, 1, 1])
+
+        done += try checkOff(store, fiber, [10])
+        #expect(try stats(store, done, at: date(10)).weekdayPattern(for: fiber) == [1, 0.75, 1, 0, 1, 1, 1])
+    }
+
+    @Test func weekdayPatternLeavesWeekdaysNeverDueAsNil() throws {
+        let store = try makeStore()
+        // Monday, Wednesday, Friday, from Monday Nov 30.
+        let workout = try store.createHabit(name: "Workout", schedule: .weekdays([2, 4, 6]), now: date(30, month: 11))
+        // Dec 4 and Dec 9 missed. Tuesday Dec 8 was not due, so it is left out.
+        let done = try checkOff(store, workout, [30], month: 11) + checkOff(store, workout, [2, 7, 8])
+
+        #expect(try stats(store, done, at: date(10)).weekdayPattern(for: workout) == [nil, 1, nil, 0.5, nil, 0, nil])
+    }
+
+    @Test func weekdayPatternSkipsFreeDaysOnlyForHabitsThatSkipThem() throws {
+        let store = try makeStore()
+        let vitamins = try store.createHabit(name: "Vitamins", skipOnFreeDays: true, now: date(6))
+        let fiber = try store.createHabit(name: "Fiber", now: date(6))
+
+        let stats = try stats(store, [], at: date(10), dayType: weekendsFree)
+        // Sunday Dec 6 was free and missed.
+        #expect(stats.weekdayPattern(for: vitamins) == [nil, 0, 0, 0, nil, nil, nil])
+        #expect(stats.weekdayPattern(for: fiber) == [0, 0, 0, 0, nil, nil, nil])
+    }
+
+    @Test func weekdayOrderFollowsTheCalendarsFirstWeekday() throws {
+        let store = try makeStore()
+        #expect(try stats(store, [], at: date(10)).weekdayOrder == [1, 2, 3, 4, 5, 6, 7])
+
+        var mondayFirst = calendar
+        mondayFirst.firstWeekday = 2
+        let stats = HabitStats(habits: [], completions: [], date: date(10), calendar: mondayFirst) { _ in .routine }
+        #expect(stats.weekdayOrder == [2, 3, 4, 5, 6, 7, 1])
+    }
+
+    @Test func weekdayShadeUsesTheMockupsFourThresholds() {
+        #expect(WeekdayPatternRow.shade(for: 1) == 1)
+        #expect(WeekdayPatternRow.shade(for: 0.9) == 1)
+        #expect(WeekdayPatternRow.shade(for: 0.89) == 0.7)
+        #expect(WeekdayPatternRow.shade(for: 0.7) == 0.7)
+        #expect(WeekdayPatternRow.shade(for: 0.69) == 0.4)
+        #expect(WeekdayPatternRow.shade(for: 0.45) == 0.4)
+        #expect(WeekdayPatternRow.shade(for: 0.44) == 0.15)
+        #expect(WeekdayPatternRow.shade(for: 0) == 0.15)
+    }
+
+    // MARK: On time or rescued
+
+    @Test func onTimeOrRescuedSplitsDueRoutineDaysBySlot() throws {
+        let store = try makeStore()
+        let fiber = try store.createHabit(name: "Fiber", reminderMinutes: 8 * 60, secondChanceMinutes: 20 * 60, now: date(1))
+        // Routine days Dec 1 to 4 and 7 to 9: three on time (one in the
+        // window slot), two rescued, Dec 8 and 9 missed. The free weekend's
+        // check-off is left out.
+        var done = [
+            try store.recordCompletion(of: fiber, slot: .primary, at: date(1)),
+            try store.recordCompletion(of: fiber, slot: .secondChance, at: date(2)),
+            try store.recordCompletion(of: fiber, slot: .primary, at: date(3)),
+            try store.recordCompletion(of: fiber, slot: .window, at: date(4)),
+            try store.recordCompletion(of: fiber, slot: .freeDay, at: date(5)),
+            try store.recordCompletion(of: fiber, slot: .secondChance, at: date(7)),
+        ]
+
+        // An open today is left out.
+        let split = try #require(try stats(store, done, at: date(10), dayType: weekendsFree).onTimeOrRescued(for: fiber))
+        #expect(split == SlotSplit(onTime: 3, rescued: 2, missed: 2))
+        #expect(split.onTimeFraction == 3.0 / 7.0)
+        #expect(split.rescuedFraction == 2.0 / 7.0)
+        #expect(split.missedFraction == 2.0 / 7.0)
+
+        done.append(try store.recordCompletion(of: fiber, slot: .secondChance, at: date(10, hour: 21)))
+        #expect(try stats(store, done, at: date(10), dayType: weekendsFree).onTimeOrRescued(for: fiber)
+            == SlotSplit(onTime: 3, rescued: 3, missed: 2))
+    }
+
+    @Test func onTimeOrRescuedCoversOnlyTheLastThirtyDays() throws {
+        let store = try makeStore()
+        let fiber = try store.createHabit(name: "Fiber", reminderMinutes: 8 * 60, secondChanceMinutes: 20 * 60, now: date(1, month: 10))
+        // The 30 days ending Dec 10 start Nov 11. Nov 10 is outside them.
+        let done = try checkOff(store, fiber, 10...30, month: 11) + checkOff(store, fiber, 1...9)
+
+        #expect(try stats(store, done, at: date(10)).onTimeOrRescued(for: fiber) == SlotSplit(onTime: 29, rescued: 0, missed: 0))
+    }
+
+    @Test func onTimeOrRescuedIsNilWithoutASecondChanceOrAnythingDue() throws {
+        let store = try makeStore()
+        let vitamins = try store.createHabit(name: "Vitamins", reminderMinutes: 8 * 60, now: date(1))
+        // Created today and not done yet: nothing has been due.
+        let new = try store.createHabit(name: "New", reminderMinutes: 8 * 60, secondChanceMinutes: 20 * 60, now: date(10, hour: 8))
+        let done = try checkOff(store, vitamins, 1...9)
+
+        let stats = try stats(store, done, at: date(10))
+        #expect(stats.onTimeOrRescued(for: vitamins) == nil)
+        #expect(stats.onTimeOrRescued(for: new) == nil)
+    }
 }

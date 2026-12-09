@@ -91,7 +91,7 @@
   - File: `Anchor/Anchor/StatsView.swift`, `Anchor/Anchor/ContentView.swift`, `Anchor/Shared/HabitStats.swift`, `Anchor/AnchorTests/HabitStatsTests.swift`, `docs/mockups/stats-screen.html`
   <!-- id: 7820aa65-54e0-4098-a95d-c3cd0d339fca -->
 
-- [ ] **[MEDIUM]** Add the weekday pattern and on-time-or-rescued cards to the Stats screen
+- [x] **[MEDIUM]** Add the weekday pattern and on-time-or-rescued cards to the Stats screen — Completed: 2026-12-09
   - Type: feature
   - Description: Add the two cards drawn at the bottom of docs/mockups/stats-screen.html, below "Last 30 days". "Weekday pattern" is a grid with a row per habit and a column per weekday in calendar order; each cell shows how often the habit was done on that weekday over the last 8 weeks, using the four shades and thresholds in the mockup's header comment, and is outlined when the habit was never due on that weekday. "On time or rescued" has a bar per habit that has a second-chance time, split into primary-slot check-offs, second-chance check-offs and missed days over the last 30 days, counting routine days only, with the percentages written beneath. Add HabitStats functions for both, with tests, and hide the second card when no habit has a second chance.
   - File: `Anchor/Anchor/StatsView.swift`, `Anchor/Shared/HabitStats.swift`, `Anchor/AnchorTests/HabitStatsTests.swift`, `docs/mockups/stats-screen.html`

@@ -14,6 +14,25 @@ nonisolated struct DailyScore: Equatable, Sendable {
     var fraction: Double? { due == 0 ? nil : Double(done) / Double(due) }
 }
 
+/// How a habit's routine days went for its second-chance slot: checked off
+/// in the primary slot, rescued in the second-chance slot, or missed.
+nonisolated struct SlotSplit: Equatable, Sendable {
+    let onTime: Int
+    let rescued: Int
+    let missed: Int
+
+    var total: Int { onTime + rescued + missed }
+
+    /// Each count over `total`, or 0 when `total` is 0.
+    var onTimeFraction: Double { fraction(onTime) }
+    var rescuedFraction: Double { fraction(rescued) }
+    var missedFraction: Double { fraction(missed) }
+
+    private func fraction(_ count: Int) -> Double {
+        total == 0 ? 0 : Double(count) / Double(total)
+    }
+}
+
 /// How one day went for one habit, as a heatmap cell shows it.
 nonisolated enum DayMark: Equatable, Sendable {
     /// Checked off.
@@ -24,8 +43,9 @@ nonisolated enum DayMark: Equatable, Sendable {
     case notDue
 }
 
-/// Streaks, freezes, 30-day percentages and daily scores, derived from
-/// completion records as of `date`. Nothing here is stored.
+/// Streaks, freezes, 30-day percentages, daily scores, weekday patterns and
+/// second-chance splits, derived from completion records as of `date`.
+/// Nothing here is stored.
 ///
 /// Undone completions are ignored, and several check-offs of one habit on
 /// one day count once. A habit's history starts on the earlier of the day it
@@ -60,6 +80,9 @@ nonisolated struct HabitStats {
     private let completions: [Completion]
     /// For each habit, the `DayKey` strings of the days it was checked off.
     private let doneDays: [UUID: Set<String>]
+    /// For each habit and `DayKey` string, the slot of that day's earliest
+    /// check-off.
+    private let doneSlots: [UUID: [String: CompletionSlot]]
     /// Streaks and the freeze pool after replaying every day up to `date`.
     private var replay = FreezeReplay()
 
@@ -78,11 +101,16 @@ nonisolated struct HabitStats {
         let live = completions.filter { $0.deletedAt == nil }
         self.completions = live
         var doneDays: [UUID: Set<String>] = [:]
-        for completion in live {
+        var doneSlots: [UUID: [String: CompletionSlot]] = [:]
+        for completion in live.sorted(by: { $0.completedAt < $1.completedAt }) {
             guard let id = completion.habit?.id else { continue }
             doneDays[id, default: []].insert(completion.day)
+            if doneSlots[id]?[completion.day] == nil {
+                doneSlots[id, default: [:]][completion.day] = completion.slot
+            }
         }
         self.doneDays = doneDays
+        self.doneSlots = doneSlots
         self.replay = replayFreezes()
     }
 
@@ -242,18 +270,80 @@ nonisolated struct HabitStats {
             guard let day = calendar.date(byAdding: .day, value: -offset, to: today) else { return .notDue }
             if isDone(habit, on: day) { return .done }
             if day < start || day == today { return .notDue }
-            // Only the days before this one count toward its week's target;
-            // `DaySchedule` would also count later days of a past week.
-            let key = DayKey.string(for: day, calendar: calendar)
-            let due = DaySchedule.dueHabits(
-                [habit],
-                on: day,
-                dayType: dayType(day),
-                weekCompletions: completions.filter { $0.day < key },
-                calendar: calendar
-            )
-            return due.isEmpty ? .notDue : .missed
+            return isDueGivenEarlierDays(habit, on: day) ? .missed : .notDue
         }
+    }
+
+    // MARK: Weekday pattern
+
+    /// `Calendar` weekday numbers (1 = Sunday ... 7 = Saturday) in the
+    /// calendar's week order, the column order of `weekdayPattern(for:)`.
+    var weekdayOrder: [Int] {
+        (0..<7).map { (calendar.firstWeekday - 1 + $0) % 7 + 1 }
+    }
+
+    /// For each weekday in `weekdayOrder`, the share of `habit`'s due days
+    /// falling on that weekday in the 8 weeks (56 days) ending on `date` that
+    /// were checked off, from 0 to 1. Nil for a weekday the habit was never
+    /// due on in that span.
+    ///
+    /// Due days follow `lastFourWeeks(for:)`: days before the habit's history
+    /// starts are left out, today counts only once it is done, and a
+    /// times-per-week habit is due on a day until its week's target was met
+    /// on earlier days of that week. A check-off on a day that was not due
+    /// is left out.
+    func weekdayPattern(for habit: Habit) -> [Double?] {
+        let today = calendar.startOfDay(for: date)
+        let start = startDay(of: habit)
+        var due: [Int: Int] = [:]
+        var done: [Int: Int] = [:]
+        for offset in 0..<56 {
+            guard let day = calendar.date(byAdding: .day, value: -offset, to: today), day >= start else { continue }
+            let isDone = isDone(habit, on: day)
+            if day == today && !isDone { continue }
+            guard isDueGivenEarlierDays(habit, on: day) else { continue }
+            let weekday = calendar.component(.weekday, from: day)
+            due[weekday, default: 0] += 1
+            if isDone { done[weekday, default: 0] += 1 }
+        }
+        return weekdayOrder.map { weekday in
+            due[weekday].map { Double(done[weekday] ?? 0) / Double($0) }
+        }
+    }
+
+    // MARK: On time or rescued
+
+    /// How `habit`'s due routine days in the 30 days ending on `date` went:
+    /// checked off in the second-chance slot counts as rescued, checked off
+    /// in any other slot as on time, and not checked off as missed. Nil when
+    /// the habit has no second-chance time, or nothing was due in the span.
+    ///
+    /// Free days are left out. Otherwise due days follow
+    /// `weekdayPattern(for:)`: days before the habit's history starts are
+    /// left out, today counts only once it is done, and a check-off on a day
+    /// that was not due is left out.
+    func onTimeOrRescued(for habit: Habit) -> SlotSplit? {
+        guard habit.secondChanceMinutes != nil else { return nil }
+        let today = calendar.startOfDay(for: date)
+        let start = startDay(of: habit)
+        var onTime = 0
+        var rescued = 0
+        var missed = 0
+        for offset in 0..<30 {
+            guard let day = calendar.date(byAdding: .day, value: -offset, to: today),
+                  day >= start,
+                  dayType(day) == .routine else { continue }
+            let slot = doneSlots[habit.id]?[DayKey.string(for: day, calendar: calendar)]
+            if day == today && slot == nil { continue }
+            guard isDueGivenEarlierDays(habit, on: day) else { continue }
+            switch slot {
+            case .secondChance: rescued += 1
+            case nil: missed += 1
+            default: onTime += 1
+            }
+        }
+        let split = SlotSplit(onTime: onTime, rescued: rescued, missed: missed)
+        return split.total == 0 ? nil : split
     }
 
     /// The distinct days in the week containing `date` that `habit` was
@@ -326,6 +416,20 @@ nonisolated struct HabitStats {
             on: day,
             dayType: dayType(day),
             weekCompletions: [],
+            calendar: calendar
+        ).isEmpty
+    }
+
+    /// Whether `habit` is due on `day`, counting only the days before it
+    /// toward a times-per-week target; `DaySchedule` alone would also count
+    /// later days of a past week.
+    private func isDueGivenEarlierDays(_ habit: Habit, on day: Date) -> Bool {
+        let key = DayKey.string(for: day, calendar: calendar)
+        return !DaySchedule.dueHabits(
+            [habit],
+            on: day,
+            dayType: dayType(day),
+            weekCompletions: completions.filter { $0.day < key },
             calendar: calendar
         ).isEmpty
     }
