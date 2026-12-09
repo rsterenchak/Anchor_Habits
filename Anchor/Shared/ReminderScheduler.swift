@@ -162,7 +162,7 @@ enum ReminderScheduler {
     /// been answered, so a screen showing the permission can read it again.
     static let authorizationDidChange = Notification.Name("ReminderScheduler.authorizationDidChange")
 
-    static let fireAtComponents: Set<Calendar.Component> = [.year, .month, .day, .hour, .minute]
+    nonisolated static let fireAtComponents: Set<Calendar.Component> = [.year, .month, .day, .hour, .minute]
 
     // MARK: Pure decisions
 
