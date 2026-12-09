@@ -232,13 +232,13 @@ extension AnchorStore {
     }
 
     /// Every live completion, for the streaks and percentages.
-    private func liveCompletions() throws -> [Completion] {
+    func liveCompletions() throws -> [Completion] {
         try context.fetch(FetchDescriptor<Completion>(predicate: #Predicate { $0.deletedAt == nil }))
     }
 
     /// The day type of any date, as `dayType(on:workDays:)` gives it, with the
     /// day overrides read once up front rather than once per day asked about.
-    private func dayTypeLookup(workDays: Set<Int>) throws -> (Date) -> DayType {
+    func dayTypeLookup(workDays: Set<Int>) throws -> (Date) -> DayType {
         let live = try context.fetch(FetchDescriptor<DayOverride>(predicate: #Predicate { $0.deletedAt == nil }))
         var overrides: [String: DayType] = [:]
         for override in live {
