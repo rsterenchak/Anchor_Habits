@@ -94,11 +94,7 @@ enum ReminderResponder {
             if checkOff {
                 _ = try? store.checkOff(habitID: habitID)
             }
-            let center = UNUserNotificationCenter.current()
-            let delivered = await center.deliveredNotifications().map(\.request.identifier)
-            center.removeDeliveredNotifications(
-                withIdentifiers: ReminderActions.deliveredToClear(delivered, habitID: habitID, day: day)
-            )
+            await ReminderScheduler.clearDelivered(habitID: habitID, day: day)
             WidgetCenter.shared.reloadAllTimelines()
             NotificationCenter.default.post(name: ReminderActions.storeDidChange, object: nil)
             await ReminderScheduler.refreshAndWait(store: store)
