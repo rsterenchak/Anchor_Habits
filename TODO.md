@@ -145,7 +145,7 @@
   - File: `Anchor/AnchorWidget/WidgetIntents.swift`, `Anchor/Shared/ReminderScheduler.swift`, `Anchor/AnchorTests/ReminderSchedulerTests.swift`
   <!-- id: 709ff87b-704e-417f-94fb-77ceed2f2989 -->
 
-- [ ] **[LOW]** Order the editor's weekday chips like the work-days sheet
+- [x] **[LOW]** Order the editor's weekday chips like the work-days sheet — Completed: 2026-12-09
   - Type: bug
   - Description: The habit editor's "Certain days" chips come from a fixed Monday-first list (`weekdayChips` in HabitEditorView), while the work-days sheet orders its chips with `WorkDays.weekOrder(calendar:)`, which follows the phone's calendar. On a US phone one starts on Monday and the other on Sunday. Build the editor's chips from `WorkDays.weekOrder` with the store's calendar so both screens start the week on the same day, and keep each chip's letter, accessibility name and weekday number unchanged.
   - File: `Anchor/Anchor/HabitEditorView.swift`
