@@ -40,6 +40,9 @@ nonisolated enum CompletionSlot: String, Codable, CaseIterable, Sendable {
     case secondChance
     case window
     case freeDay
+    /// Checked off for yesterday from the Today screen's yesterday card,
+    /// after that day had ended.
+    case loggedLater
 }
 
 /// Whether a day revolves around the routine anchors or not.

@@ -1,0 +1,131 @@
+//
+//  YesterdayReview.swift
+//  Shared (Anchor app and AnchorWidgetExtension)
+//
+//  What the Today screen's yesterday card from docs/mockups/yesterday-card.html
+//  lists: the habits yesterday left open, and those logged later from the card.
+//
+
+import Foundation
+
+/// One habit on the yesterday card.
+nonisolated struct YesterdayRow: Equatable, Sendable {
+    /// The habit's ID.
+    let id: UUID
+    let name: String
+    /// True once the habit was logged later from the card, which shows
+    /// "Logged later" and Undo. False while the row is still open, which
+    /// shows "I did it".
+    let isLoggedLater: Bool
+}
+
+/// The yesterday card: the habits that were due yesterday and not checked
+/// off at the time.
+nonisolated struct YesterdayReview: Equatable, Sendable {
+    /// Yesterday's `DayKey`.
+    let day: String
+    /// The rows in the order `DaySchedule.dueHabits` returns.
+    let rows: [YesterdayRow]
+
+    /// The rows not logged later yet.
+    var openCount: Int { rows.filter { !$0.isLoggedLater }.count }
+
+    /// The card's heading, such as "Yesterday · 2 left open".
+    var title: String {
+        openCount == 0 ? "Yesterday · none left open" : "Yesterday · \(openCount) left open"
+    }
+
+    /// The header button, which hides the card for the day and changes no
+    /// check-off: "They were missed" while a row is open, otherwise "Hide".
+    var hideTitle: String { openCount == 0 ? "Hide" : "They were missed" }
+
+    /// Whether the card has anything to show: something left open or
+    /// something logged later.
+    var hasRows: Bool { !rows.isEmpty }
+
+    /// The habits the card lists for `day`, which is yesterday.
+    ///
+    /// A habit is listed when it was due that day, by `dayType` and
+    /// `DaySchedule.dueHabits`, and either has no live check-off that day or
+    /// has one in the `loggedLater` slot. A habit checked off at the time is
+    /// left out, and so is a times-per-week habit, which no day is owed by.
+    /// Deleted habits and habits created after `day` are left out.
+    ///
+    /// `completions` may hold any days; only live ones on `day` count.
+    static func rows(
+        habits: [Habit],
+        completions: [Completion],
+        on day: Date,
+        dayType: DayType,
+        calendar: Calendar = .current
+    ) -> [YesterdayRow] {
+        let key = DayKey.string(for: day, calendar: calendar)
+        let start = calendar.startOfDay(for: day)
+        var slots: [UUID: CompletionSlot] = [:]
+        for completion in completions.sorted(by: { $0.completedAt < $1.completedAt })
+        where completion.deletedAt == nil && completion.day == key {
+            guard let id = completion.habit?.id, slots[id] == nil else { continue }
+            slots[id] = completion.slot
+        }
+
+        let candidates = habits.filter { habit in
+            if habit.deletedAt != nil { return false }
+            if case .timesPerWeek = habit.schedule { return false }
+            return calendar.startOfDay(for: habit.createdAt) <= start
+        }
+        let due = DaySchedule.dueHabits(
+            candidates,
+            on: day,
+            dayType: dayType,
+            weekCompletions: [],
+            calendar: calendar
+        )
+        return due.compactMap { habit -> YesterdayRow? in
+            switch slots[habit.id] {
+            case nil: YesterdayRow(id: habit.id, name: habit.name, isLoggedLater: false)
+            case .loggedLater: YesterdayRow(id: habit.id, name: habit.name, isLoggedLater: true)
+            default: nil
+            }
+        }
+    }
+
+    // MARK: Hiding
+
+    private static let hiddenDayKey = "yesterdayCardHiddenDay"
+
+    /// Whether the card was hidden for `day`, kept in the App Group's
+    /// UserDefaults as that day's `DayKey`.
+    static func isHidden(
+        _ day: String,
+        defaults: UserDefaults? = UserDefaults(suiteName: OwnerID.appGroup)
+    ) -> Bool {
+        (defaults ?? .standard).string(forKey: hiddenDayKey) == day
+    }
+
+    /// Hides the card for `day`. The next day's card shows again.
+    static func hide(
+        _ day: String,
+        defaults: UserDefaults? = UserDefaults(suiteName: OwnerID.appGroup)
+    ) {
+        (defaults ?? .standard).set(day, forKey: hiddenDayKey)
+    }
+}
+
+extension AnchorStore {
+    /// The yesterday card for the day before the one `date` falls on, with
+    /// that day's type from `dayType(on:workDays:)`.
+    func yesterdayReview(at date: Date = .now, workDays: Set<Int> = WorkDays.current()) throws -> YesterdayReview {
+        let yesterday = yesterday(of: date)
+        let day = DayKey.string(for: yesterday, calendar: calendar)
+        return YesterdayReview(
+            day: day,
+            rows: YesterdayReview.rows(
+                habits: try habits(),
+                completions: try completions(on: day),
+                on: yesterday,
+                dayType: try dayType(on: yesterday, workDays: workDays),
+                calendar: calendar
+            )
+        )
+    }
+}

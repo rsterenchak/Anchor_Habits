@@ -3,7 +3,8 @@
 //  Anchor
 //
 //  The Today tab from docs/mockups/today-screen.html: the date and day type,
-//  the score card, then today's due habits grouped by reminder time.
+//  the yesterday card, the score card, then today's due habits grouped by
+//  reminder time.
 //
 
 import SwiftUI
@@ -26,6 +27,8 @@ struct TodayView: View {
     let day: String
 
     @State private var status: TodayStatus?
+    /// The yesterday card, or nil when it is hidden or has nothing to show.
+    @State private var yesterday: YesterdayReview?
     @State private var errorMessage: String?
 
     var body: some View {
@@ -33,6 +36,14 @@ struct TodayView: View {
             VStack(alignment: .leading, spacing: 0) {
                 header
                 VStack(alignment: .leading, spacing: 14) {
+                    if let yesterday {
+                        YesterdayCard(
+                            review: yesterday,
+                            logLater: { row in write { try store.logLater(habitID: row.id) } },
+                            undo: { row in write { try store.undoLogLater(habitID: row.id) } },
+                            hide: { hideYesterday(yesterday.day) }
+                        )
+                    }
                     if let status {
                         ScoreCard(status: status)
                         ForEach(status.groups, id: \.timeOfDay) { group in
@@ -99,9 +110,17 @@ struct TodayView: View {
     private func load() {
         do {
             status = try store.todayStatus()
+            let review = try store.yesterdayReview()
+            yesterday = review.hasRows && !YesterdayReview.isHidden(review.day) ? review : nil
         } catch {
             errorMessage = error.localizedDescription
         }
+    }
+
+    /// Hides the yesterday card until the next day. No check-off changes.
+    private func hideYesterday(_ day: String) {
+        YesterdayReview.hide(day)
+        load()
     }
 
     /// Makes today the other day type. Only today changes; the weekday
