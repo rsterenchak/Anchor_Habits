@@ -318,10 +318,11 @@ nonisolated struct HabitStats {
     /// in any other slot as on time, and not checked off as missed. Nil when
     /// the habit has no second-chance time, or nothing was due in the span.
     ///
-    /// Free days are left out. Otherwise due days follow
-    /// `weekdayPattern(for:)`: days before the habit's history starts are
-    /// left out, today counts only once it is done, and a check-off on a day
-    /// that was not due is left out.
+    /// Free days are left out, and so are days logged later from the
+    /// yesterday card, which were neither on time, rescued nor missed.
+    /// Otherwise due days follow `weekdayPattern(for:)`: days before the
+    /// habit's history starts are left out, today counts only once it is
+    /// done, and a check-off on a day that was not due is left out.
     func onTimeOrRescued(for habit: Habit) -> SlotSplit? {
         guard habit.secondChanceMinutes != nil else { return nil }
         let today = calendar.startOfDay(for: date)
@@ -337,6 +338,7 @@ nonisolated struct HabitStats {
             if day == today && slot == nil { continue }
             guard isDueGivenEarlierDays(habit, on: day) else { continue }
             switch slot {
+            case .loggedLater: continue
             case .secondChance: rescued += 1
             case nil: missed += 1
             default: onTime += 1
