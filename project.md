@@ -33,7 +33,7 @@ This brief covers the first phase only: the iOS app, its widget and its notifica
 - **Habits screen.** One card per habit with its schedule, streak and a four-week heatmap. As in `docs/mockups/habits-screen.html`.
 - **Habit editor.** One scrolling form: name, how often, skip on free days, anchor picked from a reusable list, second chance, reminder level. As in `docs/mockups/habit-editor.html`. The mockup draws only the "Every day" state; "Certain days" and "Times a week" are described in its header comment.
 - **Day-type settings.** Where the work days that make a weekday a routine day are set. No mockup exists yet.
-- **Past-day correction.** Fixing a check-off from an earlier day happens in the app, not the widget. No surface or mockup exists yet.
+- **Yesterday card.** The only past-day correction: a closed row at the top of the Today screen that opens to list what yesterday left open, with an "I did it" button for each. Only yesterday can be corrected, in the app and not the widget. As in `docs/mockups/yesterday-card.html`.
 
 ## Look and feel
 

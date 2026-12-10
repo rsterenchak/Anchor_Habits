@@ -1,0 +1,85 @@
+<!doctype html>
+<!--
+Surface: Yesterday card. The only place a past day is corrected.
+It sits at the top of the Today screen, above the score card, and is drawn here on its own in three states.
+
+When it shows: yesterday had at least one habit that was due and is not checked off, or a habit
+that was logged later from this card, and the card has not been hidden for that day.
+Times-per-week habits are never listed. Only yesterday can be corrected; the card is gone the next day.
+
+State 1, closed: one quiet row, the same fill as a card, with the title in secondary text and a
+chevron pointing down. The card starts closed every time the Today screen appears; whether it is
+open is not saved. The whole row is the button.
+State 2, open: the chevron points up. Under the title row come one explaining sentence, then a row
+per habit with an outlined "I did it" button, then a text link that hides the card.
+The buttons are outlined, not filled: filled green is kept for things that are done.
+State 3, open after a tap: that row shows a filled check, "Logged later" and an "Undo" button.
+Opening and closing animate.
+
+Title: "Yesterday · 2 left open", or "Yesterday · none left open" once every row is logged later.
+Hide link: "I missed these. Hide until tomorrow" while a row is open, "Hide until tomorrow" when none is.
+It hides the card until the next day and changes no check-off.
+
+"I did it" records a check-off for yesterday. It counts in full toward the streak, the freezes and the
+30-day percentage, and is stored as logged later so the "On time or rescued" card leaves it out.
+Habit names are sample values.
+-->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Anchor yesterday card</title>
+</head>
+<body style="margin:0;background:#0f1215;color:#f2f4f5;font-family:-apple-system,'SF Pro Text',system-ui,'Inter',sans-serif">
+<div style="width:390px;margin:0 auto;box-sizing:border-box;padding:24px 20px;background:#0f1215;display:flex;flex-direction:column;gap:10px">
+
+<span style="font-size:11px;font-weight:700;color:#a3abb3;letter-spacing:0.06em;text-transform:uppercase">State 1 · closed</span>
+<button aria-expanded="false" style="height:48px;display:flex;align-items:center;gap:8px;padding:0 16px;border:0;border-radius:14px;background:#15181c;color:#a3abb3;text-align:left;font:600 13px -apple-system,'SF Pro Text',system-ui,'Inter',sans-serif">
+<span style="flex:1">Yesterday · 2 left open</span>
+<svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" style="flex:none;fill:none;stroke:currentColor;stroke-width:2.5;stroke-linecap:round;stroke-linejoin:round"><path d="M6 9l6 6 6-6"></path></svg>
+</button>
+
+<span style="margin-top:14px;font-size:11px;font-weight:700;color:#a3abb3;letter-spacing:0.06em;text-transform:uppercase">State 2 · open</span>
+<div style="box-sizing:border-box;border-radius:14px;background:#15181c;display:flex;flex-direction:column">
+<button aria-expanded="true" style="height:48px;display:flex;align-items:center;gap:8px;padding:0 16px;border:0;background:transparent;color:#a3abb3;text-align:left;font:600 13px -apple-system,'SF Pro Text',system-ui,'Inter',sans-serif">
+<span style="flex:1">Yesterday · 2 left open</span>
+<svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" style="flex:none;fill:none;stroke:currentColor;stroke-width:2.5;stroke-linecap:round;stroke-linejoin:round"><path d="M6 15l6-6 6 6"></path></svg>
+</button>
+<div style="padding:0 16px 14px;display:flex;flex-direction:column;gap:10px">
+<span style="font-size:13px;line-height:1.4;color:#a3abb3">Did one of these yesterday and forget to check it off? Mark it here and it counts toward your streak. Only yesterday can be corrected.</span>
+<div style="display:flex;align-items:center;gap:12px">
+<span style="flex:1;font-size:15px;font-weight:600">Vitamins</span>
+<button style="height:44px;flex:none;padding:0 16px;border:1px solid #4ade80;border-radius:22px;background:transparent;color:#4ade80;font:700 13px -apple-system,'SF Pro Text',system-ui,'Inter',sans-serif">I did it</button>
+</div>
+<div style="display:flex;align-items:center;gap:12px">
+<span style="flex:1;font-size:15px;font-weight:600">LeetCode or debugging drill</span>
+<button style="height:44px;flex:none;padding:0 16px;border:1px solid #4ade80;border-radius:22px;background:transparent;color:#4ade80;font:700 13px -apple-system,'SF Pro Text',system-ui,'Inter',sans-serif">I did it</button>
+</div>
+<button style="height:44px;align-self:flex-start;padding:0;border:0;background:transparent;color:#a3abb3;text-decoration:underline;text-underline-offset:3px;font:600 13px -apple-system,'SF Pro Text',system-ui,'Inter',sans-serif">I missed these. Hide until tomorrow</button>
+</div>
+</div>
+
+<span style="margin-top:14px;font-size:11px;font-weight:700;color:#a3abb3;letter-spacing:0.06em;text-transform:uppercase">State 3 · open, one row logged later</span>
+<div style="box-sizing:border-box;border-radius:14px;background:#15181c;display:flex;flex-direction:column">
+<button aria-expanded="true" style="height:48px;display:flex;align-items:center;gap:8px;padding:0 16px;border:0;background:transparent;color:#a3abb3;text-align:left;font:600 13px -apple-system,'SF Pro Text',system-ui,'Inter',sans-serif">
+<span style="flex:1">Yesterday · 1 left open</span>
+<svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" style="flex:none;fill:none;stroke:currentColor;stroke-width:2.5;stroke-linecap:round;stroke-linejoin:round"><path d="M6 15l6-6 6 6"></path></svg>
+</button>
+<div style="padding:0 16px 14px;display:flex;flex-direction:column;gap:10px">
+<span style="font-size:13px;line-height:1.4;color:#a3abb3">Did one of these yesterday and forget to check it off? Mark it here and it counts toward your streak. Only yesterday can be corrected.</span>
+<div style="display:flex;align-items:center;gap:12px">
+<span style="width:24px;height:24px;flex:none;box-sizing:border-box;border-radius:50%;background:#4ade80;display:flex;align-items:center;justify-content:center"><svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true" style="fill:none;stroke:#15181c;stroke-width:3.5;stroke-linecap:round;stroke-linejoin:round"><path d="M5 12.5l4.5 4.5L19 7.5"></path></svg></span>
+<span style="flex:1;display:flex;flex-direction:column;gap:2px"><span style="font-size:15px;font-weight:600">Vitamins</span><span style="font-size:12px;color:#a3abb3">Logged later</span></span>
+<button style="height:44px;flex:none;padding:0 16px;border:1px solid #4a525b;border-radius:22px;background:transparent;color:#f2f4f5;font:600 13px -apple-system,'SF Pro Text',system-ui,'Inter',sans-serif">Undo</button>
+</div>
+<div style="display:flex;align-items:center;gap:12px">
+<span style="flex:1;font-size:15px;font-weight:600">LeetCode or debugging drill</span>
+<button style="height:44px;flex:none;padding:0 16px;border:1px solid #4ade80;border-radius:22px;background:transparent;color:#4ade80;font:700 13px -apple-system,'SF Pro Text',system-ui,'Inter',sans-serif">I did it</button>
+</div>
+<button style="height:44px;align-self:flex-start;padding:0;border:0;background:transparent;color:#a3abb3;text-decoration:underline;text-underline-offset:3px;font:600 13px -apple-system,'SF Pro Text',system-ui,'Inter',sans-serif">I missed these. Hide until tomorrow</button>
+</div>
+</div>
+
+</div>
+</body>
+</html>
