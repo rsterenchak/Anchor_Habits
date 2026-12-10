@@ -20,6 +20,15 @@ Personal habit tracker for iPhone: a SwiftUI app plus a WidgetKit home-screen wi
 - The widget's buttons are App Intents in `Anchor/AnchorWidget/WidgetIntents.swift`. They belong to the widget target only, so they run in the widget's process and never launch the app. Do not move them to `Shared/` or the app target. Each intent calls `WidgetCenter.shared.reloadAllTimelines()` after it writes, because the system reloads only the widget that was tapped.
 - The app does not see the widget's writes through a container it already has open. `ContentView` opens a new `ModelContainer` each time the app returns to the foreground.
 
+## Reminders
+
+- Reminders are local notifications. `ReminderPlan` decides which ones are due and schedules nothing; `ReminderScheduler` makes the pending notifications match the plan for the next 7 days.
+- Anything that writes a habit, a completion, a day override or the work days refreshes the reminders afterwards, the same places that call `WidgetCenter.shared.reloadAllTimelines()`. Without the refresh a habit that is done keeps its follow-ups.
+- iOS keeps only 64 pending local notifications per app. The plan stops at 60; do not raise it.
+- The widget's process can read and change the app's pending notifications. Robert checked this on the simulator on 2026-12-09: a check-off on the widget with the app stopped cancelled that habit's reminder. It has not been checked on a real iPhone.
+- Each widget intent awaits `ReminderScheduler.refreshAndWait(store:askPermission:)` with `askPermission: false` after it writes, before it returns. The widget never shows the permission prompt; only the app asks.
+- A notification's Done and Snooze buttons run in the app, launched in the background. Their handler awaits the refresh before it returns, because the system suspends the app once it does.
+
 ## Project layout
 
 - `Anchor/Anchor.xcodeproj` is the Xcode project. Do not hand-edit `project.xcproj`; change targets and build settings in Xcode.
