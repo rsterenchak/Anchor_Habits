@@ -133,13 +133,13 @@ struct YesterdayReviewTests {
         ])
         #expect(review.openCount == 1)
         #expect(review.title == "Yesterday · 1 left open")
-        #expect(review.hideTitle == "They were missed")
+        #expect(review.hideTitle == "I missed these. Hide until tomorrow")
 
         try store.logLater(habitID: drill.id, at: date(10, 8))
         let allLogged = try store.yesterdayReview(at: date(10, 9), workDays: everyDay)
         #expect(allLogged.hasRows)
         #expect(allLogged.openCount == 0)
-        #expect(allLogged.hideTitle == "Hide")
+        #expect(allLogged.hideTitle == "Hide until tomorrow")
     }
 
     @Test func iDidItWritesNothingForAnUnknownHabit() throws {

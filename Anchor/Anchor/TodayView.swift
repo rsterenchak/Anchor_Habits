@@ -29,6 +29,9 @@ struct TodayView: View {
     @State private var status: TodayStatus?
     /// The yesterday card, or nil when it is hidden or has nothing to show.
     @State private var yesterday: YesterdayReview?
+    /// Whether the yesterday card is open. Not saved: the card is closed
+    /// each time the screen appears.
+    @State private var isYesterdayOpen = false
     @State private var errorMessage: String?
 
     var body: some View {
@@ -39,6 +42,7 @@ struct TodayView: View {
                     if let yesterday {
                         YesterdayCard(
                             review: yesterday,
+                            isOpen: $isYesterdayOpen,
                             logLater: { row in write { try store.logLater(habitID: row.id) } },
                             undo: { row in write { try store.undoLogLater(habitID: row.id) } },
                             hide: { hideYesterday(yesterday.day) }
@@ -75,9 +79,15 @@ struct TodayView: View {
         }
         .background(AppColor.background)
         .foregroundStyle(AppColor.text)
-        .task(id: day) { load() }
+        .task(id: day) {
+            isYesterdayOpen = false
+            load()
+        }
         // The Habits tab can add, edit or delete habits; read again on return.
-        .onAppear { load() }
+        .onAppear {
+            isYesterdayOpen = false
+            load()
+        }
     }
 
     private var header: some View {

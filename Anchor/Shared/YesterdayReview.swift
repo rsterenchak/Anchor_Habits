@@ -35,9 +35,10 @@ nonisolated struct YesterdayReview: Equatable, Sendable {
         openCount == 0 ? "Yesterday · none left open" : "Yesterday · \(openCount) left open"
     }
 
-    /// The header button, which hides the card for the day and changes no
-    /// check-off: "They were missed" while a row is open, otherwise "Hide".
-    var hideTitle: String { openCount == 0 ? "Hide" : "They were missed" }
+    /// The link at the bottom of the open card, which hides the card for the
+    /// day and changes no check-off: "I missed these. Hide until tomorrow"
+    /// while a row is open, otherwise "Hide until tomorrow".
+    var hideTitle: String { openCount == 0 ? "Hide until tomorrow" : "I missed these. Hide until tomorrow" }
 
     /// Whether the card has anything to show: something left open or
     /// something logged later.
