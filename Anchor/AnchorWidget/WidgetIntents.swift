@@ -121,3 +121,19 @@ struct SetDayTypeIntent: AppIntent {
         return .result()
     }
 }
+
+/// The paused face's "End pause now" button: ends the live pause so today is
+/// the first day back.
+struct EndPauseIntent: AppIntent {
+    static var title: LocalizedStringResource { "End Pause Now" }
+    static var isDiscoverable: Bool { false }
+
+    @MainActor
+    func perform() async throws -> some IntentResult {
+        let store = AnchorStore(container: try AnchorPersistence.makeContainer())
+        try store.endPause(now: .now)
+        WidgetCenter.shared.reloadAllTimelines()
+        await ReminderScheduler.refreshAndWait(store: store, askPermission: false)
+        return .result()
+    }
+}
