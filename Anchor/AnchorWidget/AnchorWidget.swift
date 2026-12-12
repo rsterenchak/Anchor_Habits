@@ -6,7 +6,8 @@
 //
 //  The home-screen widget, medium and small. A routine day shows the next
 //  habit in anchor order; a free day shows every due habit as a checklist.
-//  The medium size adds the undo chip and the day-type switch.
+//  The medium size adds the undo chip and the day-type switch. When nothing
+//  is due and a pause covers today, both sizes show the paused face instead.
 //
 
 import WidgetKit
@@ -409,6 +410,61 @@ private struct FreeSmallFace: View {
     }
 }
 
+// MARK: Paused
+
+/// The paused face from docs/mockups/widget-paused.html: no habit is due and
+/// a pause covers today. The medium size adds the reason, how many habits are
+/// paused and "End pause now"; the small size has no button.
+private struct PausedFace: View {
+    let pause: TodayPause
+    let date: Date
+    let isSmall: Bool
+
+    var body: some View {
+        let today = DayKey.string(for: date)
+        let details = VStack(alignment: .leading, spacing: 4) {
+            Eyebrow(text: PauseSummary.widgetLabel(reason: isSmall ? nil : pause.reason))
+            Text(PauseSummary.widgetHeadline(lastDay: pause.lastDay, today: today))
+                .font(.system(size: isSmall ? 22 : 28, weight: .bold))
+                .foregroundStyle(Palette.text)
+                .lineLimit(isSmall ? 2 : 1)
+                .minimumScaleFactor(0.6)
+            Text(isSmall
+                 ? "Streaks are held."
+                 : PauseSummary.widgetDetail(habitCount: pause.habitCount, coversAllHabits: pause.coversAllHabits))
+                .font(.system(size: 12))
+                .foregroundStyle(Palette.secondary)
+                .lineLimit(isSmall ? 2 : 1)
+                .minimumScaleFactor(0.8)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+
+        if isSmall {
+            details
+                .frame(maxHeight: .infinity)
+        } else {
+            VStack(alignment: .leading, spacing: 0) {
+                details
+                    .frame(maxHeight: .infinity)
+                HStack(spacing: 8) {
+                    Spacer(minLength: 0)
+                    Button(intent: EndPauseIntent()) {
+                        Text("End pause now")
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundStyle(Palette.text)
+                            .lineLimit(1)
+                            .padding(.horizontal, 12)
+                            .frame(maxHeight: 36)
+                            .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(Palette.line, lineWidth: 1))
+                    }
+                    .buttonStyle(.plain)
+                }
+                .frame(height: 36)
+            }
+        }
+    }
+}
+
 // MARK: Entry view
 
 struct AnchorWidgetEntryView: View {
@@ -417,7 +473,9 @@ struct AnchorWidgetEntryView: View {
 
     var body: some View {
         Group {
-            if let status = entry.status {
+            if let status = entry.status, status.showsPausedFace, let pause = status.pause {
+                PausedFace(pause: pause, date: entry.date, isSmall: family == .systemSmall)
+            } else if let status = entry.status {
                 switch (status.dayType, family) {
                 case (.routine, .systemSmall):
                     RoutineSmallFace(status: status)
@@ -499,6 +557,18 @@ private extension TodayStatus {
 
     static let sampleRoutine = sample(.routine)
     static let sampleFree = sample(.free)
+    /// The paused mockup: every habit paused for being sick.
+    static let samplePaused = TodayStatus(
+        dayType: .routine,
+        habits: [],
+        undoName: nil,
+        pause: TodayPause(
+            habitCount: 5,
+            coversAllHabits: true,
+            reason: .sick,
+            lastDay: DayKey.string(for: Calendar.current.date(byAdding: .day, value: 3, to: .now) ?? .now)
+        )
+    )
 }
 
 #Preview("Medium", as: .systemMedium) {
@@ -507,6 +577,7 @@ private extension TodayStatus {
     StatusEntry(date: .now, status: .sampleRoutine)
     StatusEntry(date: .now, status: .sampleFree)
     StatusEntry(date: .now, status: TodayStatus(dayType: .routine, habits: [], undoName: nil))
+    StatusEntry(date: .now, status: .samplePaused)
     StatusEntry(date: .now, status: nil)
 }
 
@@ -515,4 +586,5 @@ private extension TodayStatus {
 } timeline: {
     StatusEntry(date: .now, status: .sampleRoutine)
     StatusEntry(date: .now, status: .sampleFree)
+    StatusEntry(date: .now, status: .samplePaused)
 }

@@ -134,6 +134,26 @@ nonisolated enum PauseSummary {
         return "\(which). \(back)"
     }
 
+    /// The third line of the widget's medium paused face: "All 5 habits
+    /// paused. Streaks are held." or "2 habits paused. Streaks are held."
+    static func widgetDetail(habitCount: Int, coversAllHabits: Bool) -> String {
+        let which = coversAllHabits ? "All \(habits(habitCount))" : habits(habitCount)
+        return "\(which) paused. Streaks are held."
+    }
+
+    /// The widget's paused-face headline: "Back Monday", "Back tomorrow",
+    /// "Back Dec 21".
+    static func widgetHeadline(lastDay: String, today: String, calendar: Calendar = .current) -> String {
+        "Back \(returnPhrase(lastDay: lastDay, today: today, calendar: calendar))"
+    }
+
+    /// The widget's paused-face label: "Paused", or "Paused · Sick" when
+    /// `reason` is given.
+    static func widgetLabel(reason: PauseReason?) -> String {
+        guard let reason else { return "Paused" }
+        return "Paused · \(reason.title)"
+    }
+
     /// "1 habit", "2 habits".
     private static func habits(_ count: Int) -> String {
         count == 1 ? "1 habit" : "\(count) habits"

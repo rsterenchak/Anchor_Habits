@@ -282,4 +282,78 @@ struct TodayStatusTests {
         #expect(status.bankedFreezes == 1)
         #expect(status.freezeLine == "1 freeze banked")
     }
+
+    // MARK: Pause
+
+    @Test func aDayWithNoPauseHasNoPause() throws {
+        let store = try makeStore()
+        try store.createHabit(name: "Fiber", now: date(6))
+        // A pause that ended yesterday does not cover today.
+        try store.setPause(firstDay: "2026-12-08", lastDay: "2026-12-09", coversAllHabits: true, now: date(8))
+        let status = try store.todayStatus(at: date(10))
+        #expect(status.pause == nil)
+        #expect(!status.showsPausedFace)
+        #expect(status.habits.map(\.name) == ["Fiber"])
+    }
+
+    @Test func aPauseOfEveryHabitShowsThePausedFace() throws {
+        let store = try makeStore()
+        try store.createHabit(name: "Fiber", now: date(6, 1))
+        try store.createHabit(name: "Vitamins", now: date(6, 2))
+        try store.setPause(firstDay: "2026-12-10", lastDay: "2026-12-13", reason: .sick, coversAllHabits: true, now: date(10))
+
+        let status = try store.todayStatus(at: date(10))
+        #expect(status.habits.isEmpty)
+        #expect(status.pause == TodayPause(habitCount: 2, coversAllHabits: true, reason: .sick, lastDay: "2026-12-13"))
+        #expect(status.showsPausedFace)
+    }
+
+    @Test func aPauseOfSomeHabitsLeavesTheOthersDue() throws {
+        let store = try makeStore()
+        let fiber = try store.createHabit(name: "Fiber", now: date(6, 1))
+        try store.createHabit(name: "Vitamins", now: date(6, 2))
+        try store.setPause(firstDay: "2026-12-10", lastDay: "2026-12-10", coversAllHabits: false, habitIDs: [fiber.id], now: date(10))
+
+        let status = try store.todayStatus(at: date(10))
+        #expect(status.habits.map(\.name) == ["Vitamins"])
+        #expect(status.pause == TodayPause(habitCount: 1, coversAllHabits: false, reason: nil, lastDay: "2026-12-10"))
+        // A habit is still due, so the widget keeps its usual face.
+        #expect(!status.showsPausedFace)
+    }
+
+    @Test func aPauseOfOnlyHabitsNotDueTodayStillCoversToday() throws {
+        let store = try makeStore()
+        // Mondays only; Dec 10 is a Thursday.
+        let workout = try store.createHabit(name: "Workout", schedule: .weekdays([2]), now: date(6, 1))
+        try store.createHabit(name: "Fiber", now: date(6, 2))
+        try store.setPause(firstDay: "2026-12-10", lastDay: "2026-12-12", coversAllHabits: false, habitIDs: [workout.id], now: date(10))
+
+        let status = try store.todayStatus(at: date(10))
+        #expect(status.habits.map(\.name) == ["Fiber"])
+        #expect(status.pause == TodayPause(habitCount: 1, coversAllHabits: false, reason: nil, lastDay: "2026-12-12"))
+        #expect(!status.showsPausedFace)
+    }
+
+    @Test func nothingDueAndAPauseShowsThePausedFace() throws {
+        let store = try makeStore()
+        // Mondays only, and Fiber is paused; nothing is due on Thursday.
+        try store.createHabit(name: "Workout", schedule: .weekdays([2]), now: date(6, 1))
+        let fiber = try store.createHabit(name: "Fiber", now: date(6, 2))
+        try store.setPause(firstDay: "2026-12-10", lastDay: "2026-12-10", coversAllHabits: false, habitIDs: [fiber.id], now: date(10))
+
+        let status = try store.todayStatus(at: date(10))
+        #expect(status.habits.isEmpty)
+        #expect(status.pause?.habitCount == 1)
+        #expect(status.pause?.coversAllHabits == false)
+        #expect(status.showsPausedFace)
+    }
+
+    @Test func aPauseStartingTomorrowDoesNotCoverToday() throws {
+        let store = try makeStore()
+        try store.createHabit(name: "Fiber", now: date(6))
+        try store.setPause(firstDay: "2026-12-11", lastDay: "2026-12-12", coversAllHabits: true, now: date(10))
+        let status = try store.todayStatus(at: date(10))
+        #expect(status.pause == nil)
+        #expect(status.habits.map(\.name) == ["Fiber"])
+    }
 }

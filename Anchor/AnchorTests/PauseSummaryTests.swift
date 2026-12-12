@@ -130,4 +130,23 @@ struct PauseSummaryTests {
         #expect(PauseSummary.bannerDetail(names: [], coversAllHabits: false, lastDay: friday, today: friday, calendar: calendar)
             == "Back tomorrow.")
     }
+
+    // MARK: Widget
+
+    @Test func widgetHeadlineNamesTheReturnDay() {
+        #expect(PauseSummary.widgetHeadline(lastDay: "2026-12-13", today: friday, calendar: calendar) == "Back Monday")
+        #expect(PauseSummary.widgetHeadline(lastDay: friday, today: friday, calendar: calendar) == "Back tomorrow")
+        #expect(PauseSummary.widgetHeadline(lastDay: "2026-12-20", today: friday, calendar: calendar) == "Back Dec 21")
+    }
+
+    @Test func widgetLabelAddsTheReason() {
+        #expect(PauseSummary.widgetLabel(reason: .sick) == "Paused · Sick")
+        #expect(PauseSummary.widgetLabel(reason: nil) == "Paused")
+    }
+
+    @Test func widgetDetailCountsThePausedHabits() {
+        #expect(PauseSummary.widgetDetail(habitCount: 5, coversAllHabits: true) == "All 5 habits paused. Streaks are held.")
+        #expect(PauseSummary.widgetDetail(habitCount: 2, coversAllHabits: false) == "2 habits paused. Streaks are held.")
+        #expect(PauseSummary.widgetDetail(habitCount: 1, coversAllHabits: false) == "1 habit paused. Streaks are held.")
+    }
 }

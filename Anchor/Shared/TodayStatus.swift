@@ -132,6 +132,19 @@ nonisolated struct TodayGroup: Equatable, Sendable {
     let habits: [TodayHabit]
 }
 
+/// A pause that covers today, as the widget's paused face draws it.
+nonisolated struct TodayPause: Equatable, Sendable {
+    /// How many live habits the pause covers, whether or not they would
+    /// have been due today.
+    let habitCount: Int
+    /// Whether the pause covers every habit.
+    let coversAllHabits: Bool
+    /// Why the habits are paused, or nil when no reason was given.
+    let reason: PauseReason?
+    /// The last paused day, as a `DayKey` string.
+    let lastDay: String
+}
+
 /// What the widget shows for today.
 nonisolated struct TodayStatus: Equatable, Sendable {
     let dayType: DayType
@@ -142,6 +155,12 @@ nonisolated struct TodayStatus: Equatable, Sendable {
     let undoName: String?
     /// Freezes banked in the shared pool, from `HabitStats.bankedFreezes`.
     var bankedFreezes: Int = 0
+    /// The pause that covers today, or nil when no pause does.
+    var pause: TodayPause? = nil
+
+    /// Whether the widget shows its paused face: no habit is due today and
+    /// a pause covers today.
+    var showsPausedFace: Bool { habits.isEmpty && pause != nil }
 
     var doneCount: Int { habits.filter(\.isDone).count }
 
@@ -175,12 +194,14 @@ extension AnchorStore {
         let todayCompletions = try completions(on: today)
         let weekCompletions = try weekDayKeys(of: date).flatMap { try completions(on: $0) }
 
+        let allHabits = try habits()
+        let allPauses = try pauses()
         let due = DaySchedule.dueHabits(
-            try habits(),
+            allHabits,
             on: date,
             dayType: dayType,
             weekCompletions: weekCompletions,
-            pauses: try pauses(),
+            pauses: allPauses,
             calendar: calendar
         )
 
@@ -212,11 +233,22 @@ extension AnchorStore {
             )
         }
 
+        var todayPause: TodayPause?
+        if let pause = allPauses.first(where: { $0.contains(today) }) {
+            todayPause = TodayPause(
+                habitCount: allHabits.filter { pause.covers($0.id, on: today) }.count,
+                coversAllHabits: pause.coversAllHabits,
+                reason: pause.reason,
+                lastDay: pause.lastDay
+            )
+        }
+
         return TodayStatus(
             dayType: dayType,
             habits: habits,
             undoName: todayCompletions.last?.habit?.name,
-            bankedFreezes: stats.bankedFreezes
+            bankedFreezes: stats.bankedFreezes,
+            pause: todayPause
         )
     }
 
