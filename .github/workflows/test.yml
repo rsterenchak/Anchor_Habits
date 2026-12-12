@@ -1,18 +1,32 @@
 name: Test
-# Builds both schemes and runs the Anchor test plan. TODO.md is ignored
-# because the backlog pipeline edits it without touching code.
+# Builds both schemes and runs the Anchor test plan.
+#
+# When it runs:
+# - on a pull request that changes something other than documentation, unless
+#   the branch is a Claude run's (claude/...). A Claude run already ran
+#   scripts/xcode-test.sh on that branch before it opened and merged the PR.
+# - once a day on main, to catch a runner or Xcode change that breaks the build.
+# - by hand, from the Actions tab.
+#
+# It does not run on a push to main: every change reaches main through a pull
+# request that was tested one of the two ways above.
 on:
   pull_request:
     paths-ignore:
-      - TODO.md
-  push:
-    branches: [main]
-    paths-ignore:
-      - TODO.md
+      - '**.md'
+      - 'docs/**'
+  schedule:
+    - cron: '17 11 * * *'
+  workflow_dispatch:
 permissions:
   contents: read
+concurrency:
+  # A new push to the same pull request replaces the run already going.
+  group: test-${{ github.ref }}
+  cancel-in-progress: true
 jobs:
   test:
+    if: github.event_name != 'pull_request' || !startsWith(github.head_ref, 'claude/')
     runs-on: xcode-27
     timeout-minutes: 30
     steps:
