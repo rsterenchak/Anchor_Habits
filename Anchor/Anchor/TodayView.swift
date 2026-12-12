@@ -2,9 +2,9 @@
 //  TodayView.swift
 //  Anchor
 //
-//  The Today tab from docs/mockups/today-screen.html: the date and day type,
-//  the yesterday card, the score card, then today's due habits grouped by
-//  reminder time.
+//  The Today tab from docs/mockups/today-screen.html: the date and the day
+//  menu, the pause banner, the yesterday card, the score card, then today's
+//  due habits grouped by reminder time.
 //
 
 import SwiftUI
@@ -32,6 +32,11 @@ struct TodayView: View {
     /// Whether the yesterday card is open. Not saved: the card is closed
     /// each time the screen appears.
     @State private var isYesterdayOpen = false
+    /// Every live habit, which the pause sheet and banner list.
+    @State private var habits: [Habit] = []
+    /// The live pause, whose last day is today or later, or nil.
+    @State private var pause: HabitPause?
+    @State private var isPauseSheetShown = false
     @State private var errorMessage: String?
 
     var body: some View {
@@ -39,6 +44,9 @@ struct TodayView: View {
             VStack(alignment: .leading, spacing: 0) {
                 header
                 VStack(alignment: .leading, spacing: 14) {
+                    if let pause, pause.firstDay <= today {
+                        pauseBanner(pause)
+                    }
                     if let yesterday {
                         YesterdayCard(
                             review: yesterday,
@@ -88,6 +96,35 @@ struct TodayView: View {
             isYesterdayOpen = false
             load()
         }
+        .sheet(isPresented: $isPauseSheetShown) {
+            PauseSheet(store: store, habits: habits, editing: pause, onSave: load)
+        }
+    }
+
+    /// Today's `DayKey` in the store's calendar.
+    private var today: String { DayKey.string(for: .now, calendar: store.calendar) }
+
+    private func pauseBanner(_ pause: HabitPause) -> some View {
+        let calendar = store.calendar
+        let names = habits.filter { pause.coversAllHabits || pause.habitIDs.contains($0.id) }.map(\.name)
+        return PauseBanner(
+            title: PauseSummary.bannerTitle(
+                habitCount: names.count,
+                coversAllHabits: pause.coversAllHabits,
+                reason: pause.reason
+            ),
+            detail: PauseSummary.bannerDetail(
+                names: names,
+                coversAllHabits: pause.coversAllHabits,
+                lastDay: pause.lastDay,
+                today: today,
+                calendar: calendar
+            ),
+            canExtend: PauseSummary.canExtend(firstDay: pause.firstDay, lastDay: pause.lastDay, calendar: calendar),
+            edit: { isPauseSheetShown = true },
+            addDay: { write { try store.extendPause() } },
+            end: { write { try store.endPause() } }
+        )
     }
 
     private var header: some View {
@@ -101,15 +138,7 @@ struct TodayView: View {
             }
             Spacer()
             if let status {
-                Button(status.dayType == .routine ? "Routine day" : "Free day") {
-                    switchDayType(from: status.dayType)
-                }
-                .font(.system(size: 13, weight: .semibold))
-                .foregroundStyle(AppColor.text)
-                .padding(.horizontal, 14)
-                .frame(height: 44)
-                .overlay(Capsule().stroke(AppColor.border, lineWidth: 1))
-                .accessibilityHint("Switches today between a routine day and a free day")
+                dayMenu(status.dayType)
             }
         }
         .padding(.horizontal, 20)
@@ -117,8 +146,47 @@ struct TodayView: View {
         .padding(.bottom, 14)
     }
 
+    /// The pill opens a menu: the two day types, the current one checked,
+    /// then "Pause habits…", or "Edit pause…" while a pause is live.
+    private func dayMenu(_ dayType: DayType) -> some View {
+        Menu {
+            dayTypeItem("Routine day", .routine, current: dayType)
+            dayTypeItem("Free day", .free, current: dayType)
+            Divider()
+            Button {
+                isPauseSheetShown = true
+            } label: {
+                Label(pause == nil ? "Pause habits…" : "Edit pause…", systemImage: "pause")
+            }
+            .disabled(habits.isEmpty)
+        } label: {
+            Text(dayType == .routine ? "Routine day" : "Free day")
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(AppColor.text)
+                .padding(.horizontal, 14)
+                .frame(height: 44)
+                .overlay(Capsule().stroke(AppColor.border, lineWidth: 1))
+        }
+        .accessibilityHint("Sets today's day type or pauses habits")
+    }
+
+    @ViewBuilder
+    private func dayTypeItem(_ title: String, _ dayType: DayType, current: DayType) -> some View {
+        Button {
+            setDayType(dayType, from: current)
+        } label: {
+            if dayType == current {
+                Label(title, systemImage: "checkmark")
+            } else {
+                Text(title)
+            }
+        }
+    }
+
     private func load() {
         do {
+            habits = try store.habits()
+            pause = try store.livePause()
             status = try store.todayStatus()
             let review = try store.yesterdayReview()
             yesterday = review.hasRows && !YesterdayReview.isHidden(review.day) ? review : nil
@@ -133,10 +201,11 @@ struct TodayView: View {
         load()
     }
 
-    /// Makes today the other day type. Only today changes; the weekday
-    /// default stays as it is.
-    private func switchDayType(from dayType: DayType) {
-        write { try store.setDayType(dayType == .routine ? .free : .routine, for: DayKey.string(for: .now)) }
+    /// Makes today `dayType`. Only today changes; the weekday default stays
+    /// as it is. Choosing the current day type changes nothing.
+    private func setDayType(_ dayType: DayType, from current: DayType) {
+        guard dayType != current else { return }
+        write { try store.setDayType(dayType, for: DayKey.string(for: .now)) }
     }
 
     /// Checks the habit off, or unchecks it if it is already done.
