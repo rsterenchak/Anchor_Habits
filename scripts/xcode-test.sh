@@ -70,12 +70,6 @@ echo "== Simulator: $description"
 destination="platform=iOS Simulator,id=$udid"
 started=$SECONDS
 
-# Start the simulator now, so it boots while the schemes build instead of
-# after. On a fresh CI runner the wait for the simulator is most of the run.
-# A simulator that is already booted, or one that will not boot here, is left
-# for xcodebuild to deal with.
-xcrun simctl boot "$udid" >/dev/null 2>&1 || true
-
 # The build that the routine's build command also runs.
 build() {
     echo "== Building scheme $1"
