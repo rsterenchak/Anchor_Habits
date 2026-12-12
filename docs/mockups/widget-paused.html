@@ -1,0 +1,31 @@
+<!doctype html>
+<!--
+Surface: Home-screen widget, paused face. A third face beside the routine-day and free-day faces in
+docs/mockups/widget.html, in the medium and small sizes.
+
+When it shows: no habit is due today and at least one habit is paused today. If any habit is still
+due, the widget shows its usual routine-day or free-day face with the paused habits left out.
+The label is "Paused", plus the reason on the medium face if one was given ("Paused · Sick").
+The label is grey, not green: nothing is done or selected.
+The headline is the day the habits come back: "Back Monday", or "Back Dec 21" when that is more
+than six days away.
+Medium, third line: "All 5 habits paused. Streaks are held." or "2 habits paused. Streaks are held."
+when the other habits are simply not due today.
+Medium has one button, "End pause now": today becomes the first day back, without opening the app.
+It has no undo chip, no progress bar and no day-type switch.
+Small has no button, like the other small faces.
+Habit count and day are sample values.
+-->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Anchor widget, paused face</title>
+<style>button{font:inherit;cursor:pointer}</style>
+</head>
+<body style="margin:0;background:#0f1215;color:#f2f4f5;font-family:-apple-system,'SF Pro Text',system-ui,'Inter',sans-serif">
+<div style="width:460px;margin:0 auto;box-sizing:border-box;padding:24px 0;display:flex;flex-direction:column;gap:10px">
+<div style="margin:0 auto;padding:24px;border-radius:18px;background:#c9d1da;display:flex;flex-direction:column;gap:18px;align-items:center"><div style="width: 364px; height: 170px; box-sizing: border-box; padding: 14px; border-radius: 24px; background: #15181c; color: #f2f4f5; display: flex; flex-direction: column; justify-content: space-between"><div style="height: 68px; display: flex; flex-direction: column; justify-content: center; gap: 4px"><span style="font-size: 11px; font-weight: 700; color: #a3abb3; letter-spacing: 0.06em; text-transform: uppercase">Paused · Sick</span><span style="font-size: 28px; font-weight: 700; line-height: 1.1">Back Monday</span><span style="font-size: 12px; color: #a3abb3">All 5 habits paused. Streaks are held.</span></div><div style="height: 36px; display: flex; align-items: center; gap: 8px"><span style="flex: 1"></span><button style="height: 36px; padding: 0 12px; border: 1px solid #4a525b; border-radius: 10px; background: transparent; color: #f2f4f5; font-size: 12px; font-weight: 600">End pause now</button></div></div><div style="width: 170px; height: 170px; box-sizing: border-box; padding: 14px; border-radius: 24px; background: #15181c; color: #f2f4f5; display: flex; flex-direction: column; justify-content: center; gap: 4px"><span style="font-size: 11px; font-weight: 700; color: #a3abb3; letter-spacing: 0.06em; text-transform: uppercase">Paused</span><span style="font-size: 22px; font-weight: 700; line-height: 1.1">Back Monday</span><span style="font-size: 12px; color: #a3abb3">Streaks are held.</span></div></div>
+</div>
+</body>
+</html>
