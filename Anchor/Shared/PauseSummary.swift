@@ -154,6 +154,15 @@ nonisolated enum PauseSummary {
         return "Paused · \(reason.title)"
     }
 
+    /// The body of the reminder the evening before a pause ends: "All 5
+    /// habits come back tomorrow.", "2 habits come back tomorrow." or
+    /// "1 habit comes back tomorrow."
+    static func comeBackTomorrow(habitCount: Int, coversAllHabits: Bool) -> String {
+        let which = coversAllHabits ? "All \(habits(habitCount))" : habits(habitCount)
+        let verb = habitCount == 1 ? "comes" : "come"
+        return "\(which) \(verb) back tomorrow."
+    }
+
     /// "1 habit", "2 habits".
     private static func habits(_ count: Int) -> String {
         count == 1 ? "1 habit" : "\(count) habits"
