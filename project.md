@@ -22,6 +22,7 @@ This brief covers the first phase only: the iOS app, its widget and its notifica
 - Reminders follow anchors. A habit can have a second-chance slot that re-prompts if it is still open, or a time window that stays open until it closes, and each habit has its own reminder level: log only, gentle, or persistent.
 - The day type changes the experience. A routine day shows one habit at a time in anchor order with anchor-based reminders. A free day shows every habit at once in any order, with one midday nudge and one evening sweep. The default comes from the weekday and one tap overrides it for today.
 - A missed day costs something but not everything: a streak that earned freezes can protect, next to a 30-day percentage that never drops to zero. A times-per-week habit counts its streak in weeks.
+- A habit can be paused for a stretch of days (illness, injury, travel) without breaking its streak, and it comes back on its own on a day chosen when the pause starts.
 - Opening the app shows progress first: streak and 30-day percentage per habit, a calendar heatmap, the weekly trend, the day-of-week pattern, how often the primary slot was hit versus the second chance, and a daily score.
 
 ## Surfaces
@@ -34,6 +35,9 @@ This brief covers the first phase only: the iOS app, its widget and its notifica
 - **Habit editor.** One scrolling form: name, how often, skip on free days, anchor picked from a reusable list, second chance, reminder level. As in `docs/mockups/habit-editor.html`. The mockup draws only the "Every day" state; "Certain days" and "Times a week" are described in its header comment.
 - **Day-type settings.** Where the work days that make a weekday a routine day are set. No mockup exists yet.
 - **Yesterday card.** The only past-day correction: a closed row at the top of the Today screen that opens to list what yesterday left open, with an "I did it" button for each. Only yesterday can be corrected, in the app and not the widget. As in `docs/mockups/yesterday-card.html`.
+- **Pause.** Started from the day menu that opens from the pill on the Today screen. A sheet chooses which habits, starting today or yesterday, for how long, and optionally why. As in `docs/mockups/pause-sheet.html`.
+- **Pause banner.** While a pause is live, a banner at the top of the Today screen names what is paused and when it returns, with buttons to add a day or end it. As in `docs/mockups/pause-banner.html`.
+- **Widget, paused face.** When nothing is due today because of a pause, the widget shows the day the habits come back and a button to end the pause. As in `docs/mockups/widget-paused.html`.
 
 ## Look and feel
 
@@ -54,6 +58,7 @@ This brief covers the first phase only: the iOS app, its widget and its notifica
 - Every habit is done or not done. There are no quantities.
 - The widget's undo history covers today only and resets at midnight.
 - The small widget has no undo or day-type switch; it follows the day type set by the medium widget or the app.
+- Every pause has a last day; there is no open-ended pause. A paused day neither adds to a streak nor breaks it, is left out of the 30-day percentage, and neither earns nor spends a freeze. A pause can start today or yesterday, never earlier. The reason for a pause is shown in the app only, never in a notification.
 - Skip on free days is off by default. When on, a free day neither counts against that habit's streak nor shows the habit.
 - The numbers in the mockups (streaks, percentages, reminder times, freeze counts) are sample values, not requirements. Freezes come from one pool shared by every every-day and certain-days habit, holding at most 3. The pool gains a freeze each time one of those habits' streaks reaches a multiple of 7. When a day ends with such a habit due and not done, a banked freeze is spent on it, in the order the habits are listed for that day; the frozen day keeps the streak unbroken without adding to it, and still counts as missed in the 30-day percentage. With the pool empty the streak breaks. Times-per-week habits neither earn nor use freezes. Freezes are derived by replaying the completion records, never stored. The rate is expected to be tuned after real use.
 

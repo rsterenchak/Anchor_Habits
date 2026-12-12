@@ -1,0 +1,31 @@
+<!doctype html>
+<!--
+Surface: Pause banner. It sits at the top of the Today screen, above the yesterday card and the
+score card, on every day a pause covers. It is drawn here on its own in three states.
+
+Title: how many habits are paused, then the reason if one was given: "2 habits paused · Sick",
+"All habits paused · Sick", "2 habits paused".
+Second line: the paused habits' names, then the day they come back: "Back Monday." With more than
+three habits it reads "All 5 habits." or "4 habits." in place of the names. A return day more than
+six days away is written as a date ("Back Dec 21.").
+"Add a day" moves the pause's last day one day later, up to 30 days after its start.
+"End pause now" makes today the first day back: the habits are due again today and their reminders
+are scheduled again. A pause ended on its own first day is removed.
+Paused habits are not listed on Today, and the score card counts only the habits still due
+("1 of 3 done today").
+Tapping the banner outside the two buttons opens the pause sheet to edit the pause.
+Habit names are sample values.
+-->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Anchor pause banner</title>
+<style>button{font:inherit;cursor:pointer}</style>
+</head>
+<body style="margin:0;background:#0f1215;color:#f2f4f5;font-family:-apple-system,'SF Pro Text',system-ui,'Inter',sans-serif">
+<div style="width:390px;margin:0 auto;box-sizing:border-box;padding:24px 0;display:flex;flex-direction:column;gap:10px">
+<span style="margin:14px 20px 0;font-size:11px;font-weight:700;color:#a3abb3;letter-spacing:0.06em;text-transform:uppercase">State 1 · some habits paused, with a reason</span><div style="margin:0 20px;box-sizing: border-box; padding: 12px 16px; border-radius: 14px; background: #15181c; display: flex; flex-direction: column; gap: 10px"><div style="display: flex; align-items: center; gap: 10px"><svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" style="flex: none; fill: none; stroke: #a3abb3; stroke-width: 3; stroke-linecap: round; stroke-linejoin: round"><path d="M9 6v12"></path><path d="M15 6v12"></path></svg><span style="flex: 1; display: flex; flex-direction: column; gap: 2px"><span style="font-size: 14px; font-weight: 700">2 habits paused · Sick</span><span style="font-size: 12px; color: #a3abb3">LeetCode or debugging drill, Workout. Back Monday.</span></span></div><div style="display: flex; gap: 8px"><button style="flex: 1; height: 44px; border: 1px solid #4a525b; border-radius: 12px; background: transparent; color: #f2f4f5; font-size: 13px; font-weight: 600">Add a day</button><button style="flex: 1; height: 44px; border: 1px solid #4a525b; border-radius: 12px; background: transparent; color: #f2f4f5; font-size: 13px; font-weight: 600">End pause now</button></div></div><span style="margin:14px 20px 0;font-size:11px;font-weight:700;color:#a3abb3;letter-spacing:0.06em;text-transform:uppercase">State 2 · every habit paused</span><div style="margin:0 20px;box-sizing: border-box; padding: 12px 16px; border-radius: 14px; background: #15181c; display: flex; flex-direction: column; gap: 10px"><div style="display: flex; align-items: center; gap: 10px"><svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" style="flex: none; fill: none; stroke: #a3abb3; stroke-width: 3; stroke-linecap: round; stroke-linejoin: round"><path d="M9 6v12"></path><path d="M15 6v12"></path></svg><span style="flex: 1; display: flex; flex-direction: column; gap: 2px"><span style="font-size: 14px; font-weight: 700">All habits paused · Sick</span><span style="font-size: 12px; color: #a3abb3">All 5 habits. Back Monday.</span></span></div><div style="display: flex; gap: 8px"><button style="flex: 1; height: 44px; border: 1px solid #4a525b; border-radius: 12px; background: transparent; color: #f2f4f5; font-size: 13px; font-weight: 600">Add a day</button><button style="flex: 1; height: 44px; border: 1px solid #4a525b; border-radius: 12px; background: transparent; color: #f2f4f5; font-size: 13px; font-weight: 600">End pause now</button></div></div><span style="margin:14px 20px 0;font-size:11px;font-weight:700;color:#a3abb3;letter-spacing:0.06em;text-transform:uppercase">State 3 · no reason given</span><div style="margin:0 20px;box-sizing: border-box; padding: 12px 16px; border-radius: 14px; background: #15181c; display: flex; flex-direction: column; gap: 10px"><div style="display: flex; align-items: center; gap: 10px"><svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" style="flex: none; fill: none; stroke: #a3abb3; stroke-width: 3; stroke-linecap: round; stroke-linejoin: round"><path d="M9 6v12"></path><path d="M15 6v12"></path></svg><span style="flex: 1; display: flex; flex-direction: column; gap: 2px"><span style="font-size: 14px; font-weight: 700">2 habits paused</span><span style="font-size: 12px; color: #a3abb3">LeetCode or debugging drill, Workout. Back Dec 21.</span></span></div><div style="display: flex; gap: 8px"><button style="flex: 1; height: 44px; border: 1px solid #4a525b; border-radius: 12px; background: transparent; color: #f2f4f5; font-size: 13px; font-weight: 600">Add a day</button><button style="flex: 1; height: 44px; border: 1px solid #4a525b; border-radius: 12px; background: transparent; color: #f2f4f5; font-size: 13px; font-weight: 600">End pause now</button></div></div>
+</div>
+</body>
+</html>
