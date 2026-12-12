@@ -40,6 +40,7 @@ struct ReminderPlanTests {
         return ReminderPlan.reminders(
             habits: try store.habits(),
             completions: completions,
+            pauses: try store.pauses(),
             dayType: dayType,
             now: now,
             days: days,

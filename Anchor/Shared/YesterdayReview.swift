@@ -50,21 +50,23 @@ nonisolated struct YesterdayReview: Equatable, Sendable {
     /// `DaySchedule.dueHabits`, and either has no live check-off that day or
     /// has one in the `loggedLater` slot. A habit checked off at the time is
     /// left out, and so is a times-per-week habit, which no day is owed by.
-    /// Deleted habits and habits created after `day` are left out.
+    /// Deleted habits and habits created after `day` are left out, and so is
+    /// a habit paused that day with no check-off.
     ///
     /// `completions` may hold any days; only live ones on `day` count.
     static func rows(
         habits: [Habit],
         completions: [Completion],
+        pauses: [HabitPause],
         on day: Date,
         dayType: DayType,
         calendar: Calendar = .current
     ) -> [YesterdayRow] {
         let key = DayKey.string(for: day, calendar: calendar)
         let start = calendar.startOfDay(for: day)
+        let dayCompletions = completions.filter { $0.deletedAt == nil && $0.day == key }
         var slots: [UUID: CompletionSlot] = [:]
-        for completion in completions.sorted(by: { $0.completedAt < $1.completedAt })
-        where completion.deletedAt == nil && completion.day == key {
+        for completion in dayCompletions.sorted(by: { $0.completedAt < $1.completedAt }) {
             guard let id = completion.habit?.id, slots[id] == nil else { continue }
             slots[id] = completion.slot
         }
@@ -78,7 +80,8 @@ nonisolated struct YesterdayReview: Equatable, Sendable {
             candidates,
             on: day,
             dayType: dayType,
-            weekCompletions: [],
+            weekCompletions: dayCompletions,
+            pauses: pauses,
             calendar: calendar
         )
         return due.compactMap { habit -> YesterdayRow? in
@@ -123,6 +126,7 @@ extension AnchorStore {
             rows: YesterdayReview.rows(
                 habits: try habits(),
                 completions: try completions(on: day),
+                pauses: try pauses(),
                 on: yesterday,
                 dayType: try dayType(on: yesterday, workDays: workDays),
                 calendar: calendar

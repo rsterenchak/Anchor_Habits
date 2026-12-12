@@ -66,11 +66,12 @@ nonisolated enum ReminderPlan {
     /// On a free day there are no per-habit reminders, only a nudge at 12:00
     /// and a sweep at 8:00 PM, each only when a due habit is still open.
     ///
-    /// Due comes from `DaySchedule.dueHabits`; done means a live completion
-    /// on that day.
+    /// Due comes from `DaySchedule.dueHabits`, so a habit paused on a day
+    /// gets nothing that day; done means a live completion on that day.
     static func reminders(
         habits: [Habit],
         completions: [Completion],
+        pauses: [HabitPause],
         dayType: (Date) -> DayType,
         now: Date,
         days: Int,
@@ -97,6 +98,7 @@ nonisolated enum ReminderPlan {
                 on: dayStart,
                 dayType: type,
                 weekCompletions: live,
+                pauses: pauses,
                 calendar: calendar
             )
             .filter { !done.contains($0.id) }

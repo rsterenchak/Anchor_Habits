@@ -210,11 +210,12 @@ enum ReminderScheduler {
     // MARK: From the store
 
     /// The plan for the next `days` days starting with `now`'s day, from the
-    /// live habits and completions and each day's type.
+    /// live habits, completions and pauses and each day's type.
     static func plan(store: AnchorStore, now: Date = .now, workDays: Set<Int> = WorkDays.current()) throws -> [PlannedReminder] {
         ReminderPlan.reminders(
             habits: try store.habits(),
             completions: try store.liveCompletions(),
+            pauses: try store.pauses(),
             dayType: try store.dayTypeLookup(workDays: workDays),
             now: now,
             days: days,
@@ -297,6 +298,7 @@ enum ReminderScheduler {
         guard let planned = try? requests(store: store),
               let habits = try? store.habits(),
               let completions = try? store.liveCompletions(),
+              let pauses = try? store.pauses(),
               let dayType = try? store.dayTypeLookup(workDays: WorkDays.current()) else { return }
         let pending = await center.pendingNotificationRequests().map { request in
             ReminderRequest(
@@ -312,7 +314,8 @@ enum ReminderScheduler {
         let calendar = store.calendar
         let changes = changes(planned: planned, pending: pending) { request in
             ReminderActions.keepsSnooze(
-                request, habits: habits, completions: completions, dayType: dayType, calendar: calendar
+                request, habits: habits, completions: completions, pauses: pauses,
+                dayType: dayType, calendar: calendar
             )
         }
 
@@ -456,11 +459,12 @@ nonisolated enum ReminderActions {
 
     /// Whether a refresh keeps a pending request the plan does not contain:
     /// only a snooze whose habit is live, due on the snooze's day and not
-    /// done that day.
+    /// done that day. A habit paused that day is not due.
     static func keepsSnooze(
         _ request: ReminderRequest,
         habits: [Habit],
         completions: [Completion],
+        pauses: [HabitPause],
         dayType: (Date) -> DayType,
         calendar: Calendar = .current
     ) -> Bool {
@@ -474,6 +478,7 @@ nonisolated enum ReminderActions {
             on: date,
             dayType: dayType(date),
             weekCompletions: live,
+            pauses: pauses,
             calendar: calendar
         )
         return due.contains { $0.id == habitID }

@@ -50,6 +50,7 @@ struct HabitStatsTests {
         HabitStats(
             habits: try store.habits(),
             completions: completions,
+            pauses: try store.pauses(),
             date: date,
             calendar: calendar,
             dayType: dayType
@@ -523,7 +524,7 @@ struct HabitStatsTests {
 
         var mondayFirst = calendar
         mondayFirst.firstWeekday = 2
-        let stats = HabitStats(habits: [], completions: [], date: date(10), calendar: mondayFirst) { _ in .routine }
+        let stats = HabitStats(habits: [], completions: [], pauses: [], date: date(10), calendar: mondayFirst) { _ in .routine }
         #expect(stats.weekdayOrder == [2, 3, 4, 5, 6, 7, 1])
     }
 

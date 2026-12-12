@@ -8,7 +8,7 @@ import SwiftData
 
 /// Creates the SwiftData container both processes open.
 nonisolated enum AnchorPersistence {
-    static let schema = Schema([Habit.self, HabitAnchor.self, Completion.self, DayOverride.self])
+    static let schema = Schema([Habit.self, HabitAnchor.self, Completion.self, DayOverride.self, HabitPause.self])
 
     /// The on-disk store lives in the App Group container, so the app and the
     /// widget read and write the same data. Pass `inMemory: true` in tests.
@@ -32,6 +32,9 @@ final class AnchorStore {
     let context: ModelContext
     let ownerID: UUID
     let calendar: Calendar
+
+    /// The most days after its first day a pause's last day may be.
+    nonisolated static let maxPauseDays = 30
 
     init(container: ModelContainer, ownerID: UUID = OwnerID.current(), calendar: Calendar = .current) {
         self.container = container
@@ -318,5 +321,105 @@ final class AnchorStore {
         existing.deletedAt = now
         existing.updatedAt = now
         try context.save()
+    }
+
+    // MARK: Pauses
+
+    /// Every live pause, past ones included, earliest first.
+    func pauses() throws -> [HabitPause] {
+        let descriptor = FetchDescriptor<HabitPause>(
+            predicate: #Predicate { $0.deletedAt == nil },
+            sortBy: [SortDescriptor(\.firstDay), SortDescriptor(\.createdAt)]
+        )
+        return try context.fetch(descriptor)
+    }
+
+    /// The live pause, whose last day is the day `now` falls on or later, or
+    /// nil if there is none.
+    func livePause(at now: Date = .now) throws -> HabitPause? {
+        let today = DayKey.string(for: now, calendar: calendar)
+        return try pauses().first { $0.lastDay >= today }
+    }
+
+    /// Sets the live pause to these values, updating the live pause if there
+    /// is one, otherwise adding a new pause. `firstDay` and `lastDay` are
+    /// `DayKey` strings. A last day before the first day is moved to the
+    /// first day, and one more than `maxPauseDays` after it is moved back to
+    /// that limit. `habitIDs` is stored only when `coversAllHabits` is false.
+    @discardableResult
+    func setPause(
+        firstDay: String,
+        lastDay: String,
+        reason: PauseReason? = nil,
+        coversAllHabits: Bool,
+        habitIDs: [UUID] = [],
+        now: Date = .now
+    ) throws -> HabitPause {
+        var last = max(firstDay, lastDay)
+        if let limit = dayKey(firstDay, plus: Self.maxPauseDays), last > limit {
+            last = limit
+        }
+        let covered = coversAllHabits ? [] : habitIDs
+        if let existing = try livePause(at: now) {
+            existing.firstDay = firstDay
+            existing.lastDay = last
+            existing.reason = reason
+            existing.coversAllHabits = coversAllHabits
+            existing.habitIDs = covered
+            existing.updatedAt = now
+            try context.save()
+            return existing
+        }
+        let pause = HabitPause(
+            firstDay: firstDay,
+            lastDay: last,
+            reason: reason,
+            coversAllHabits: coversAllHabits,
+            habitIDs: covered,
+            ownerID: ownerID,
+            now: now
+        )
+        context.insert(pause)
+        try context.save()
+        return pause
+    }
+
+    /// Moves the live pause's last day one day later, unless that would put
+    /// it more than `maxPauseDays` after its first day. Returns the live
+    /// pause, changed or not, or nil if there is none.
+    @discardableResult
+    func extendPause(now: Date = .now) throws -> HabitPause? {
+        guard let pause = try livePause(at: now) else { return nil }
+        guard let next = dayKey(pause.lastDay, plus: 1),
+              let limit = dayKey(pause.firstDay, plus: Self.maxPauseDays),
+              next <= limit else { return pause }
+        pause.lastDay = next
+        pause.updatedAt = now
+        try context.save()
+        return pause
+    }
+
+    /// Ends the live pause so the day `now` falls on is the first day back:
+    /// its last day becomes yesterday. A pause that would then end before
+    /// its first day, such as one ended on its own first day, is removed.
+    /// Does nothing when there is no live pause.
+    func endPause(now: Date = .now) throws {
+        guard let pause = try livePause(at: now) else { return }
+        let dayBefore = DayKey.string(for: yesterday(of: now), calendar: calendar)
+        if dayBefore < pause.firstDay {
+            pause.deletedAt = now
+        } else {
+            pause.lastDay = dayBefore
+        }
+        pause.updatedAt = now
+        try context.save()
+    }
+
+    /// The `DayKey` string `days` days after the day `day` names, or nil if
+    /// `day` is not a valid `DayKey`.
+    private func dayKey(_ day: String, plus days: Int) -> String? {
+        guard let start = ReminderActions.date(ofDay: day, calendar: calendar),
+              let date = calendar.date(byAdding: .day, value: days, to: start) else { return nil }
+        return DayKey.string(for: date, calendar: calendar)
     }
 }
