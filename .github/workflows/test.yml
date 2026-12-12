@@ -2,15 +2,21 @@ name: Test
 # Builds both schemes and runs the Anchor test plan.
 #
 # When it runs:
+# - on a push to main that changes something other than documentation. This is
+#   the independent check that main itself builds and passes after a merge. It
+#   gates nothing: the merge has already happened.
 # - on a pull request that changes something other than documentation, unless
 #   the branch is a Claude run's (claude/...). A Claude run already ran
-#   scripts/xcode-test.sh on that branch before it opened and merged the PR.
+#   scripts/xcode-test.sh on that branch before it opened and merged the PR,
+#   and the push to main that follows is tested here.
 # - once a day on main, to catch a runner or Xcode change that breaks the build.
 # - by hand, from the Actions tab.
-#
-# It does not run on a push to main: every change reaches main through a pull
-# request that was tested one of the two ways above.
 on:
+  push:
+    branches: [main]
+    paths-ignore:
+      - '**.md'
+      - 'docs/**'
   pull_request:
     paths-ignore:
       - '**.md'
@@ -21,7 +27,8 @@ on:
 permissions:
   contents: read
 concurrency:
-  # A new push to the same pull request replaces the run already going.
+  # A new push to the same pull request, or a newer merge to main, replaces
+  # the run already going.
   group: test-${{ github.ref }}
   cancel-in-progress: true
 jobs:
