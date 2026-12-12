@@ -29,6 +29,15 @@ Personal habit tracker for iPhone: a SwiftUI app plus a WidgetKit home-screen wi
 - Each widget intent awaits `ReminderScheduler.refreshAndWait(store:askPermission:)` with `askPermission: false` after it writes, before it returns. The widget never shows the permission prompt; only the app asks.
 - A notification's Done and Snooze buttons run in the app, launched in the background. Their handler awaits the refresh before it returns, because the system suspends the app once it does.
 
+## Stored data
+
+- Robert's real habits and history have been on his iPhone since 2026-12-11, in the SwiftData store in the App Group. There is no backup and no export. The stored data must survive every build.
+- The schema is `AnchorPersistence.schema` in `Anchor/Shared/AnchorStore.swift`. There is no versioned schema and no migration plan: the store relies on SwiftData's automatic migration, which handles additions only.
+- A task may add to a `@Model` type: a new optional property, a new property with a default value in its declaration, or a new model type added to the schema. Adding a case to an enum that is stored by raw value is also safe.
+- A task must not rename or remove a stored property, change its type, make an optional property required, rename a model, or change a raw value that is already stored (`scheduleKindRaw`, `reminderLevelRaw`, `slotRaw`, `dayTypeRaw`). If a task seems to need one of these, leave the PR open with "hold for review" and say why: it needs a versioned schema and a migration Robert has approved.
+- The same holds for the App Group's UserDefaults keys (the work days, the owner id, the yesterday card's hidden day): do not rename a key or change what is stored under it.
+- Never delete or recreate the store to recover from an error, in the app or in the widget. A store that fails to open stays on disk for a later build to read.
+
 ## Project layout
 
 - `Anchor/Anchor.xcodeproj` is the Xcode project. Do not hand-edit `project.xcproj`; change targets and build settings in Xcode.
