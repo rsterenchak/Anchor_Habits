@@ -5,7 +5,7 @@ Personal habit tracker for iPhone: a SwiftUI app plus a WidgetKit home-screen wi
 ## Building and verifying
 
 - This project builds only in Xcode on a Mac. Automated runs and cloud sessions on Linux cannot compile it, run it, or run its tests.
-- A macOS CI runner with Xcode counts as building in Xcode. `scripts/xcode-test.sh` builds the `Anchor` and `AnchorWidgetExtension` schemes and runs the `Anchor` test plan with `xcodebuild` on an iPhone simulator. `.github/workflows/test.yml` runs it on every pull request and every push to `main`.
+- A macOS CI runner with Xcode counts as building in Xcode. `scripts/xcode-test.sh` builds the `Anchor` and `AnchorWidgetExtension` schemes and runs the `Anchor` test plan with `xcodebuild` on an iPhone simulator. `.github/workflows/test.yml` runs it on a pull request that changes more than documentation, once a day on `main`, and by hand. It skips a Claude run's own `claude/` branch, because the run already ran the script there, and it does not run on a push to `main`.
 - The script signs ad hoc and needs no certificate. Do not turn signing off with `CODE_SIGNING_ALLOWED=NO`: that drops the App Group entitlement, and the app then crashes at launch.
 - Never describe a change as built, run, tested or verified unless that actually happened in Xcode. A PR written without a build must say "Not built" in its description.
 - An agent on the Mac that can build through Xcode merges its own PR once both schemes build and every test passes, and the PR description says so. It then switches to `main` and pulls.
