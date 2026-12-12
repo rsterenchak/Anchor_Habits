@@ -106,6 +106,12 @@ enum ReminderResponder {
                 )
             }
             await ReminderScheduler.refreshAndWait(store: store)
+        case let .addPauseDay(lastDay):
+            guard let store = try? AnchorStore(container: AnchorPersistence.makeContainer()),
+                  (try? ReminderActions.addPauseDay(store: store, lastDay: lastDay)) == true else { return }
+            WidgetCenter.shared.reloadAllTimelines()
+            NotificationCenter.default.post(name: ReminderActions.storeDidChange, object: nil)
+            await ReminderScheduler.refreshAndWait(store: store)
         }
     }
 }

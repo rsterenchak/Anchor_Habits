@@ -17,12 +17,15 @@ nonisolated struct ReminderRequest: Equatable, Sendable {
     /// Year, month, day, hour and minute in local time.
     let fireAt: DateComponents
     /// `ReminderActions.categoryIdentifier` for a per-habit reminder, which
-    /// gives it the Done and Snooze buttons, or empty for none.
+    /// gives it the Done and Snooze buttons,
+    /// `ReminderActions.pauseEndingCategoryIdentifier` for a pause ending,
+    /// which gives it "Add a day", or empty for none.
     let categoryIdentifier: String
     /// The habit reminded about, carried in the notification's userInfo.
     let habitID: UUID?
     /// The `DayKey` string of the reminder's day, carried in the
-    /// notification's userInfo. Empty for a free-day reminder.
+    /// notification's userInfo: the pause's last day for a pause ending.
+    /// Empty for a free-day reminder.
     let day: String
     /// The kind of reminder, carried in the notification's userInfo. For a
     /// snooze it is the kind of the reminder that was snoozed, whose anchor
@@ -102,6 +105,8 @@ nonisolated struct ReminderChanges: Equatable, Sendable {
 nonisolated enum ReminderText {
     /// The title of a free-day reminder.
     static let freeDayTitle = "Free day"
+    /// The title of the reminder the evening before a pause ends.
+    static let pauseEndingTitle = "Habits resume tomorrow"
 
     /// A per-habit reminder's title is the habit's name. Its body says which
     /// reminder it is, followed by the anchor name where there is one, and it
@@ -113,6 +118,9 @@ nonisolated enum ReminderText {
     ///
     /// The free-day ones say habits are still open and give no count, because
     /// a count goes stale between scheduling and delivery.
+    ///
+    /// A pause ending needs the pause, so it is worded by
+    /// `pauseEnding(habitCount:coversAllHabits:)`; here it gets only its title.
     static func content(
         for kind: PlannedReminder.Kind,
         habitName: String?,
@@ -128,6 +136,7 @@ nonisolated enum ReminderText {
         case .snooze: label = "Snoozed"
         case .freeDayNudge: return (freeDayTitle, "", "Some habits are still open today.")
         case .freeDaySweep: return (freeDayTitle, "", "Evening check: some habits are still open.")
+        case .pauseEnding: return (pauseEndingTitle, "", "")
         }
         let title = habitName ?? "Anchor"
         let kindLine = anchorName.map { "\(label) · \($0)" } ?? label
@@ -143,8 +152,14 @@ nonisolated enum ReminderText {
         switch kind {
         case .secondChance: habit.secondChanceAnchor?.name
         case .nudge, .followUp, .lastCall, .snooze: habit.anchor?.name
-        case .freeDayNudge, .freeDaySweep: nil
+        case .freeDayNudge, .freeDaySweep, .pauseEnding: nil
         }
+    }
+
+    /// The reminder the evening before a pause ends: "Habits resume
+    /// tomorrow", then how many come back. It never names the reason.
+    static func pauseEnding(habitCount: Int, coversAllHabits: Bool) -> (title: String, subtitle: String, body: String) {
+        (pauseEndingTitle, "", PauseSummary.comeBackTomorrow(habitCount: habitCount, coversAllHabits: coversAllHabits))
     }
 }
 
@@ -227,6 +242,23 @@ enum ReminderScheduler {
     static func requests(store: AnchorStore, now: Date = .now, workDays: Set<Int> = WorkDays.current()) throws -> [ReminderRequest] {
         let habits = Dictionary(try store.habits().map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         return try plan(store: store, now: now, workDays: workDays).map { reminder in
+            let fireAt = store.calendar.dateComponents(fireAtComponents, from: reminder.date)
+            if reminder.kind == .pauseEnding {
+                let text = ReminderText.pauseEnding(
+                    habitCount: reminder.pausedHabitCount,
+                    coversAllHabits: reminder.coversAllHabits
+                )
+                return ReminderRequest(
+                    identifier: reminder.identifier,
+                    title: text.title,
+                    subtitle: text.subtitle,
+                    body: text.body,
+                    fireAt: fireAt,
+                    categoryIdentifier: ReminderActions.pauseEndingCategoryIdentifier,
+                    day: reminder.day,
+                    kind: .pauseEnding
+                )
+            }
             let habit = reminder.habitID.flatMap { habits[$0] }
             let text = ReminderText.content(
                 for: reminder.kind,
@@ -239,7 +271,7 @@ enum ReminderScheduler {
                 title: text.title,
                 subtitle: text.subtitle,
                 body: text.body,
-                fireAt: store.calendar.dateComponents(fireAtComponents, from: reminder.date),
+                fireAt: fireAt,
                 categoryIdentifier: reminder.habitID == nil ? "" : ReminderActions.categoryIdentifier,
                 habitID: reminder.habitID,
                 day: reminder.habitID == nil ? "" : reminder.day,
@@ -359,29 +391,45 @@ nonisolated enum ReminderResponse: Equatable, Sendable {
     /// because 30 minutes later falls on another day. `kind` is the kind of
     /// the reminder snoozed.
     case snooze(habitID: UUID, day: String, kind: PlannedReminder.Kind?, at: Date?)
+    /// "Add a day" on a pause ending: extend the live pause by a day when its
+    /// last day is still `lastDay`, the one the reminder was about.
+    case addPauseDay(lastDay: String)
     /// Dismissed, or a reminder without the habit and day it is about.
     case ignore
 }
 
-/// The Done and Snooze buttons on a per-habit reminder, and the pure
-/// decisions behind them. The app carries them out.
+/// The Done and Snooze buttons on a per-habit reminder, the "Add a day"
+/// button on a pause ending, and the pure decisions behind them. The app
+/// carries them out.
 nonisolated enum ReminderActions {
     static let categoryIdentifier = "habitReminder"
     static let doneIdentifier = "done"
     static let snoozeIdentifier = "snooze"
     static let snoozeMinutes = 30
+    static let pauseEndingCategoryIdentifier = "pauseEnding"
+    static let addDayIdentifier = "addDay"
 
-    /// Neither button opens the app.
+    /// None of the buttons opens the app.
     static var categories: Set<UNNotificationCategory> {
-        [UNNotificationCategory(
-            identifier: categoryIdentifier,
-            actions: [
-                UNNotificationAction(identifier: doneIdentifier, title: "Done", options: []),
-                UNNotificationAction(identifier: snoozeIdentifier, title: "Snooze", options: []),
-            ],
-            intentIdentifiers: [],
-            options: []
-        )]
+        [
+            UNNotificationCategory(
+                identifier: categoryIdentifier,
+                actions: [
+                    UNNotificationAction(identifier: doneIdentifier, title: "Done", options: []),
+                    UNNotificationAction(identifier: snoozeIdentifier, title: "Snooze", options: []),
+                ],
+                intentIdentifiers: [],
+                options: []
+            ),
+            UNNotificationCategory(
+                identifier: pauseEndingCategoryIdentifier,
+                actions: [
+                    UNNotificationAction(identifier: addDayIdentifier, title: "Add a day", options: []),
+                ],
+                intentIdentifiers: [],
+                options: []
+            ),
+        ]
     }
 
     /// Posted on the main actor after a button has written to the store, so
@@ -399,6 +447,10 @@ nonisolated enum ReminderActions {
         calendar: Calendar = .current
     ) -> ReminderResponse {
         if actionIdentifier == UNNotificationDefaultActionIdentifier { return .openToday }
+        if actionIdentifier == addDayIdentifier {
+            guard let day = userInfo[ReminderRequest.dayKey], !day.isEmpty else { return .ignore }
+            return .addPauseDay(lastDay: day)
+        }
         guard let habitID = userInfo[ReminderRequest.habitIDKey].flatMap(UUID.init(uuidString:)),
               let day = userInfo[ReminderRequest.dayKey], !day.isEmpty else { return .ignore }
         switch actionIdentifier {
@@ -489,6 +541,17 @@ nonisolated enum ReminderActions {
     static func deliveredToClear(_ identifiers: [String], habitID: UUID, day: String) -> [String] {
         let prefix = "\(habitID.uuidString).\(day)."
         return identifiers.filter { $0.hasPrefix(prefix) }
+    }
+
+    /// "Add a day" on the pause ending that was about `lastDay`: moves the
+    /// live pause's last day one day later when it is still `lastDay`.
+    /// Returns whether it did. It does nothing when there is no live pause,
+    /// when the last day has moved since the reminder, and at the
+    /// `AnchorStore.maxPauseDays` limit.
+    @MainActor
+    static func addPauseDay(store: AnchorStore, lastDay: String, now: Date = .now) throws -> Bool {
+        guard let pause = try store.livePause(at: now), pause.lastDay == lastDay else { return false }
+        return try store.extendPause(now: now)?.lastDay != lastDay
     }
 
     /// The start of the day a `DayKey` string names.

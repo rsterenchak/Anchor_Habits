@@ -335,8 +335,7 @@ struct ReminderSchedulerTests {
     }
 
     @Test func theButtonsDoNotOpenTheApp() throws {
-        let category = try #require(ReminderActions.categories.first)
-        #expect(category.identifier == ReminderActions.categoryIdentifier)
+        let category = try #require(ReminderActions.categories.first { $0.identifier == ReminderActions.categoryIdentifier })
         #expect(category.actions.map(\.title) == ["Done", "Snooze"])
         #expect(category.actions.allSatisfy { !$0.options.contains(.foreground) })
     }
@@ -489,5 +488,101 @@ struct ReminderSchedulerTests {
             "\(id.uuidString).2026-12-10.nudge",
             "\(id.uuidString).2026-12-10.snooze",
         ])
+    }
+
+    // MARK: Pause ending
+
+    /// The `DayKey` of a day of December 2026.
+    func key(_ day: Int) -> String {
+        DayKey.string(for: date(day), calendar: calendar)
+    }
+
+    @Test func aPauseEndingSaysHowManyHabitsComeBack() {
+        let all = ReminderText.pauseEnding(habitCount: 5, coversAllHabits: true)
+        #expect(all.title == "Habits resume tomorrow")
+        #expect(all.subtitle == "")
+        #expect(all.body == "All 5 habits come back tomorrow.")
+        #expect(ReminderText.pauseEnding(habitCount: 2, coversAllHabits: false).body == "2 habits come back tomorrow.")
+        #expect(ReminderText.pauseEnding(habitCount: 1, coversAllHabits: false).body == "1 habit comes back tomorrow.")
+    }
+
+    @Test func aPauseEndingRequestCarriesAddADayAndNeverTheReason() throws {
+        let store = try makeStore()
+        _ = try store.createHabit(name: "Fiber", now: date(1))
+        _ = try store.createHabit(name: "Workout", now: date(1))
+        let pause = try store.setPause(
+            firstDay: key(10), lastDay: key(12), reason: .sick, coversAllHabits: true, now: date(10, 8)
+        )
+        let requests = try ReminderScheduler.requests(store: store, now: date(10, 9), workDays: Set(1...7))
+
+        let ending = try #require(requests.first { $0.identifier == "pause.\(pause.id.uuidString).2026-12-12.pauseEnding" })
+        #expect(ending.title == "Habits resume tomorrow")
+        #expect(ending.body == "All 2 habits come back tomorrow.")
+        #expect(ending.subtitle == "")
+        #expect(!"\(ending.title) \(ending.subtitle) \(ending.body)".contains("Sick"))
+        #expect(ending.fireAt == DateComponents(year: 2026, month: 12, day: 12, hour: 20, minute: 0))
+        #expect(ending.categoryIdentifier == ReminderActions.pauseEndingCategoryIdentifier)
+        #expect(ending.habitID == nil)
+        #expect(ending.userInfo == ["day": "2026-12-12", "kind": "pauseEnding"])
+    }
+
+    @Test func aPauseEndingHasOneButtonThatDoesNotOpenTheApp() throws {
+        let category = try #require(ReminderActions.categories.first { $0.identifier == ReminderActions.pauseEndingCategoryIdentifier })
+        #expect(category.actions.map(\.title) == ["Add a day"])
+        #expect(category.actions.map(\.identifier) == [ReminderActions.addDayIdentifier])
+        #expect(category.actions.allSatisfy { !$0.options.contains(.foreground) })
+    }
+
+    @Test func addADayAnswersWithThePausesLastDay() {
+        let info = ["day": "2026-12-12", "kind": "pauseEnding"]
+        #expect(ReminderActions.response(
+            actionIdentifier: ReminderActions.addDayIdentifier, userInfo: info, now: date(12, 20, 5), calendar: calendar
+        ) == .addPauseDay(lastDay: "2026-12-12"))
+        #expect(ReminderActions.response(
+            actionIdentifier: ReminderActions.addDayIdentifier, userInfo: [:], now: date(12, 20, 5), calendar: calendar
+        ) == .ignore)
+        // Tapping the reminder itself opens Today.
+        #expect(ReminderActions.response(
+            actionIdentifier: UNNotificationDefaultActionIdentifier, userInfo: info, now: date(12, 20, 5), calendar: calendar
+        ) == .openToday)
+    }
+
+    @Test func addADayMovesTheLastDayOneLater() throws {
+        let store = try makeStore()
+        _ = try store.createHabit(name: "Fiber", now: date(1))
+        try store.setPause(firstDay: key(10), lastDay: key(12), coversAllHabits: true, now: date(10, 8))
+
+        #expect(try ReminderActions.addPauseDay(store: store, lastDay: key(12), now: date(12, 20, 5)))
+        #expect(try store.livePause(at: date(12, 20, 5))?.lastDay == key(13))
+
+        // The same reminder tapped again names a last day that has moved.
+        #expect(try !ReminderActions.addPauseDay(store: store, lastDay: key(12), now: date(12, 20, 6)))
+        #expect(try store.livePause(at: date(12, 20, 6))?.lastDay == key(13))
+
+        // The new ending replaces the old one.
+        let identifiers = try ReminderScheduler.requests(store: store, now: date(12, 20, 6), workDays: Set(1...7)).map(\.identifier)
+        #expect(identifiers.filter { $0.hasSuffix(".pauseEnding") }.count == 1)
+        #expect(identifiers.contains { $0.hasSuffix(".2026-12-13.pauseEnding") })
+    }
+
+    @Test func addADayDoesNothingAtTheLimit() throws {
+        let store = try makeStore()
+        _ = try store.createHabit(name: "Fiber", now: date(1))
+        // Dec 1 to Dec 31 is 30 days after the first day, the limit.
+        try store.setPause(firstDay: key(1), lastDay: key(31), coversAllHabits: true, now: date(1, 8))
+
+        #expect(try !ReminderActions.addPauseDay(store: store, lastDay: key(31), now: date(31, 20, 5)))
+        #expect(try store.livePause(at: date(31, 20, 5))?.lastDay == key(31))
+    }
+
+    @Test func addADayDoesNothingOnceThePauseHasEnded() throws {
+        let store = try makeStore()
+        _ = try store.createHabit(name: "Fiber", now: date(1))
+        try store.setPause(firstDay: key(10), lastDay: key(12), coversAllHabits: true, now: date(10, 8))
+        try store.endPause(now: date(11, 9))
+
+        #expect(try !ReminderActions.addPauseDay(store: store, lastDay: key(12), now: date(11, 20)))
+        #expect(try store.livePause(at: date(11, 20)) == nil)
+        #expect(try store.pauses().map(\.lastDay) == [key(10)])
     }
 }

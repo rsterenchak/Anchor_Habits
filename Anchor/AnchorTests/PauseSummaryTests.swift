@@ -149,4 +149,10 @@ struct PauseSummaryTests {
         #expect(PauseSummary.widgetDetail(habitCount: 2, coversAllHabits: false) == "2 habits paused. Streaks are held.")
         #expect(PauseSummary.widgetDetail(habitCount: 1, coversAllHabits: false) == "1 habit paused. Streaks are held.")
     }
+
+    @Test func comeBackTomorrowCountsTheHabits() {
+        #expect(PauseSummary.comeBackTomorrow(habitCount: 5, coversAllHabits: true) == "All 5 habits come back tomorrow.")
+        #expect(PauseSummary.comeBackTomorrow(habitCount: 2, coversAllHabits: false) == "2 habits come back tomorrow.")
+        #expect(PauseSummary.comeBackTomorrow(habitCount: 1, coversAllHabits: false) == "1 habit comes back tomorrow.")
+    }
 }

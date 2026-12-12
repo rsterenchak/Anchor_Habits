@@ -381,4 +381,123 @@ struct ReminderPlanTests {
             utc("2027-03-14T04:00:00Z"), utc("2027-03-14T05:00:00Z"), utc("2027-03-14T07:00:00Z"),
         ])
     }
+
+    // MARK: Pause ending
+
+    /// The `DayKey` of a day of December 2026.
+    func key(_ day: Int) -> String {
+        DayKey.string(for: date(day), calendar: calendar)
+    }
+
+    func pauseEndings(_ store: AnchorStore, now: Date, days: Int = 7) throws -> [PlannedReminder] {
+        try plan(store, now: now, days: days).filter { $0.kind == .pauseEnding }
+    }
+
+    @Test func aPauseEndingIsPlannedAt8PMOnTheLastDayOnly() throws {
+        let store = try makeStore()
+        _ = try store.createHabit(name: "Fiber", now: date(1))
+        _ = try store.createHabit(name: "Workout", now: date(1))
+        let pause = try store.setPause(firstDay: key(10), lastDay: key(12), coversAllHabits: true, now: date(10, 8))
+
+        let endings = try pauseEndings(store, now: date(10, 9))
+        #expect(endings.count == 1)
+        let ending = try #require(endings.first)
+        #expect(ending.identifier == "pause.\(pause.id.uuidString).2026-12-12.pauseEnding")
+        #expect(ending.date == date(12, 20))
+        #expect(ending.day == "2026-12-12")
+        #expect(ending.habitID == nil)
+        #expect(ending.pausedHabitCount == 2)
+        #expect(ending.coversAllHabits)
+    }
+
+    @Test func aPauseEndingIsNotPlannedOnce8PMHasPassed() throws {
+        let store = try makeStore()
+        _ = try store.createHabit(name: "Fiber", now: date(1))
+        try store.setPause(firstDay: key(10), lastDay: key(12), coversAllHabits: true, now: date(10, 8))
+
+        #expect(try pauseEndings(store, now: date(12, 19, 59)).map(\.date) == [date(12, 20)])
+        #expect(try pauseEndings(store, now: date(12, 20)).isEmpty)
+        #expect(try pauseEndings(store, now: date(12, 22)).isEmpty)
+    }
+
+    @Test func extendingAPauseReplacesItsEnding() throws {
+        let store = try makeStore()
+        _ = try store.createHabit(name: "Fiber", now: date(1))
+        let pause = try store.setPause(firstDay: key(10), lastDay: key(12), coversAllHabits: true, now: date(10, 8))
+        let before = try pauseEndings(store, now: date(10, 9)).map(\.identifier)
+
+        try store.extendPause(now: date(10, 9))
+        let after = try pauseEndings(store, now: date(10, 9))
+        #expect(after.map(\.identifier) == ["pause.\(pause.id.uuidString).2026-12-13.pauseEnding"])
+        #expect(after.map(\.date) == [date(13, 20)])
+        #expect(Set(before).isDisjoint(with: Set(after.map(\.identifier))))
+    }
+
+    @Test func anEndedOrRemovedPauseHasNoEnding() throws {
+        let store = try makeStore()
+        _ = try store.createHabit(name: "Fiber", now: date(1))
+        try store.setPause(firstDay: key(10), lastDay: key(14), coversAllHabits: true, now: date(10, 8))
+        #expect(try pauseEndings(store, now: date(11, 9)).count == 1)
+
+        // Ended on Dec 11, the last day becomes Dec 10, which is over.
+        try store.endPause(now: date(11, 9))
+        #expect(try pauseEndings(store, now: date(11, 9)).isEmpty)
+
+        // Ended on its own first day, the pause is removed.
+        try store.setPause(firstDay: key(11), lastDay: key(13), coversAllHabits: true, now: date(11, 10))
+        #expect(try pauseEndings(store, now: date(11, 10)).count == 1)
+        try store.endPause(now: date(11, 10))
+        #expect(try pauseEndings(store, now: date(11, 10)).isEmpty)
+    }
+
+    @Test func aPauseEndingIsPlannedBeyondTheSevenDays() throws {
+        let store = try makeStore()
+        _ = try store.createHabit(name: "Fiber", now: date(1))
+        try store.setPause(firstDay: key(10), lastDay: key(24), coversAllHabits: true, now: date(10, 8))
+
+        #expect(try pauseEndings(store, now: date(10, 9)).map(\.date) == [date(24, 20)])
+    }
+
+    @Test func aPauseEndingCountsOnlyTheLiveHabitsItCovers() throws {
+        let store = try makeStore()
+        let fiber = try store.createHabit(name: "Fiber", now: date(1))
+        let workout = try store.createHabit(name: "Workout", now: date(1))
+        _ = try store.createHabit(name: "Water", now: date(1))
+        try store.setPause(
+            firstDay: key(10), lastDay: key(12), coversAllHabits: false,
+            habitIDs: [fiber.id, workout.id], now: date(10, 8)
+        )
+
+        let ending = try #require(try pauseEndings(store, now: date(10, 9)).first)
+        #expect(ending.pausedHabitCount == 2)
+        #expect(!ending.coversAllHabits)
+
+        try store.deleteHabit(workout)
+        #expect(try pauseEndings(store, now: date(10, 9)).map(\.pausedHabitCount) == [1])
+
+        // A pause left covering no live habit has nothing to announce.
+        try store.deleteHabit(fiber)
+        #expect(try pauseEndings(store, now: date(10, 9)).isEmpty)
+    }
+
+    @Test func aPauseEndingCountsTowardTheLimitOfSixty() throws {
+        let store = try makeStore()
+        var habits: [Habit] = []
+        for hour in 6..<10 {
+            habits.append(try store.createHabit(
+                name: "Habit \(hour)", reminderMinutes: hour * 60, reminderLevel: .persistent, now: date(1)
+            ))
+        }
+        try store.setPause(
+            firstDay: key(6), lastDay: key(7), coversAllHabits: false, habitIDs: [habits[3].id], now: date(6)
+        )
+
+        // Dec 6 and 7: 3 habits × 3 plus the ending on Dec 7 = 19. Dec 8 to
+        // 10: 36 more. So the 60th is the fifth reminder on Dec 11.
+        let reminders = try plan(store, now: date(6), days: 7)
+        #expect(reminders.count == ReminderPlan.maxReminders)
+        #expect(reminders.filter { $0.kind == .pauseEnding }.map(\.date) == [date(7, 20)])
+        #expect(reminders.last?.day == "2026-12-11")
+        #expect(reminders.filter { $0.day == "2026-12-11" }.count == 5)
+    }
 }
