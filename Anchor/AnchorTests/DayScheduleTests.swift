@@ -40,6 +40,7 @@ struct DayScheduleTests {
             on: date,
             dayType: dayType,
             weekCompletions: try weekCompletions(store),
+            pauses: try store.pauses(),
             calendar: calendar
         ).map(\.name)
     }
@@ -130,7 +131,7 @@ struct DayScheduleTests {
 
         let due = DaySchedule.dueHabits(
             try store.habits(), on: date(8), dayType: .routine,
-            weekCompletions: completions + completions, calendar: calendar
+            weekCompletions: completions + completions, pauses: [], calendar: calendar
         )
         #expect(due.map(\.name) == ["LeetCode"])
     }

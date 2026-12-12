@@ -51,6 +51,15 @@ nonisolated enum DayType: String, Codable, CaseIterable, Sendable {
     case free
 }
 
+/// Why habits are paused, as the pause sheet's "Why" chips offer it. Shown
+/// inside the app only, never in a notification.
+nonisolated enum PauseReason: String, Codable, CaseIterable, Sendable {
+    case sick
+    case injured
+    case travelling
+    case other
+}
+
 /// Fields every stored record carries so it can sync later without restructuring.
 nonisolated protocol SyncedRecord: AnyObject {
     var id: UUID { get }

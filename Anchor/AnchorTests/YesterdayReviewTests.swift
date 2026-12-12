@@ -45,6 +45,7 @@ struct YesterdayReviewTests {
         YesterdayReview.rows(
             habits: try store.habits(),
             completions: try store.liveCompletions(),
+            pauses: try store.pauses(),
             on: day,
             dayType: dayType,
             calendar: calendar

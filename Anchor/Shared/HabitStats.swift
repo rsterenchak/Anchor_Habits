@@ -65,12 +65,18 @@ nonisolated enum DayMark: Equatable, Sendable {
 /// - Times-per-week habits neither earn nor use freezes.
 ///
 /// A frozen day still counts as missed in the 30-day percentage.
+///
+/// A day inside one of `pauses` that covers a habit is not due for it, as
+/// `DaySchedule.dueHabits` decides, unless it was checked off that day: it
+/// neither adds to the streak nor breaks it, spends no freeze, and is left
+/// out of the 30-day percentage.
 nonisolated struct HabitStats {
     /// The most freezes the pool holds.
     static let maxFreezes = 3
 
 
     let habits: [Habit]
+    let pauses: [HabitPause]
     let date: Date
     let calendar: Calendar
     /// The day type of the day a date falls on.
@@ -78,6 +84,8 @@ nonisolated struct HabitStats {
 
     /// The live completions, for working out which habits are due on a day.
     private let completions: [Completion]
+    /// The live completions by their `DayKey` string.
+    private let completionsByDay: [String: [Completion]]
     /// For each habit, the `DayKey` strings of the days it was checked off.
     private let doneDays: [UUID: Set<String>]
     /// For each habit and `DayKey` string, the slot of that day's earliest
@@ -89,17 +97,20 @@ nonisolated struct HabitStats {
     init(
         habits: [Habit],
         completions: [Completion],
+        pauses: [HabitPause],
         date: Date,
         calendar: Calendar = .current,
         dayType: @escaping (Date) -> DayType
     ) {
         self.habits = habits
+        self.pauses = pauses.filter { $0.deletedAt == nil }
         self.date = date
         self.calendar = calendar
         self.dayType = dayType
 
         let live = completions.filter { $0.deletedAt == nil }
         self.completions = live
+        self.completionsByDay = Dictionary(grouping: live, by: \.day)
         var doneDays: [UUID: Set<String>] = [:]
         var doneSlots: [UUID: [String: CompletionSlot]] = [:]
         for completion in live.sorted(by: { $0.completedAt < $1.completedAt }) {
@@ -131,7 +142,8 @@ nonisolated struct HabitStats {
     ///
     /// A times-per-week habit counts weeks instead: consecutive weeks that met
     /// the target, where the current week counts only once it is met and does
-    /// not break the streak before then.
+    /// not break the streak before then. A week with a paused day that misses
+    /// its target neither counts toward the streak nor breaks it.
     func streak(for habit: Habit) -> Int {
         if case .timesPerWeek(let target) = habit.schedule {
             return weekStreak(for: habit, target: target)
@@ -147,6 +159,8 @@ nonisolated struct HabitStats {
         while week.end > start {
             if daysDone(habit, in: week) >= target {
                 streak += 1
+            } else if hasPausedDay(habit, in: week) {
+                // Passed over, like a day the habit is not scheduled.
             } else if !isCurrentWeek {
                 break
             }
@@ -168,7 +182,8 @@ nonisolated struct HabitStats {
     ///
     /// A times-per-week habit has no fixed due days. Its percentage is the
     /// days done in the span over the target spread across the span
-    /// (target × days / 7), capped at 1.
+    /// (target × days / 7), capped at 1. Paused days not checked off are
+    /// left out of the span.
     func thirtyDayPercentage(for habit: Habit) -> Double? {
         let today = calendar.startOfDay(for: date)
         let start = startDay(of: habit)
@@ -177,6 +192,7 @@ nonisolated struct HabitStats {
             .filter { $0 >= start }
 
         if case .timesPerWeek(let target) = habit.schedule {
+            let days = days.filter { isDone(habit, on: $0) || !isPaused(habit, on: $0) }
             let expected = Double(target) * Double(days.count) / 7
             guard expected > 0 else { return nil }
             let done = days.filter { isDone(habit, on: $0) }.count
@@ -209,13 +225,15 @@ nonisolated struct HabitStats {
         let day = day ?? date
         let start = calendar.startOfDay(for: day)
         let key = DayKey.string(for: day, calendar: calendar)
-        // Only the days before this one count toward its week's target;
-        // `DaySchedule` would also count later days of a past week.
+        // Only the days up to this one count toward its week's target, and
+        // `DaySchedule` leaves this day's own out; it would also count later
+        // days of a past week.
         let due = DaySchedule.dueHabits(
             habits.filter { startDay(of: $0) <= start },
             on: day,
             dayType: dayType(day),
-            weekCompletions: completions.filter { $0.day < key },
+            weekCompletions: completions.filter { $0.day <= key },
+            pauses: pauses,
             calendar: calendar
         )
         return DailyScore(done: due.filter { isDone($0, on: day) }.count, due: due.count)
@@ -381,7 +399,8 @@ nonisolated struct HabitStats {
                 started,
                 on: day,
                 dayType: dayType(day),
-                weekCompletions: [],
+                weekCompletions: completionsByDay[DayKey.string(for: day, calendar: calendar)] ?? [],
+                pauses: pauses,
                 calendar: calendar
             )
             var missed: [Habit] = []
@@ -417,23 +436,39 @@ nonisolated struct HabitStats {
             [habit],
             on: day,
             dayType: dayType(day),
-            weekCompletions: [],
+            weekCompletions: completionsByDay[DayKey.string(for: day, calendar: calendar)] ?? [],
+            pauses: pauses,
             calendar: calendar
         ).isEmpty
     }
 
     /// Whether `habit` is due on `day`, counting only the days before it
     /// toward a times-per-week target; `DaySchedule` alone would also count
-    /// later days of a past week.
+    /// later days of a past week. `day`'s own completions are passed so a
+    /// paused day that was checked off stays due.
     private func isDueGivenEarlierDays(_ habit: Habit, on day: Date) -> Bool {
         let key = DayKey.string(for: day, calendar: calendar)
         return !DaySchedule.dueHabits(
             [habit],
             on: day,
             dayType: dayType(day),
-            weekCompletions: completions.filter { $0.day < key },
+            weekCompletions: completions.filter { $0.day <= key },
+            pauses: pauses,
             calendar: calendar
         ).isEmpty
+    }
+
+    /// Whether a pause covers `habit` on `day`.
+    private func isPaused(_ habit: Habit, on day: Date) -> Bool {
+        let key = DayKey.string(for: day, calendar: calendar)
+        return pauses.contains { $0.covers(habit.id, on: key) }
+    }
+
+    /// Whether a pause covers `habit` on any day of `week`.
+    private func hasPausedDay(_ habit: Habit, in week: DateInterval) -> Bool {
+        (0..<7)
+            .compactMap { calendar.date(byAdding: .day, value: $0, to: week.start) }
+            .contains { isPaused(habit, on: $0) }
     }
 
     private func isDone(_ habit: Habit, on day: Date) -> Bool {

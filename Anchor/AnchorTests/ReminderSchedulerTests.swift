@@ -428,7 +428,7 @@ struct ReminderSchedulerTests {
         let snooze = ReminderActions.snoozeRequest(habit: fiber, day: "2026-12-10", snoozedKind: .nudge, at: date(10, 7, 30), calendar: calendar)
         func keeps() throws -> Bool {
             ReminderActions.keepsSnooze(
-                snooze, habits: try store.habits(), completions: try store.liveCompletions(),
+                snooze, habits: try store.habits(), completions: try store.liveCompletions(), pauses: [],
                 dayType: try store.dayTypeLookup(workDays: workDays), calendar: calendar
             )
         }
@@ -456,7 +456,7 @@ struct ReminderSchedulerTests {
         let stretch = try store.createHabit(name: "Stretch", schedule: .weekdays([2]), reminderMinutes: 7 * 60, now: date(1))
         let snooze = ReminderActions.snoozeRequest(habit: stretch, day: "2026-12-10", snoozedKind: .nudge, at: date(10, 7, 30), calendar: calendar)
         #expect(!ReminderActions.keepsSnooze(
-            snooze, habits: try store.habits(), completions: try store.liveCompletions(),
+            snooze, habits: try store.habits(), completions: try store.liveCompletions(), pauses: [],
             dayType: try store.dayTypeLookup(workDays: workDays), calendar: calendar
         ))
     }
@@ -470,7 +470,7 @@ struct ReminderSchedulerTests {
             categoryIdentifier: ReminderActions.categoryIdentifier, habitID: fiber.id, day: "2026-12-10", kind: .nudge
         )
         #expect(!ReminderActions.keepsSnooze(
-            nudge, habits: try store.habits(), completions: [],
+            nudge, habits: try store.habits(), completions: [], pauses: [],
             dayType: try store.dayTypeLookup(workDays: workDays), calendar: calendar
         ))
     }

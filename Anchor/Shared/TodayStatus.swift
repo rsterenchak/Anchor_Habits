@@ -180,6 +180,7 @@ extension AnchorStore {
             on: date,
             dayType: dayType,
             weekCompletions: weekCompletions,
+            pauses: try pauses(),
             calendar: calendar
         )
 
@@ -225,6 +226,7 @@ extension AnchorStore {
         HabitStats(
             habits: try habits(),
             completions: try liveCompletions(),
+            pauses: try pauses(),
             date: date,
             calendar: calendar,
             dayType: try dayTypeLookup(workDays: workDays)
