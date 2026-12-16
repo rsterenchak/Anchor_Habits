@@ -7,12 +7,15 @@
 //  habit, due today or not. Tapping a card opens the habit editor. The
 //  "Work days" row at the bottom opens WorkDaysSheet, and the "Export data"
 //  row under it writes every record to a JSON file and opens the share
-//  sheet with it. When notifications are turned off, a "Reminders are off"
-//  row under them opens the app's notification settings.
+//  sheet with it. The "Backup folder" row under that picks a folder the app
+//  writes a backup to each day (BackupFolder). When notifications are turned
+//  off, a "Reminders are off" row under them opens the app's notification
+//  settings.
 //
 
 import SwiftUI
 import UIKit
+import UniformTypeIdentifiers
 import WidgetKit
 
 /// One habit's card, copied out of the store.
@@ -82,6 +85,9 @@ struct HabitsView: View {
     @State private var remindersOff = false
     @State private var lastExportLabel = ""
     @State private var exportFile: ExportFile?
+    @State private var backupLabel = ""
+    @State private var isPickingBackupFolder = false
+    @State private var isShowingBackupOptions = false
     @Environment(\.openURL) private var openURL
 
     var body: some View {
@@ -114,6 +120,7 @@ struct HabitsView: View {
                     workDaysRow
                         .padding(.top, 10)
                     exportRow
+                    backupRow
                     if remindersOff {
                         remindersOffRow
                     }
@@ -150,6 +157,65 @@ struct HabitsView: View {
             }
             .presentationDetents([.medium, .large])
             .ignoresSafeArea()
+        }
+        .fileImporter(isPresented: $isPickingBackupFolder, allowedContentTypes: [.folder]) { result in
+            chooseBackupFolder(result)
+        }
+        .confirmationDialog("Backup folder", isPresented: $isShowingBackupOptions, titleVisibility: .hidden) {
+            Button("Back up now") {
+                Task { await BackupFolder.backUp(store: store) }
+            }
+            Button("Change folder") { isPickingBackupFolder = true }
+            Button("Turn off", role: .destructive) { BackupFolder.turnOff() }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: BackupFolder.didChange)) { _ in
+            backupLabel = BackupFolder.rowText(calendar: store.calendar)
+        }
+    }
+
+    /// The backup folder's name and the last backup, "Off", or that the
+    /// folder can no longer be reached. With no folder, or one that cannot be
+    /// reached, tapping opens the folder picker; otherwise it offers "Back up
+    /// now", "Change folder" and "Turn off".
+    private var backupRow: some View {
+        Button {
+            if BackupFolder.bookmark != nil, BackupFolder.isReachable() {
+                isShowingBackupOptions = true
+            } else {
+                isPickingBackupFolder = true
+            }
+        } label: {
+            HStack {
+                Text("Backup folder")
+                    .font(.system(size: 15, weight: .semibold))
+                    .layoutPriority(1)
+                Spacer()
+                Text(backupLabel)
+                    .font(.system(size: 15))
+                    .foregroundStyle(AppColor.secondary)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(AppColor.secondary)
+            }
+            .padding(.horizontal, 14)
+            .frame(minHeight: 52)
+            .background(AppColor.card, in: RoundedRectangle(cornerRadius: 18))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityHint("Chooses a folder Anchor backs up to each day")
+    }
+
+    /// Keeps the picked folder and writes a backup to it at once.
+    private func chooseBackupFolder(_ result: Result<URL, Error>) {
+        do {
+            try BackupFolder.choose(try result.get())
+            errorMessage = nil
+            Task { await BackupFolder.backUp(store: store) }
+        } catch {
+            errorMessage = error.localizedDescription
         }
     }
 
@@ -269,6 +335,7 @@ struct HabitsView: View {
     private func load() {
         workDaysLabel = WorkDays.shortLabel(for: WorkDays.current(), calendar: store.calendar)
         lastExportLabel = DataExport.lastExportLabel(DataExport.lastExportDate(), calendar: store.calendar)
+        backupLabel = BackupFolder.rowText(calendar: store.calendar)
         do {
             let now = Date.now
             let today = DayKey.string(for: now, calendar: store.calendar)

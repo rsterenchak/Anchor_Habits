@@ -98,6 +98,7 @@ enum ReminderResponder {
             WidgetCenter.shared.reloadAllTimelines()
             NotificationCenter.default.post(name: ReminderActions.storeDidChange, object: nil)
             await ReminderScheduler.refreshAndWait(store: store)
+            await BackupFolder.backUpIfDue(store: store)
         case let .snooze(habitID, day, kind, date):
             guard let store = try? AnchorStore(container: AnchorPersistence.makeContainer()) else { return }
             if let date, let habit = try? store.habits().first(where: { $0.id == habitID }) {
@@ -106,12 +107,14 @@ enum ReminderResponder {
                 )
             }
             await ReminderScheduler.refreshAndWait(store: store)
+            await BackupFolder.backUpIfDue(store: store)
         case let .addPauseDay(lastDay):
             guard let store = try? AnchorStore(container: AnchorPersistence.makeContainer()),
                   (try? ReminderActions.addPauseDay(store: store, lastDay: lastDay)) == true else { return }
             WidgetCenter.shared.reloadAllTimelines()
             NotificationCenter.default.post(name: ReminderActions.storeDidChange, object: nil)
             await ReminderScheduler.refreshAndWait(store: store)
+            await BackupFolder.backUpIfDue(store: store)
         }
     }
 }
