@@ -131,7 +131,7 @@ struct StatsView: View {
                     Text("Anchor")
                         .font(.system(size: 28, weight: .bold))
                 }
-                Text(Date.now.formatted(.dateTime.weekday(.wide).month(.wide).day()))
+                Text(store.dayClock.namedDate(for: .now).formatted(.dateTime.weekday(.wide).month(.wide).day()))
                     .font(.system(size: 13))
                     .foregroundStyle(AppColor.secondary)
             }
@@ -164,23 +164,23 @@ struct StatsView: View {
     private func load() {
         do {
             let now = Date.now
-            let calendar = store.calendar
+            let clock = store.dayClock
             let stats = try store.habitStats(at: now)
             status = try store.todayStatus(at: now)
 
-            let today = calendar.startOfDay(for: now)
-            let weekStart = calendar.dateInterval(of: .weekOfYear, for: now)?.start ?? today
-            let symbols = calendar.veryShortWeekdaySymbols
+            let today = clock.startOfDay(for: now)
+            let weekDays = clock.weekDays(of: now)
+            let symbols = clock.calendar.veryShortWeekdaySymbols
             bars = stats.weekDailyScores().enumerated().map { offset, score in
-                let date = calendar.date(byAdding: .day, value: offset, to: weekStart) ?? today
+                let date = offset < weekDays.count ? weekDays[offset] : today
                 return WeekBar(
-                    label: symbols[calendar.component(.weekday, from: date) - 1],
+                    label: symbols[clock.weekday(of: date) - 1],
                     fraction: score?.fraction,
                     isToday: date == today
                 )
             }
             thisWeek = stats.weekPercentage()
-            lastWeek = calendar.date(byAdding: .day, value: -7, to: today).flatMap { stats.weekPercentage(inWeekOf: $0) }
+            lastWeek = stats.weekPercentage(inWeekOf: clock.startOfDay(now, plus: -7))
 
             let habits = try store.habits()
             rows = habits.map { habit in
@@ -207,7 +207,7 @@ struct StatsView: View {
     /// Makes today the other day type. Only today changes; the weekday
     /// default stays as it is.
     private func switchDayType(from dayType: DayType) {
-        write { try store.setDayType(dayType == .routine ? .free : .routine, for: DayKey.string(for: .now, calendar: store.calendar)) }
+        write { try store.setDayType(dayType == .routine ? .free : .routine, for: store.dayKey(for: .now)) }
     }
 
     /// Checks the habit off, or unchecks it if it is already done.
@@ -217,7 +217,7 @@ struct StatsView: View {
             if !habit.isDone {
                 try store.checkOff(habitID: habit.id, at: now)
             } else if let stored = try store.habits().first(where: { $0.id == habit.id }),
-                      let completion = try store.liveCompletion(of: stored, on: DayKey.string(for: now, calendar: store.calendar)) {
+                      let completion = try store.liveCompletion(of: stored, on: store.dayKey(for: now)) {
                 try store.undo(completion, now: now)
             }
         }
@@ -623,6 +623,6 @@ private struct RescueCard: View {
 #Preview {
     let store = AnchorStore(container: try! AnchorPersistence.makeContainer(inMemory: true))
     try! store.addSampleHabits()
-    return StatsView(store: store, day: DayKey.string(for: .now))
+    return StatsView(store: store, day: store.dayKey(for: .now))
         .preferredColorScheme(.dark)
 }

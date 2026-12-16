@@ -35,7 +35,7 @@ Personal habit tracker for iPhone: a SwiftUI app plus a WidgetKit home-screen wi
 - The schema is `AnchorPersistence.schema` in `Anchor/Shared/AnchorStore.swift`. There is no versioned schema and no migration plan: the store relies on SwiftData's automatic migration, which handles additions only.
 - A task may add to a `@Model` type: a new optional property, a new property with a default value in its declaration, or a new model type added to the schema. Adding a case to an enum that is stored by raw value is also safe.
 - A task must not rename or remove a stored property, change its type, make an optional property required, rename a model, or change a raw value that is already stored (`scheduleKindRaw`, `reminderLevelRaw`, `slotRaw`, `dayTypeRaw`). If a task seems to need one of these, leave the PR open with "hold for review" and say why: it needs a versioned schema and a migration Robert has approved.
-- The same holds for the App Group's UserDefaults keys (the work days, the owner id, the yesterday card's hidden day, the last export date, the backup folder's bookmark, name, last backup date and last error): do not rename a key or change what is stored under it.
+- The same holds for the App Group's UserDefaults keys (the work days, the day-start time, the owner id, the yesterday card's hidden day, the last export date, the backup folder's bookmark, name, last backup date and last error): do not rename a key or change what is stored under it.
 - Never delete or recreate the store to recover from an error, in the app or in the widget. A store that fails to open stays on disk for a later build to read.
 
 ## TestFlight

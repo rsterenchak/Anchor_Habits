@@ -234,7 +234,7 @@ enum ReminderScheduler {
             dayType: try store.dayTypeLookup(workDays: workDays),
             now: now,
             days: days,
-            calendar: store.calendar
+            clock: store.dayClock
         )
     }
 
@@ -343,11 +343,11 @@ enum ReminderScheduler {
                 userInfo: request.content.userInfo
             )
         }
-        let calendar = store.calendar
+        let clock = store.dayClock
         let changes = changes(planned: planned, pending: pending) { request in
             ReminderActions.keepsSnooze(
                 request, habits: habits, completions: completions, pauses: pauses,
-                dayType: dayType, calendar: calendar
+                dayType: dayType, clock: clock
             )
         }
 
@@ -439,12 +439,24 @@ nonisolated enum ReminderActions {
     static let openToday = Notification.Name("ReminderActions.openToday")
 
     /// What to do for `actionIdentifier` on a notification with `userInfo`,
-    /// answered at `now`.
+    /// answered at `now`, with days starting at midnight.
     static func response(
         actionIdentifier: String,
         userInfo: [String: String],
         now: Date,
         calendar: Calendar = .current
+    ) -> ReminderResponse {
+        response(actionIdentifier: actionIdentifier, userInfo: userInfo, now: now, clock: DayClock(calendar: calendar))
+    }
+
+    /// What to do for `actionIdentifier` on a notification with `userInfo`,
+    /// answered at `now`. Done checks the habit off only when `now` is still
+    /// in the reminder's day.
+    static func response(
+        actionIdentifier: String,
+        userInfo: [String: String],
+        now: Date,
+        clock: DayClock
     ) -> ReminderResponse {
         if actionIdentifier == UNNotificationDefaultActionIdentifier { return .openToday }
         if actionIdentifier == addDayIdentifier {
@@ -455,24 +467,29 @@ nonisolated enum ReminderActions {
               let day = userInfo[ReminderRequest.dayKey], !day.isEmpty else { return .ignore }
         switch actionIdentifier {
         case doneIdentifier:
-            return .done(habitID: habitID, day: day, checkOff: day == DayKey.string(for: now, calendar: calendar))
+            return .done(habitID: habitID, day: day, checkOff: day == clock.dayKey(for: now))
         case snoozeIdentifier:
             return .snooze(
                 habitID: habitID,
                 day: day,
                 kind: userInfo[ReminderRequest.kindKey].flatMap(PlannedReminder.Kind.init(rawValue:)),
-                at: snoozeTime(day: day, now: now, calendar: calendar)
+                at: snoozeTime(day: day, now: now, clock: clock)
             )
         default:
             return .ignore
         }
     }
 
-    /// 30 minutes after `now`, or nil when that is not on the reminder's day.
-    static func snoozeTime(day: String, now: Date, calendar: Calendar = .current) -> Date? {
-        guard let date = calendar.date(byAdding: .minute, value: snoozeMinutes, to: now),
-              DayKey.string(for: date, calendar: calendar) == day else { return nil }
+    /// 30 minutes after `now`, or nil when that is not in the reminder's day.
+    static func snoozeTime(day: String, now: Date, clock: DayClock) -> Date? {
+        guard let date = clock.calendar.date(byAdding: .minute, value: snoozeMinutes, to: now),
+              clock.dayKey(for: date) == day else { return nil }
         return date
+    }
+
+    /// `snoozeTime(day:now:clock:)` with days starting at midnight.
+    static func snoozeTime(day: String, now: Date, calendar: Calendar = .current) -> Date? {
+        snoozeTime(day: day, now: now, clock: DayClock(calendar: calendar))
     }
 
     /// The identifier of a habit's snooze on a day.
@@ -518,11 +535,11 @@ nonisolated enum ReminderActions {
         completions: [Completion],
         pauses: [HabitPause],
         dayType: (Date) -> DayType,
-        calendar: Calendar = .current
+        clock: DayClock
     ) -> Bool {
         guard request.identifier.hasSuffix(".\(PlannedReminder.Kind.snooze.rawValue)"),
               let habitID = request.habitID,
-              let date = date(ofDay: request.day, calendar: calendar) else { return false }
+              let date = clock.start(ofDay: request.day) else { return false }
         let live = completions.filter { $0.deletedAt == nil }
         if live.contains(where: { $0.day == request.day && $0.habit?.id == habitID }) { return false }
         let due = DaySchedule.dueHabits(
@@ -531,9 +548,25 @@ nonisolated enum ReminderActions {
             dayType: dayType(date),
             weekCompletions: live,
             pauses: pauses,
-            calendar: calendar
+            clock: clock
         )
         return due.contains { $0.id == habitID }
+    }
+
+    /// `keepsSnooze(_:habits:completions:pauses:dayType:clock:)` with days
+    /// starting at midnight.
+    static func keepsSnooze(
+        _ request: ReminderRequest,
+        habits: [Habit],
+        completions: [Completion],
+        pauses: [HabitPause],
+        dayType: (Date) -> DayType,
+        calendar: Calendar = .current
+    ) -> Bool {
+        keepsSnooze(
+            request, habits: habits, completions: completions, pauses: pauses,
+            dayType: dayType, clock: DayClock(calendar: calendar)
+        )
     }
 
     /// Of the delivered notification identifiers, the ones for this habit on
@@ -554,10 +587,9 @@ nonisolated enum ReminderActions {
         return try store.extendPause(now: now)?.lastDay != lastDay
     }
 
-    /// The start of the day a `DayKey` string names.
+    /// The midnight of the calendar date a `DayKey` string names. For the
+    /// moment the day starts, use `DayClock.start(ofDay:)`.
     static func date(ofDay day: String, calendar: Calendar = .current) -> Date? {
-        let parts = day.split(separator: "-").compactMap { Int($0) }
-        guard parts.count == 3 else { return nil }
-        return calendar.date(from: DateComponents(year: parts[0], month: parts[1], day: parts[2]))
+        DayClock.namedDate(ofDay: day, calendar: calendar)
     }
 }

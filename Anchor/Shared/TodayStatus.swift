@@ -184,15 +184,15 @@ nonisolated struct TodayStatus: Equatable, Sendable {
 }
 
 extension AnchorStore {
-    /// Today's day type, due habits and undo target, for the day `date` falls on.
+    /// Today's day type, due habits and undo target, for the day `date` falls in.
     ///
     /// The day type comes from `dayType(on:workDays:)`: that day's
     /// `DayOverride`, otherwise whether it is one of `workDays`.
     func todayStatus(at date: Date = .now, workDays: Set<Int> = WorkDays.current()) throws -> TodayStatus {
-        let today = DayKey.string(for: date, calendar: calendar)
+        let today = dayClock.dayKey(for: date)
         let dayType = try dayType(on: date, workDays: workDays)
         let todayCompletions = try completions(on: today)
-        let weekCompletions = try weekDayKeys(of: date).flatMap { try completions(on: $0) }
+        let weekCompletions = try dayClock.weekDayKeys(of: date).flatMap { try completions(on: $0) }
 
         let allHabits = try habits()
         let allPauses = try pauses()
@@ -202,7 +202,7 @@ extension AnchorStore {
             dayType: dayType,
             weekCompletions: weekCompletions,
             pauses: allPauses,
-            calendar: calendar
+            clock: dayClock
         )
 
         let doneToday = Set(todayCompletions.compactMap { $0.habit?.id })
@@ -260,7 +260,7 @@ extension AnchorStore {
             completions: try liveCompletions(),
             pauses: try pauses(),
             date: date,
-            calendar: calendar,
+            clock: dayClock,
             dayType: try dayTypeLookup(workDays: workDays)
         )
     }
@@ -278,25 +278,14 @@ extension AnchorStore {
         for override in live {
             overrides[override.day] = override.dayType
         }
-        let calendar = calendar
+        let clock = dayClock
         return { date in
             DayTypeResolver.dayType(
                 on: date,
-                override: overrides[DayKey.string(for: date, calendar: calendar)],
+                override: overrides[clock.dayKey(for: date)],
                 workDays: workDays,
-                calendar: calendar
+                clock: clock
             )
-        }
-    }
-
-    /// The `DayKey` strings of the seven days in the calendar week containing `date`.
-    private func weekDayKeys(of date: Date) -> [String] {
-        guard let week = calendar.dateInterval(of: .weekOfYear, for: date) else {
-            return [DayKey.string(for: date, calendar: calendar)]
-        }
-        return (0..<7).compactMap { offset in
-            calendar.date(byAdding: .day, value: offset, to: week.start)
-                .map { DayKey.string(for: $0, calendar: calendar) }
         }
     }
 }

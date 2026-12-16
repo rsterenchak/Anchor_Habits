@@ -101,8 +101,8 @@ struct TodayView: View {
         }
     }
 
-    /// Today's `DayKey` in the store's calendar.
-    private var today: String { DayKey.string(for: .now, calendar: store.calendar) }
+    /// Today's `DayKey`, from the store's day clock.
+    private var today: String { store.dayKey(for: .now) }
 
     private func pauseBanner(_ pause: HabitPause) -> some View {
         let calendar = store.calendar
@@ -130,9 +130,9 @@ struct TodayView: View {
     private var header: some View {
         HStack(alignment: .bottom) {
             VStack(alignment: .leading, spacing: 2) {
-                Text(Date.now.formatted(.dateTime.weekday(.wide)))
+                Text(store.dayClock.namedDate(for: .now).formatted(.dateTime.weekday(.wide)))
                     .font(.system(size: 28, weight: .bold))
-                Text(Date.now.formatted(.dateTime.month(.wide).day()))
+                Text(store.dayClock.namedDate(for: .now).formatted(.dateTime.month(.wide).day()))
                     .font(.system(size: 13))
                     .foregroundStyle(AppColor.secondary)
             }
@@ -205,7 +205,7 @@ struct TodayView: View {
     /// as it is. Choosing the current day type changes nothing.
     private func setDayType(_ dayType: DayType, from current: DayType) {
         guard dayType != current else { return }
-        write { try store.setDayType(dayType, for: DayKey.string(for: .now)) }
+        write { try store.setDayType(dayType, for: store.dayKey(for: .now)) }
     }
 
     /// Checks the habit off, or unchecks it if it is already done.
@@ -215,7 +215,7 @@ struct TodayView: View {
             if !habit.isDone {
                 try store.checkOff(habitID: habit.id, at: now)
             } else if let stored = try store.habits().first(where: { $0.id == habit.id }),
-                      let completion = try store.liveCompletion(of: stored, on: DayKey.string(for: now)) {
+                      let completion = try store.liveCompletion(of: stored, on: store.dayKey(for: now)) {
                 try store.undo(completion, now: now)
             }
         }
@@ -322,6 +322,6 @@ private struct TodayRow: View {
 #Preview {
     let store = AnchorStore(container: try! AnchorPersistence.makeContainer(inMemory: true))
     try! store.addSampleHabits()
-    return TodayView(store: store, day: DayKey.string(for: .now))
+    return TodayView(store: store, day: store.dayKey(for: .now))
         .preferredColorScheme(.dark)
 }

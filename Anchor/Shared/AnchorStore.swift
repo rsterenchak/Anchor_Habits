@@ -32,15 +32,30 @@ final class AnchorStore {
     let context: ModelContext
     let ownerID: UUID
     let calendar: Calendar
+    /// Turns moments into the app's days, with the day-start time.
+    let dayClock: DayClock
 
     /// The most days after its first day a pause's last day may be.
     nonisolated static let maxPauseDays = 30
 
-    init(container: ModelContainer, ownerID: UUID = OwnerID.current(), calendar: Calendar = .current) {
+    /// `dayStartMinutes` is when a day starts, as minutes after midnight;
+    /// by default the day-start time stored in the App Group.
+    init(
+        container: ModelContainer,
+        ownerID: UUID = OwnerID.current(),
+        calendar: Calendar = .current,
+        dayStartMinutes: Int = DayClock.storedDayStart()
+    ) {
         self.container = container
         self.context = container.mainContext
         self.ownerID = ownerID
         self.calendar = calendar
+        self.dayClock = DayClock(calendar: calendar, dayStartMinutes: dayStartMinutes)
+    }
+
+    /// The `DayKey` of the day `date` falls in.
+    func dayKey(for date: Date = .now) -> String {
+        dayClock.dayKey(for: date)
     }
 
     // MARK: Anchors
@@ -161,7 +176,7 @@ final class AnchorStore {
     /// and nothing is written.
     ///
     /// `completedAt` is when the habit was done, and `day` is the day it
-    /// counts for, which defaults to the local day of `completedAt`. A
+    /// counts for, which defaults to the day `completedAt` falls in. A
     /// past-day correction passes both in the past. `now` is when the record
     /// is written, and is what `createdAt` and `updatedAt` are stamped with.
     @discardableResult
@@ -172,7 +187,7 @@ final class AnchorStore {
         day: String? = nil,
         now: Date = .now
     ) throws -> Completion {
-        let day = day ?? DayKey.string(for: completedAt, calendar: calendar)
+        let day = day ?? dayClock.dayKey(for: completedAt)
         if let existing = try liveCompletion(of: habit, on: day) {
             return existing
         }
@@ -206,7 +221,7 @@ final class AnchorStore {
     }
 
     func completions(on date: Date) throws -> [Completion] {
-        try completions(on: DayKey.string(for: date, calendar: calendar))
+        try completions(on: dayClock.dayKey(for: date))
     }
 
     /// Undoes one check-off by soft-deleting it.
@@ -227,7 +242,7 @@ final class AnchorStore {
         return latest
     }
 
-    /// Checks off the live habit with this ID, for the local day of `now`.
+    /// Checks off the live habit with this ID, for the day `now` falls in.
     /// Returns nil, writing nothing, if there is no such habit.
     ///
     /// This is what the app's list and the widget's buttons call. The slot
@@ -240,10 +255,10 @@ final class AnchorStore {
         return try recordCompletion(of: habit, slot: slot, at: now, now: now)
     }
 
-    /// The day before the one `date` falls on, the only past day the app
-    /// corrects.
+    /// The start of the day before the one `date` falls in, the only past
+    /// day the app corrects.
     func yesterday(of date: Date) -> Date {
-        calendar.date(byAdding: .day, value: -1, to: calendar.startOfDay(for: date)) ?? date
+        dayClock.startOfDay(date, plus: -1)
     }
 
     /// Checks off the live habit with this ID for yesterday, as the
@@ -254,7 +269,7 @@ final class AnchorStore {
     @discardableResult
     func logLater(habitID: UUID, at now: Date = .now) throws -> Completion? {
         guard let habit = try habits().first(where: { $0.id == habitID }) else { return nil }
-        let day = DayKey.string(for: yesterday(of: now), calendar: calendar)
+        let day = dayClock.dayKey(before: now)
         return try recordCompletion(of: habit, slot: .loggedLater, at: now, day: day, now: now)
     }
 
@@ -264,7 +279,7 @@ final class AnchorStore {
     /// completion, or nil if there was none.
     @discardableResult
     func undoLogLater(habitID: UUID, at now: Date = .now) throws -> Completion? {
-        let day = DayKey.string(for: yesterday(of: now), calendar: calendar)
+        let day = dayClock.dayKey(before: now)
         guard let completion = try completions(on: day).first(where: {
             $0.habit?.id == habitID && $0.slot == .loggedLater
         }) else { return nil }
@@ -278,14 +293,16 @@ final class AnchorStore {
     /// - For a habit with a window end, `window`.
     /// - For a habit with a reminder time and a second-chance time, when the
     ///   check-off is later than halfway between the two, `secondChance`.
+    ///   Times are compared by how long after the day's start they come.
     /// - Otherwise `primary`.
     func slot(for habit: Habit, at date: Date, dayType: DayType) -> CompletionSlot {
         if dayType == .free { return .freeDay }
         if habit.windowEndMinutes != nil { return .window }
         if let reminder = habit.reminderMinutes, let secondChance = habit.secondChanceMinutes {
-            let parts = calendar.dateComponents([.hour, .minute, .second], from: date)
-            let minutes = Double((parts.hour ?? 0) * 60 + (parts.minute ?? 0)) + Double(parts.second ?? 0) / 60
-            if minutes > Double(reminder + secondChance) / 2 { return .secondChance }
+            let minutes = dayClock.minutesSinceStart(of: date)
+            let halfway = Double(dayClock.minutesSinceStart(ofClockTime: reminder)
+                + dayClock.minutesSinceStart(ofClockTime: secondChance)) / 2
+            if minutes > halfway { return .secondChance }
         }
         return .primary
     }
@@ -334,10 +351,10 @@ final class AnchorStore {
         return try context.fetch(descriptor)
     }
 
-    /// The live pause, whose last day is the day `now` falls on or later, or
+    /// The live pause, whose last day is the day `now` falls in or later, or
     /// nil if there is none.
     func livePause(at now: Date = .now) throws -> HabitPause? {
-        let today = DayKey.string(for: now, calendar: calendar)
+        let today = dayClock.dayKey(for: now)
         return try pauses().first { $0.lastDay >= today }
     }
 
@@ -399,13 +416,13 @@ final class AnchorStore {
         return pause
     }
 
-    /// Ends the live pause so the day `now` falls on is the first day back:
+    /// Ends the live pause so the day `now` falls in is the first day back:
     /// its last day becomes yesterday. A pause that would then end before
     /// its first day, such as one ended on its own first day, is removed.
     /// Does nothing when there is no live pause.
     func endPause(now: Date = .now) throws {
         guard let pause = try livePause(at: now) else { return }
-        let dayBefore = DayKey.string(for: yesterday(of: now), calendar: calendar)
+        let dayBefore = dayClock.dayKey(before: now)
         if dayBefore < pause.firstDay {
             pause.deletedAt = now
         } else {
@@ -428,8 +445,6 @@ final class AnchorStore {
     /// The `DayKey` string `days` days after the day `day` names, or nil if
     /// `day` is not a valid `DayKey`.
     private func dayKey(_ day: String, plus days: Int) -> String? {
-        guard let start = ReminderActions.date(ofDay: day, calendar: calendar),
-              let date = calendar.date(byAdding: .day, value: days, to: start) else { return nil }
-        return DayKey.string(for: date, calendar: calendar)
+        dayClock.day(day, plus: days)
     }
 }

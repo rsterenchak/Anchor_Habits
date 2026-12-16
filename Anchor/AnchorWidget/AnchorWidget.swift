@@ -18,6 +18,8 @@ struct StatusEntry: TimelineEntry {
     let date: Date
     /// Nil when the shared store could not be read.
     let status: TodayStatus?
+    /// Turns `date` into the app's day, with the stored day-start time.
+    var clock: DayClock = .current()
 }
 
 struct Provider: TimelineProvider {
@@ -34,12 +36,12 @@ struct Provider: TimelineProvider {
     func getTimeline(in context: Context, completion: @escaping @Sendable (Timeline<StatusEntry>) -> Void) {
         Task { @MainActor in
             let entry = Self.currentEntry()
-            // "Today" changes at midnight, so read again then. The timeline
-            // also reloads after each button tap and each write in the app.
-            let calendar = Calendar.current
-            let midnight = calendar.date(byAdding: .day, value: 1, to: calendar.startOfDay(for: entry.date))
-                ?? entry.date.addingTimeInterval(3600)
-            completion(Timeline(entries: [entry], policy: .after(midnight)))
+            // "Today" changes when the next day starts, so read again then.
+            // The timeline also reloads after each button tap and each write
+            // in the app.
+            let dayEnd = entry.clock.endOfDay(for: entry.date)
+            let reload = dayEnd > entry.date ? dayEnd : entry.date.addingTimeInterval(3600)
+            completion(Timeline(entries: [entry], policy: .after(reload)))
         }
     }
 
@@ -49,9 +51,10 @@ struct Provider: TimelineProvider {
     /// alive between reloads never answers from objects it cached earlier.
     @MainActor
     private static func currentEntry(now: Date = .now) -> StatusEntry {
-        let status = try? AnchorStore(container: AnchorPersistence.makeContainer())
+        let clock = DayClock.current()
+        let status = try? AnchorStore(container: AnchorPersistence.makeContainer(), dayStartMinutes: clock.dayStartMinutes)
             .todayStatus(at: now)
-        return StatusEntry(date: now, status: status)
+        return StatusEntry(date: now, status: status, clock: clock)
     }
 }
 
@@ -264,6 +267,7 @@ private let freeDayRows = 5
 
 private struct FreeMediumFace: View {
     let status: TodayStatus
+    /// The calendar date today is named for.
     let date: Date
 
     var body: some View {
@@ -417,11 +421,11 @@ private struct FreeSmallFace: View {
 /// paused and "End pause now"; the small size has no button.
 private struct PausedFace: View {
     let pause: TodayPause
-    let date: Date
+    /// Today's `DayKey`.
+    let today: String
     let isSmall: Bool
 
     var body: some View {
-        let today = DayKey.string(for: date)
         let details = VStack(alignment: .leading, spacing: 4) {
             Eyebrow(text: PauseSummary.widgetLabel(reason: isSmall ? nil : pause.reason))
             Text(PauseSummary.widgetHeadline(lastDay: pause.lastDay, today: today))
@@ -474,7 +478,7 @@ struct AnchorWidgetEntryView: View {
     var body: some View {
         Group {
             if let status = entry.status, status.showsPausedFace, let pause = status.pause {
-                PausedFace(pause: pause, date: entry.date, isSmall: family == .systemSmall)
+                PausedFace(pause: pause, today: entry.clock.dayKey(for: entry.date), isSmall: family == .systemSmall)
             } else if let status = entry.status {
                 switch (status.dayType, family) {
                 case (.routine, .systemSmall):
@@ -484,7 +488,7 @@ struct AnchorWidgetEntryView: View {
                 case (.free, .systemSmall):
                     FreeSmallFace(status: status)
                 case (.free, _):
-                    FreeMediumFace(status: status, date: entry.date)
+                    FreeMediumFace(status: status, date: entry.clock.namedDate(for: entry.date))
                 }
             } else {
                 Text("Could not read habits")
@@ -566,7 +570,7 @@ private extension TodayStatus {
             habitCount: 5,
             coversAllHabits: true,
             reason: .sick,
-            lastDay: DayKey.string(for: Calendar.current.date(byAdding: .day, value: 3, to: .now) ?? .now)
+            lastDay: DayClock.current().dayKey(for: DayClock.current().startOfDay(.now, plus: 3))
         )
     )
 }
