@@ -105,7 +105,8 @@ nonisolated struct ReminderChanges: Equatable, Sendable {
 nonisolated enum ReminderText {
     /// The title of a free-day reminder.
     static let freeDayTitle = "Free day"
-    /// The title of the reminder the evening before a pause ends.
+    /// The title of the reminder on a pause's last day when days start at
+    /// midnight.
     static let pauseEndingTitle = "Habits resume tomorrow"
 
     /// A per-habit reminder's title is the habit's name. Its body says which
@@ -120,7 +121,8 @@ nonisolated enum ReminderText {
     /// a count goes stale between scheduling and delivery.
     ///
     /// A pause ending needs the pause, so it is worded by
-    /// `pauseEnding(habitCount:coversAllHabits:)`; here it gets only its title.
+    /// `pauseEnding(habitCount:coversAllHabits:dayStartMinutes:)`; here it
+    /// gets only its title.
     static func content(
         for kind: PlannedReminder.Kind,
         habitName: String?,
@@ -135,7 +137,7 @@ nonisolated enum ReminderText {
         case .secondChance: label = "Second chance"
         case .snooze: label = "Snoozed"
         case .freeDayNudge: return (freeDayTitle, "", "Some habits are still open today.")
-        case .freeDaySweep: return (freeDayTitle, "", "Evening check: some habits are still open.")
+        case .freeDaySweep: return (freeDayTitle, "", "Last check: some habits are still open.")
         case .pauseEnding: return (pauseEndingTitle, "", "")
         }
         let title = habitName ?? "Anchor"
@@ -156,10 +158,24 @@ nonisolated enum ReminderText {
         }
     }
 
-    /// The reminder the evening before a pause ends: "Habits resume
-    /// tomorrow", then how many come back. It never names the reason.
-    static func pauseEnding(habitCount: Int, coversAllHabits: Bool) -> (title: String, subtitle: String, body: String) {
-        (pauseEndingTitle, "", PauseSummary.comeBackTomorrow(habitCount: habitCount, coversAllHabits: coversAllHabits))
+    /// The reminder on a pause's last day: "Habits resume tomorrow", then
+    /// how many come back. When days start at another time than midnight,
+    /// the habits come back when the next day starts, so it reads "Habits
+    /// resume at 7:30 PM" and "All 5 habits come back then." It never names
+    /// the reason.
+    static func pauseEnding(
+        habitCount: Int,
+        coversAllHabits: Bool,
+        dayStartMinutes: Int = 0
+    ) -> (title: String, subtitle: String, body: String) {
+        guard dayStartMinutes != 0 else {
+            return (pauseEndingTitle, "", PauseSummary.comeBackTomorrow(habitCount: habitCount, coversAllHabits: coversAllHabits))
+        }
+        return (
+            "Habits resume at \(DayClock.clockText(dayStartMinutes))",
+            "",
+            PauseSummary.comeBackThen(habitCount: habitCount, coversAllHabits: coversAllHabits)
+        )
     }
 }
 
@@ -246,7 +262,8 @@ enum ReminderScheduler {
             if reminder.kind == .pauseEnding {
                 let text = ReminderText.pauseEnding(
                     habitCount: reminder.pausedHabitCount,
-                    coversAllHabits: reminder.coversAllHabits
+                    coversAllHabits: reminder.coversAllHabits,
+                    dayStartMinutes: store.dayClock.dayStartMinutes
                 )
                 return ReminderRequest(
                     identifier: reminder.identifier,

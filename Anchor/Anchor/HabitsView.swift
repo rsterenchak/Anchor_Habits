@@ -5,8 +5,9 @@
 //  The Habits tab from docs/mockups/habits-screen.html: the header with the
 //  active count, the banked freezes and "New habit", then one card per
 //  habit, due today or not. Tapping a card opens the habit editor. The
-//  "Work days" row at the bottom opens WorkDaysSheet, and the "Export data"
-//  row under it writes every record to a JSON file and opens the share
+//  "Work days" row at the bottom opens WorkDaysSheet, the "Day starts at"
+//  row under it opens DayStartSheet, and the "Export data" row under that
+//  writes every record to a JSON file and opens the share
 //  sheet with it. The "Backup folder" row under that picks a folder the app
 //  writes a backup to each day (BackupFolder). When notifications are turned
 //  off, a "Reminders are off" row under them opens the app's notification
@@ -74,6 +75,9 @@ struct HabitsView: View {
     let store: AnchorStore
     /// Today's `DayKey`, so the screen reads again when the day changes.
     let day: String
+    /// Reopens the store, as a return to the foreground does, after the
+    /// day-start time is saved.
+    var reloadStore: () -> Void = {}
 
     @State private var cards: [HabitCard] = []
     @State private var bankedFreezes = 0
@@ -82,6 +86,8 @@ struct HabitsView: View {
     @State private var editing: EditorTarget?
     @State private var workDaysLabel = ""
     @State private var isEditingWorkDays = false
+    @State private var dayStartLabel = ""
+    @State private var isEditingDayStart = false
     @State private var remindersOff = false
     @State private var lastExportLabel = ""
     @State private var exportFile: ExportFile?
@@ -119,6 +125,7 @@ struct HabitsView: View {
                     }
                     workDaysRow
                         .padding(.top, 10)
+                    dayStartRow
                     exportRow
                     backupRow
                     if remindersOff {
@@ -145,6 +152,9 @@ struct HabitsView: View {
         // A changed work-day set can change today's day type and what is due.
         .sheet(isPresented: $isEditingWorkDays, onDismiss: load) {
             WorkDaysSheet(store: store)
+        }
+        .sheet(isPresented: $isEditingDayStart, onDismiss: load) {
+            DayStartSheet(store: store, onSave: reloadStore)
         }
         .sheet(item: $exportFile) { file in
             ShareSheet(url: file.url) { completed in
@@ -282,6 +292,29 @@ struct HabitsView: View {
         .accessibilityHint("Opens the work-days setting")
     }
 
+    /// When the day starts, such as "12:00 AM".
+    private var dayStartRow: some View {
+        Button { isEditingDayStart = true } label: {
+            HStack {
+                Text("Day starts at")
+                    .font(.system(size: 15, weight: .semibold))
+                Spacer()
+                Text(dayStartLabel)
+                    .font(.system(size: 15))
+                    .foregroundStyle(AppColor.secondary)
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(AppColor.secondary)
+            }
+            .padding(.horizontal, 14)
+            .frame(minHeight: 52)
+            .background(AppColor.card, in: RoundedRectangle(cornerRadius: 18))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityHint("Opens the day-start setting")
+    }
+
     /// Shown when notifications are denied. Opens the app's notification
     /// settings, the only place they can be turned back on.
     private var remindersOffRow: some View {
@@ -334,6 +367,7 @@ struct HabitsView: View {
 
     private func load() {
         workDaysLabel = WorkDays.shortLabel(for: WorkDays.current(), calendar: store.calendar)
+        dayStartLabel = DayClock.clockText(store.dayClock.dayStartMinutes)
         lastExportLabel = DataExport.lastExportLabel(DataExport.lastExportDate(), calendar: store.calendar)
         backupLabel = BackupFolder.rowText(calendar: store.calendar)
         do {

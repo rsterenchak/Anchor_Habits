@@ -20,7 +20,7 @@ This brief covers the first phase only: the iOS app, its widget and its notifica
 - The widget and the reminders keep working when the app itself has not been opened for two weeks.
 - Each habit's schedule matches how it really happens: every day, certain weekdays, or a number of times per week, with a per-habit choice to skip free days.
 - Reminders follow anchors. A habit can have a second-chance slot that re-prompts if it is still open, or a time window that stays open until it closes, and each habit has its own reminder level: log only, gentle, or persistent.
-- The day type changes the experience. A routine day shows one habit at a time in anchor order with anchor-based reminders. A free day shows every habit at once in any order, with one midday nudge and one evening sweep. The default comes from the weekday and one tap overrides it for today.
+- The day type changes the experience. A routine day shows one habit at a time in anchor order with anchor-based reminders. A free day shows every habit at once in any order, with one midday nudge and one last check at 5:00 PM. The default comes from the weekday and one tap overrides it for today.
 - A missed day costs something but not everything: a streak that earned freezes can protect, next to a 30-day percentage that never drops to zero. A times-per-week habit counts its streak in weeks.
 - A habit can be paused for a stretch of days (illness, injury, travel) without breaking its streak, and it comes back on its own on a day chosen when the pause starts.
 - Opening the app shows progress first: streak and 30-day percentage per habit, a calendar heatmap, the weekly trend, the day-of-week pattern, how often the primary slot was hit versus the second chance, and a daily score.
@@ -56,7 +56,7 @@ This brief covers the first phase only: the iOS app, its widget and its notifica
 - The data model must be ready to sync later without restructuring: every record has a stable unique ID, an owner user ID, and created and updated timestamps.
 - Each check-off is stored as its own record with a timestamp and the slot it landed in (primary, second chance, window, or free day). Streaks, percentages and every other stat are derived from those records, not kept as stored counters.
 - Every habit is done or not done. There are no quantities.
-- The widget's undo history covers today only and resets at midnight.
+- The widget's undo history covers today only and resets when the day starts: midnight, or the time set in "Day starts at".
 - The small widget has no undo or day-type switch; it follows the day type set by the medium widget or the app.
 - Every pause has a last day; there is no open-ended pause. A paused day neither adds to a streak nor breaks it, is left out of the 30-day percentage, and neither earns nor spends a freeze. A pause can start today or yesterday, never earlier. The reason for a pause is shown in the app only, never in a notification.
 - Skip on free days is off by default. When on, a free day neither counts against that habit's streak nor shows the habit.

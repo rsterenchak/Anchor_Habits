@@ -212,7 +212,7 @@ struct ReminderPlanTests {
 
         let reminders = try plan(store, now: date(12), dayType: { _ in .free })
         #expect(reminders.map(\.kind) == [.freeDayNudge, .freeDaySweep])
-        #expect(reminders.map(\.date) == [date(12, 12), date(12, 20)])
+        #expect(reminders.map(\.date) == [date(12, 12), date(12, 17)])
         #expect(reminders.allSatisfy { $0.habitID == nil })
     }
 
@@ -393,7 +393,7 @@ struct ReminderPlanTests {
         try plan(store, now: now, days: days).filter { $0.kind == .pauseEnding }
     }
 
-    @Test func aPauseEndingIsPlannedAt8PMOnTheLastDayOnly() throws {
+    @Test func aPauseEndingIsPlannedAt1PMOnTheLastDayOnly() throws {
         let store = try makeStore()
         _ = try store.createHabit(name: "Fiber", now: date(1))
         _ = try store.createHabit(name: "Workout", now: date(1))
@@ -403,20 +403,20 @@ struct ReminderPlanTests {
         #expect(endings.count == 1)
         let ending = try #require(endings.first)
         #expect(ending.identifier == "pause.\(pause.id.uuidString).2026-12-12.pauseEnding")
-        #expect(ending.date == date(12, 20))
+        #expect(ending.date == date(12, 13))
         #expect(ending.day == "2026-12-12")
         #expect(ending.habitID == nil)
         #expect(ending.pausedHabitCount == 2)
         #expect(ending.coversAllHabits)
     }
 
-    @Test func aPauseEndingIsNotPlannedOnce8PMHasPassed() throws {
+    @Test func aPauseEndingIsNotPlannedOnce1PMHasPassed() throws {
         let store = try makeStore()
         _ = try store.createHabit(name: "Fiber", now: date(1))
         try store.setPause(firstDay: key(10), lastDay: key(12), coversAllHabits: true, now: date(10, 8))
 
-        #expect(try pauseEndings(store, now: date(12, 19, 59)).map(\.date) == [date(12, 20)])
-        #expect(try pauseEndings(store, now: date(12, 20)).isEmpty)
+        #expect(try pauseEndings(store, now: date(12, 12, 59)).map(\.date) == [date(12, 13)])
+        #expect(try pauseEndings(store, now: date(12, 13)).isEmpty)
         #expect(try pauseEndings(store, now: date(12, 22)).isEmpty)
     }
 
@@ -429,7 +429,7 @@ struct ReminderPlanTests {
         try store.extendPause(now: date(10, 9))
         let after = try pauseEndings(store, now: date(10, 9))
         #expect(after.map(\.identifier) == ["pause.\(pause.id.uuidString).2026-12-13.pauseEnding"])
-        #expect(after.map(\.date) == [date(13, 20)])
+        #expect(after.map(\.date) == [date(13, 13)])
         #expect(Set(before).isDisjoint(with: Set(after.map(\.identifier))))
     }
 
@@ -455,7 +455,7 @@ struct ReminderPlanTests {
         _ = try store.createHabit(name: "Fiber", now: date(1))
         try store.setPause(firstDay: key(10), lastDay: key(24), coversAllHabits: true, now: date(10, 8))
 
-        #expect(try pauseEndings(store, now: date(10, 9)).map(\.date) == [date(24, 20)])
+        #expect(try pauseEndings(store, now: date(10, 9)).map(\.date) == [date(24, 13)])
     }
 
     @Test func aPauseEndingCountsOnlyTheLiveHabitsItCovers() throws {
@@ -496,7 +496,7 @@ struct ReminderPlanTests {
         // 10: 36 more. So the 60th is the fifth reminder on Dec 11.
         let reminders = try plan(store, now: date(6), days: 7)
         #expect(reminders.count == ReminderPlan.maxReminders)
-        #expect(reminders.filter { $0.kind == .pauseEnding }.map(\.date) == [date(7, 20)])
+        #expect(reminders.filter { $0.kind == .pauseEnding }.map(\.date) == [date(7, 13)])
         #expect(reminders.last?.day == "2026-12-11")
         #expect(reminders.filter { $0.day == "2026-12-11" }.count == 5)
     }

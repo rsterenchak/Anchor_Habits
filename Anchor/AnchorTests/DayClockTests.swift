@@ -380,4 +380,151 @@ struct DayClockTests {
         #expect(ReminderActions.snoozeTime(day: "2026-12-10", now: date(10, 19, 15), clock: night) == nil)
         #expect(ReminderActions.snoozeTime(day: "2026-12-10", now: date(10, 18), clock: night) == date(10, 18, 30))
     }
+
+    // MARK: Day starts at
+
+    @Test func theSavedDayStartIsWhatTheStoresClockUsesAfterAReload() throws {
+        let suite = "DayClockTests.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let container = try AnchorPersistence.makeContainer(inMemory: true)
+        let ownerID = UUID()
+
+        let before = AnchorStore(
+            container: container, ownerID: ownerID, calendar: calendar,
+            dayStartMinutes: DayClock.storedDayStart(defaults: defaults)
+        )
+        let habit = try before.createHabit(name: "Read", now: date(1))
+        let completion = try before.recordCompletion(of: habit, slot: .primary, at: date(9, 21))
+        #expect(completion.day == "2026-12-09")
+
+        DayClock.saveDayStart(nightStart, defaults: defaults)
+        // The store is opened again the way a return to the foreground does.
+        let after = AnchorStore(
+            container: container, ownerID: ownerID, calendar: calendar,
+            dayStartMinutes: DayClock.storedDayStart(defaults: defaults)
+        )
+        #expect(after.dayClock.dayStartMinutes == nightStart)
+        #expect(after.dayKey(for: date(9, 21)) == "2026-12-10")
+        // A past check-off keeps the day it was recorded under.
+        #expect(try after.liveCompletions().map(\.day) == ["2026-12-09"])
+    }
+
+    @Test func theDayStartIsWrittenAsAClockTime() {
+        #expect(DayClock.clockText(0) == "12:00 AM")
+        #expect(DayClock.clockText(nightStart) == "7:30 PM")
+        #expect(DayClock.clockText(earlyStart) == "3:00 AM")
+        #expect(DayClock.clockText(12 * 60 + 5) == "12:05 PM")
+        #expect(DayStartSheet.example(dayStartMinutes: nightStart) == "With 7:30 PM, Thursday starts on Wednesday at 7:30 PM.")
+        #expect(DayStartSheet.example(dayStartMinutes: earlyStart) == "With 3:00 AM, Thursday starts on Thursday at 3:00 AM.")
+        #expect(DayStartSheet.example(dayStartMinutes: 0) == "With 12:00 AM, Thursday starts on Thursday at 12:00 AM.")
+    }
+
+    // MARK: Fixed reminder times
+
+    @Test func theFreeDaySweepIsAt5PM() throws {
+        for dayStart in [0, nightStart] {
+            let store = try makeStore(dayStart: dayStart)
+            _ = try store.createHabit(name: "Fiber", now: date(1))
+            // Thursday's day, from its start.
+            let now = dayStart == 0 ? date(10) : date(9, 19, 45)
+            let reminders = ReminderPlan.reminders(
+                habits: try store.habits(),
+                completions: [],
+                pauses: [],
+                dayType: { _ in .free },
+                now: now,
+                days: 1,
+                clock: store.dayClock
+            )
+            #expect(reminders.map(\.kind) == [.freeDayNudge, .freeDaySweep])
+            #expect(reminders.map(\.date) == [date(10, 12), date(10, 17)])
+            #expect(reminders.map(\.day) == ["2026-12-10", "2026-12-10"])
+        }
+        let sweep = ReminderText.content(for: .freeDaySweep, habitName: nil, anchorName: nil)
+        #expect(sweep.body == "Last check: some habits are still open.")
+    }
+
+    @Test func thePauseEndingIsAt1PMOnTheLastDay() throws {
+        for dayStart in [0, nightStart] {
+            let store = try makeStore(dayStart: dayStart)
+            _ = try store.createHabit(name: "Fiber", now: date(1))
+            try store.setPause(firstDay: "2026-12-10", lastDay: "2026-12-12", coversAllHabits: true, now: date(10, 8))
+
+            let endings = ReminderPlan.reminders(
+                habits: try store.habits(),
+                completions: [],
+                pauses: try store.pauses(),
+                dayType: { _ in .routine },
+                now: date(10, 9),
+                days: 7,
+                clock: store.dayClock
+            ).filter { $0.kind == .pauseEnding }
+            #expect(endings.map(\.date) == [date(12, 13)])
+            #expect(endings.map(\.day) == ["2026-12-12"])
+        }
+    }
+
+    @Test func thePauseEndingNamesTheDayStartWhenItIsNotMidnight() throws {
+        let midnight = ReminderText.pauseEnding(habitCount: 5, coversAllHabits: true, dayStartMinutes: 0)
+        #expect(midnight.title == "Habits resume tomorrow")
+        #expect(midnight.body == "All 5 habits come back tomorrow.")
+
+        let night = ReminderText.pauseEnding(habitCount: 5, coversAllHabits: true, dayStartMinutes: nightStart)
+        #expect(night.title == "Habits resume at 7:30 PM")
+        #expect(night.subtitle == "")
+        #expect(night.body == "All 5 habits come back then.")
+        #expect(ReminderText.pauseEnding(habitCount: 2, coversAllHabits: false, dayStartMinutes: nightStart).body == "2 habits come back then.")
+        #expect(ReminderText.pauseEnding(habitCount: 1, coversAllHabits: false, dayStartMinutes: nightStart).body == "1 habit comes back then.")
+
+        // The scheduled request takes the store's day start.
+        let store = try makeStore(dayStart: nightStart)
+        _ = try store.createHabit(name: "Fiber", now: date(1))
+        _ = try store.createHabit(name: "Workout", now: date(1))
+        try store.setPause(firstDay: "2026-12-10", lastDay: "2026-12-12", coversAllHabits: true, now: date(10, 8))
+        let requests = try ReminderScheduler.requests(store: store, now: date(10, 9), workDays: everyDay)
+        let ending = try #require(requests.first { $0.kind == .pauseEnding })
+        #expect(ending.title == "Habits resume at 7:30 PM")
+        #expect(ending.body == "All 2 habits come back then.")
+        #expect(ending.fireAt == DateComponents(year: 2026, month: 12, day: 12, hour: 13, minute: 0))
+    }
+
+    // MARK: Today groups
+
+    @Test func atAMidnightStartTheGroupsRunNightToEvening() throws {
+        let store = try makeStore(dayStart: 0)
+        try store.createHabit(name: "Late", reminderMinutes: 18 * 60, now: date(1, 1))
+        try store.createHabit(name: "Free", now: date(1, 2))
+        try store.createHabit(name: "Lunch", reminderMinutes: 13 * 60, now: date(1, 3))
+        try store.createHabit(name: "Dawn", reminderMinutes: 5 * 60, now: date(1, 4))
+        try store.createHabit(name: "Small hours", reminderMinutes: 4 * 60 + 59, now: date(1, 5))
+
+        let groups = try store.todayStatus(at: date(10, 9), workDays: everyDay).groups
+        #expect(groups.map(\.timeOfDay) == [.night, .morning, .afternoon, .evening, .anyTime])
+        #expect(groups.map { $0.habits.map(\.name) } == [["Small hours"], ["Dawn"], ["Lunch"], ["Late"], ["Free"]])
+        #expect(groups.first?.timeOfDay.title == "Night")
+    }
+
+    @Test func atAnEveningStartTheGroupsRunFromTheStartAndEveningCanComeTwice() throws {
+        let store = try makeStore(dayStart: nightStart)
+        try store.createHabit(name: "Early evening", reminderMinutes: 18 * 60, now: date(1, 1))
+        try store.createHabit(name: "Free", now: date(1, 2))
+        try store.createHabit(name: "Lunch", reminderMinutes: 13 * 60, now: date(1, 3))
+        try store.createHabit(name: "Breakfast", reminderMinutes: 7 * 60, now: date(1, 4))
+        try store.createHabit(name: "Small hours", reminderMinutes: 1 * 60, now: date(1, 5))
+        try store.createHabit(name: "Late evening", reminderMinutes: 21 * 60, now: date(1, 6))
+
+        let groups = try store.todayStatus(at: date(9, 20), workDays: everyDay).groups
+        #expect(groups.map(\.timeOfDay) == [.evening, .night, .morning, .afternoon, .evening, .anyTime])
+        #expect(groups.map { $0.habits.map(\.name) } == [
+            ["Late evening"], ["Small hours"], ["Breakfast"], ["Lunch"], ["Early evening"], ["Free"],
+        ])
+
+        // With nothing before the start, Evening comes once, at the top.
+        let lateOnly = try makeStore(dayStart: nightStart)
+        try lateOnly.createHabit(name: "Late evening", reminderMinutes: 21 * 60, now: date(1))
+        try lateOnly.createHabit(name: "Breakfast", reminderMinutes: 7 * 60, now: date(1, 1))
+        let fewer = try lateOnly.todayStatus(at: date(9, 20), workDays: everyDay).groups
+        #expect(fewer.map(\.timeOfDay) == [.evening, .morning])
+    }
 }

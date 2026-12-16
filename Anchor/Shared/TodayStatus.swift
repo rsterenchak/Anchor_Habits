@@ -83,7 +83,9 @@ nonisolated struct TodayHabit: Equatable, Sendable {
 
 /// The groups the Today screen sorts rows into, by reminder time.
 nonisolated enum TimeOfDay: CaseIterable, Sendable {
-    /// Before noon.
+    /// Midnight until 5 AM.
+    case night
+    /// 5 AM until noon.
     case morning
     /// Noon until 5 PM.
     case afternoon
@@ -95,14 +97,22 @@ nonisolated enum TimeOfDay: CaseIterable, Sendable {
     init(minutes: Int?) {
         guard let minutes else { self = .anyTime; return }
         switch minutes {
+        case ..<(5 * 60): self = .night
         case ..<(12 * 60): self = .morning
         case ..<(17 * 60): self = .afternoon
         default: self = .evening
         }
     }
 
+    /// Where each group with a time starts on the clock, as minutes after
+    /// midnight, in clock order.
+    static let clockStarts: [(minutes: Int, timeOfDay: TimeOfDay)] = [
+        (0, .night), (5 * 60, .morning), (12 * 60, .afternoon), (17 * 60, .evening),
+    ]
+
     var title: String {
         switch self {
+        case .night: "Night"
         case .morning: "Morning"
         case .afternoon: "Afternoon"
         case .evening: "Evening"
@@ -157,6 +167,9 @@ nonisolated struct TodayStatus: Equatable, Sendable {
     var bankedFreezes: Int = 0
     /// The pause that covers today, or nil when no pause does.
     var pause: TodayPause? = nil
+    /// When the day starts, as minutes after midnight, which orders the
+    /// Today screen's groups.
+    var dayStartMinutes: Int = 0
 
     /// Whether the widget shows its paused face: no habit is due today and
     /// a pause covers today.
@@ -164,13 +177,41 @@ nonisolated struct TodayStatus: Equatable, Sendable {
 
     var doneCount: Int { habits.filter(\.isDone).count }
 
-    /// Today's habits in the Today screen's groups, in `TimeOfDay` order.
+    /// Today's habits in the Today screen's groups, in the order the groups
+    /// fall in the day from its start, with "Any time" last. With a 7:30 PM
+    /// start the day runs Evening, Night, Morning, Afternoon, then Evening
+    /// again, so a group that falls at both ends of the day can appear twice:
+    /// first with the times after the start, last with the times before it.
     /// Each group keeps the order of `habits`, and empty groups are left out.
     var groups: [TodayGroup] {
-        TimeOfDay.allCases.compactMap { timeOfDay in
-            let rows = habits.filter { $0.timeOfDay == timeOfDay }
-            return rows.isEmpty ? nil : TodayGroup(timeOfDay: timeOfDay, habits: rows)
+        let clock = DayClock(dayStartMinutes: dayStartMinutes)
+        // Each stretch of the day as its start in minutes after the day's
+        // start, with the group it belongs to; the first starts with the day.
+        var stretches = [(start: 0, timeOfDay: TimeOfDay(minutes: clock.dayStartMinutes))]
+        stretches += TimeOfDay.clockStarts
+            .map { (start: clock.minutesSinceStart(ofClockTime: $0.minutes), timeOfDay: $0.timeOfDay) }
+            .filter { $0.start > 0 }
+            .sorted { $0.start < $1.start }
+
+        var rows = Array(repeating: [TodayHabit](), count: stretches.count)
+        var anyTime: [TodayHabit] = []
+        for habit in habits {
+            guard let minutes = habit.reminderMinutes else {
+                anyTime.append(habit)
+                continue
+            }
+            let sinceStart = clock.minutesSinceStart(ofClockTime: minutes)
+            let index = stretches.lastIndex { $0.start <= sinceStart } ?? 0
+            rows[index].append(habit)
         }
+
+        var groups = zip(stretches, rows).compactMap { stretch, rows in
+            rows.isEmpty ? nil : TodayGroup(timeOfDay: stretch.timeOfDay, habits: rows)
+        }
+        if !anyTime.isEmpty {
+            groups.append(TodayGroup(timeOfDay: .anyTime, habits: anyTime))
+        }
+        return groups
     }
 
     /// The freeze count on the Today screen's score card, such as
@@ -248,7 +289,8 @@ extension AnchorStore {
             habits: habits,
             undoName: todayCompletions.last?.habit?.name,
             bankedFreezes: stats.bankedFreezes,
-            pause: todayPause
+            pause: todayPause,
+            dayStartMinutes: dayClock.dayStartMinutes
         )
     }
 

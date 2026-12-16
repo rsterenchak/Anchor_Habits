@@ -58,7 +58,8 @@ struct TodayView: View {
                     }
                     if let status {
                         ScoreCard(status: status)
-                        ForEach(status.groups, id: \.timeOfDay) { group in
+                        // A group can appear twice, at both ends of the day.
+                        ForEach(Array(status.groups.enumerated()), id: \.offset) { _, group in
                             VStack(alignment: .leading, spacing: 6) {
                                 Text(group.timeOfDay.title.uppercased())
                                     .font(.system(size: 11, weight: .bold))
