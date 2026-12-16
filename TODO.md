@@ -199,7 +199,7 @@
   - File: `Anchor/Anchor/BackupFolder.swift`, `Anchor/Anchor/HabitsView.swift`, `Anchor/Anchor/AnchorApp.swift`, `Anchor/Anchor/ContentView.swift`, `Anchor/Shared/DataExport.swift`, `Anchor/AnchorTests/BackupFolderTests.swift`
   <!-- id: fea22839-2f5c-4022-ac40-e697d443ceb9 -->
 
-- [ ] **[MEDIUM]** Add an export of all data to a file
+- [x] **[MEDIUM]** Add an export of all data to a file — Completed: 2026-12-16
   - Type: feature
   - Description: The store on the phone has no backup. Add an "Export data" row to the Habits screen under the Work days row, in the same style, whose value text is the date of the last export or "Never". Tapping it writes one JSON file named like "Anchor export 2026-12-12.json" and opens the system share sheet with it, so it can be saved to Files or iCloud Drive. The file holds a format version of 1, the export time, the work days, and every record of every model in AnchorPersistence.schema (habits, anchors, completions, day overrides, pauses), soft-deleted ones included, with every stored property and with relationships written as ids. Build it in Anchor/Shared from Codable value types that mirror the models, with ISO 8601 dates and sorted keys, as a function that returns Data and changes nothing in the store. This task does not add an import. Remember the last export date under a new App Group UserDefaults key. Cover with tests: the file decodes back to the same values, a soft-deleted record is included, a completion and a habit point at the right ids, a pause and a day override are included, and exporting twice from an unchanged store gives the same records.
   - File: `Anchor/Shared/DataExport.swift`, `Anchor/Shared/AnchorStore.swift`, `Anchor/Anchor/HabitsView.swift`, `Anchor/AnchorTests/DataExportTests.swift`

@@ -5,9 +5,10 @@
 //  The Habits tab from docs/mockups/habits-screen.html: the header with the
 //  active count, the banked freezes and "New habit", then one card per
 //  habit, due today or not. Tapping a card opens the habit editor. The
-//  "Work days" row at the bottom opens WorkDaysSheet. When notifications
-//  are turned off, a "Reminders are off" row under it opens the app's
-//  notification settings.
+//  "Work days" row at the bottom opens WorkDaysSheet, and the "Export data"
+//  row under it writes every record to a JSON file and opens the share
+//  sheet with it. When notifications are turned off, a "Reminders are off"
+//  row under them opens the app's notification settings.
 //
 
 import SwiftUI
@@ -79,6 +80,8 @@ struct HabitsView: View {
     @State private var workDaysLabel = ""
     @State private var isEditingWorkDays = false
     @State private var remindersOff = false
+    @State private var lastExportLabel = ""
+    @State private var exportFile: ExportFile?
     @Environment(\.openURL) private var openURL
 
     var body: some View {
@@ -110,6 +113,7 @@ struct HabitsView: View {
                     }
                     workDaysRow
                         .padding(.top, 10)
+                    exportRow
                     if remindersOff {
                         remindersOffRow
                     }
@@ -134,6 +138,58 @@ struct HabitsView: View {
         // A changed work-day set can change today's day type and what is due.
         .sheet(isPresented: $isEditingWorkDays, onDismiss: load) {
             WorkDaysSheet(store: store)
+        }
+        .sheet(item: $exportFile) { file in
+            ShareSheet(url: file.url) { completed in
+                exportFile = nil
+                // Only a share that went through counts as an export.
+                if completed {
+                    DataExport.recordExport(at: .now)
+                    lastExportLabel = DataExport.lastExportLabel(DataExport.lastExportDate(), calendar: store.calendar)
+                }
+            }
+            .presentationDetents([.medium, .large])
+            .ignoresSafeArea()
+        }
+    }
+
+    /// The date of the last export, or "Never". Writes the export file and
+    /// opens the share sheet with it.
+    private var exportRow: some View {
+        Button(action: export) {
+            HStack {
+                Text("Export data")
+                    .font(.system(size: 15, weight: .semibold))
+                Spacer()
+                Text(lastExportLabel)
+                    .font(.system(size: 15))
+                    .foregroundStyle(AppColor.secondary)
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(AppColor.secondary)
+            }
+            .padding(.horizontal, 14)
+            .frame(minHeight: 52)
+            .background(AppColor.card, in: RoundedRectangle(cornerRadius: 18))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityHint("Saves all habits and history to a file and opens the share sheet")
+    }
+
+    /// Writes the export to a file in the temporary folder, replacing one of
+    /// the same name, and opens the share sheet on it. Reads the store only.
+    private func export() {
+        do {
+            let now = Date.now
+            let data = try store.exportData(at: now)
+            let url = FileManager.default.temporaryDirectory
+                .appendingPathComponent(DataExport.fileName(for: now, calendar: store.calendar))
+            try data.write(to: url, options: .atomic)
+            errorMessage = nil
+            exportFile = ExportFile(url: url)
+        } catch {
+            errorMessage = error.localizedDescription
         }
     }
 
@@ -212,6 +268,7 @@ struct HabitsView: View {
 
     private func load() {
         workDaysLabel = WorkDays.shortLabel(for: WorkDays.current(), calendar: store.calendar)
+        lastExportLabel = DataExport.lastExportLabel(DataExport.lastExportDate(), calendar: store.calendar)
         do {
             let now = Date.now
             let today = DayKey.string(for: now, calendar: store.calendar)
@@ -283,6 +340,29 @@ private enum EditorTarget: Identifiable {
         case .habit(let id): id
         }
     }
+}
+
+/// An export file waiting for the share sheet.
+private struct ExportFile: Identifiable {
+    let url: URL
+    var id: URL { url }
+}
+
+/// The system share sheet for one file. `onComplete` gets whether the user
+/// finished a share or save rather than cancelling.
+private struct ShareSheet: UIViewControllerRepresentable {
+    let url: URL
+    let onComplete: (Bool) -> Void
+
+    func makeUIViewController(context: Context) -> UIActivityViewController {
+        let controller = UIActivityViewController(activityItems: [url], applicationActivities: nil)
+        controller.completionWithItemsHandler = { _, completed, _, _ in
+            onComplete(completed)
+        }
+        return controller
+    }
+
+    func updateUIViewController(_ controller: UIActivityViewController, context: Context) {}
 }
 
 /// The colour of a missed heatmap cell.
