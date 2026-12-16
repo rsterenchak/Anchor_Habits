@@ -16,9 +16,6 @@ on:
   schedule:
     - cron: '41 9 1 * *'
   workflow_dispatch:
-  # Temporary, while the workflow is being set up: removed before this merges.
-  push:
-    branches: [ci/testflight]
 permissions:
   contents: read
 concurrency:
