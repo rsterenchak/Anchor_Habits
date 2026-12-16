@@ -415,6 +415,16 @@ final class AnchorStore {
         try context.save()
     }
 
+    // MARK: Every record
+
+    /// Every record of one model, soft-deleted ones included, oldest first
+    /// with ties broken by id. Only the data export reads deleted records.
+    func allRecords<Model: PersistentModel & SyncedRecord>(_ type: Model.Type) throws -> [Model] {
+        try context.fetch(FetchDescriptor<Model>()).sorted {
+            ($0.createdAt, $0.id.uuidString) < ($1.createdAt, $1.id.uuidString)
+        }
+    }
+
     /// The `DayKey` string `days` days after the day `day` names, or nil if
     /// `day` is not a valid `DayKey`.
     private func dayKey(_ day: String, plus days: Int) -> String? {

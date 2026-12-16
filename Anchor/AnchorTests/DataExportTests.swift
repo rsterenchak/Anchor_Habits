@@ -1,0 +1,176 @@
+//
+//  DataExportTests.swift
+//  AnchorTests
+//
+
+import Foundation
+import Testing
+@testable import Anchor
+
+@MainActor
+struct DataExportTests {
+    let calendar: Calendar = {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(identifier: "America/New_York")!
+        return calendar
+    }()
+
+    func makeStore() throws -> AnchorStore {
+        AnchorStore(
+            container: try AnchorPersistence.makeContainer(inMemory: true),
+            ownerID: UUID(),
+            calendar: calendar
+        )
+    }
+
+    /// A time on a day of December 2026.
+    func date(_ day: Int, hour: Int = 12, minute: Int = 0) -> Date {
+        calendar.date(from: DateComponents(year: 2026, month: 12, day: day, hour: hour, minute: minute))!
+    }
+
+    /// A store holding one of everything: two anchors, a live habit and a
+    /// deleted one, a live completion and an undone one, a day override
+    /// and a pause.
+    func filledStore() throws -> AnchorStore {
+        let store = try makeStore()
+        let shower = try store.createAnchor(name: "Before shower", sortOrder: 0, now: date(1, hour: 8))
+        let coffee = try store.createAnchor(name: "With coffee", sortOrder: 1, now: date(1, hour: 9))
+        let stretch = try store.createHabit(
+            name: "Stretch",
+            why: "Back pain",
+            schedule: .weekdays([2, 4, 6]),
+            skipOnFreeDays: true,
+            anchor: shower,
+            reminderMinutes: 7 * 60,
+            secondChanceAnchor: coffee,
+            secondChanceMinutes: 9 * 60,
+            reminderLevel: .persistent,
+            now: date(1, hour: 10)
+        )
+        let read = try store.createHabit(name: "Read", schedule: .timesPerWeek(3), now: date(1, hour: 11))
+        try store.recordCompletion(of: stretch, slot: .primary, at: date(2, hour: 7), now: date(2, hour: 7))
+        let undone = try store.recordCompletion(of: read, slot: .window, at: date(2, hour: 8), now: date(2, hour: 8))
+        try store.undo(undone, now: date(2, hour: 9))
+        try store.deleteHabit(read, now: date(3))
+        try store.setDayType(.free, for: "2026-12-05", now: date(3, hour: 13))
+        try store.setPause(
+            firstDay: "2026-12-10",
+            lastDay: "2026-12-12",
+            reason: .sick,
+            coversAllHabits: false,
+            habitIDs: [stretch.id],
+            now: date(4)
+        )
+        return store
+    }
+
+    @Test func fileDecodesBackToTheSameValues() throws {
+        let store = try filledStore()
+        let export = try store.dataExport(at: date(5, hour: 18, minute: 30), workDays: [6, 2, 3])
+        let decoded = try DataExport.decoded(from: try export.encoded())
+        #expect(decoded == export)
+        #expect(decoded.formatVersion == 1)
+        #expect(decoded.exportedAt == date(5, hour: 18, minute: 30))
+        #expect(decoded.workDays == [2, 3, 6])
+        #expect(decoded.habits.count == 2)
+        #expect(decoded.anchors.map(\.name) == ["Before shower", "With coffee"])
+        #expect(decoded.completions.count == 2)
+    }
+
+    @Test func fileKeepsSubsecondDates() throws {
+        let store = try makeStore()
+        let now = Date(timeIntervalSinceReferenceDate: 819_000_000.25)
+        try store.createAnchor(name: "Bed", sortOrder: 0, now: now)
+        let export = try store.dataExport(at: now, workDays: [])
+        #expect(try DataExport.decoded(from: try export.encoded()) == export)
+    }
+
+    @Test func fileHasSortedKeysAndISODates() throws {
+        let store = try makeStore()
+        let text = String(decoding: try store.exportData(at: date(5), workDays: [2]), as: UTF8.self)
+        let keys = ["anchors", "completions", "dayOverrides", "exportedAt", "formatVersion", "habits", "pauses", "workDays"]
+        let positions = keys.map { text.range(of: "\"\($0)\"")!.lowerBound }
+        #expect(positions == positions.sorted())
+        #expect(text.contains("\"exportedAt\" : \"2026-12-05T17:00:00.000Z\""))
+    }
+
+    @Test func softDeletedRecordsAreIncluded() throws {
+        let export = try filledStore().dataExport(at: date(5), workDays: [])
+        let read = try #require(export.habits.first { $0.name == "Read" })
+        #expect(read.deletedAt == date(3))
+        #expect(read.scheduleKindRaw == "timesPerWeek")
+        #expect(read.timesPerWeek == 3)
+        let undone = try #require(export.completions.first { $0.habitID == read.id })
+        #expect(undone.deletedAt == date(2, hour: 9))
+        #expect(undone.slotRaw == "window")
+    }
+
+    @Test func relationshipsAreWrittenAsIDs() throws {
+        let store = try filledStore()
+        let export = try store.dataExport(at: date(5), workDays: [])
+        let stretch = try #require(try store.habits().first { $0.name == "Stretch" })
+        let record = try #require(export.habits.first { $0.id == stretch.id })
+        let shower = try #require(export.anchors.first { $0.name == "Before shower" })
+        let coffee = try #require(export.anchors.first { $0.name == "With coffee" })
+        #expect(record.anchorID == shower.id)
+        #expect(record.secondChanceAnchorID == coffee.id)
+        #expect(record.why == "Back pain")
+        #expect(record.weekdays == [2, 4, 6])
+        #expect(record.skipOnFreeDays)
+        #expect(record.reminderMinutes == 420)
+        #expect(record.secondChanceMinutes == 540)
+        #expect(record.reminderLevelRaw == "persistent")
+        let completion = try #require(export.completions.first { $0.deletedAt == nil })
+        #expect(completion.habitID == stretch.id)
+        #expect(completion.day == "2026-12-02")
+        #expect(completion.completedAt == date(2, hour: 7))
+        #expect(completion.ownerID == store.ownerID)
+    }
+
+    @Test func pauseAndDayOverrideAreIncluded() throws {
+        let store = try filledStore()
+        let export = try store.dataExport(at: date(5), workDays: [])
+        let stretch = try #require(try store.habits().first { $0.name == "Stretch" })
+        let pause = try #require(export.pauses.first)
+        #expect(export.pauses.count == 1)
+        #expect(pause.firstDay == "2026-12-10")
+        #expect(pause.lastDay == "2026-12-12")
+        #expect(pause.reasonRaw == "sick")
+        #expect(!pause.coversAllHabits)
+        #expect(pause.habitIDs == [stretch.id])
+        let override = try #require(export.dayOverrides.first)
+        #expect(export.dayOverrides.count == 1)
+        #expect(override.day == "2026-12-05")
+        #expect(override.dayTypeRaw == "free")
+    }
+
+    @Test func exportingTwiceGivesTheSameRecords() throws {
+        let store = try filledStore()
+        let first = try store.dataExport(at: date(5), workDays: [2, 3])
+        let second = try store.dataExport(at: date(6), workDays: [2, 3])
+        #expect(first.habits == second.habits)
+        #expect(first.anchors == second.anchors)
+        #expect(first.completions == second.completions)
+        #expect(first.dayOverrides == second.dayOverrides)
+        #expect(first.pauses == second.pauses)
+        // Exporting changes nothing in the store.
+        #expect(try store.habits().map(\.updatedAt) == [date(1, hour: 10)])
+    }
+
+    @Test func fileName() {
+        #expect(DataExport.fileName(for: date(12, hour: 23), calendar: calendar) == "Anchor export 2026-12-12.json")
+    }
+
+    @Test func lastExportDateIsRemembered() throws {
+        let defaults = try #require(UserDefaults(suiteName: "DataExportTests-\(UUID().uuidString)"))
+        #expect(DataExport.lastExportDate(defaults: defaults) == nil)
+        DataExport.recordExport(at: date(12), defaults: defaults)
+        #expect(DataExport.lastExportDate(defaults: defaults) == date(12))
+    }
+
+    @Test func lastExportLabel() {
+        let locale = Locale(identifier: "en_US")
+        #expect(DataExport.lastExportLabel(nil, calendar: calendar, locale: locale) == "Never")
+        #expect(DataExport.lastExportLabel(date(12, hour: 23), calendar: calendar, locale: locale) == "Dec 12, 2026")
+    }
+}
