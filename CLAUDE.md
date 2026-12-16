@@ -31,7 +31,7 @@ Personal habit tracker for iPhone: a SwiftUI app plus a WidgetKit home-screen wi
 
 ## Stored data
 
-- Robert's real habits and history have been on his iPhone since 2026-12-11, in the SwiftData store in the App Group. The Habits screen's "Export data" row writes every record to a JSON file (`Anchor/Shared/DataExport.swift`) when Robert taps it. Once a folder is picked in its "Backup folder" row, the app writes the same file there once a day when it becomes active or handles a reminder's button, and keeps the newest seven (`Anchor/Anchor/BackupFolder.swift`); nothing is backed up until a folder is picked. The stored data must survive every build.
+- Robert's real habits and history have been on his iPhone since 2026-12-11, in the SwiftData store in the App Group. The Habits screen's "Export data" row writes every record to a JSON file (`Anchor/Shared/DataExport.swift`) when Robert taps it. Once a folder is picked in its "Backup folder" row, the app writes the same file there once a day when it becomes active or handles a reminder's button, and keeps the newest seven (`Anchor/Anchor/BackupFolder.swift`); nothing is backed up until a folder is picked. Robert picked an iCloud Drive folder on his iPhone on 2026-12-16 and the first backup was written with the app open; a backup written from a reminder's button, with the app in the background, has not been confirmed. The stored data must survive every build.
 - The schema is `AnchorPersistence.schema` in `Anchor/Shared/AnchorStore.swift`. There is no versioned schema and no migration plan: the store relies on SwiftData's automatic migration, which handles additions only.
 - A task may add to a `@Model` type: a new optional property, a new property with a default value in its declaration, or a new model type added to the schema. Adding a case to an enum that is stored by raw value is also safe.
 - A task must not rename or remove a stored property, change its type, make an optional property required, rename a model, or change a raw value that is already stored (`scheduleKindRaw`, `reminderLevelRaw`, `slotRaw`, `dayTypeRaw`). If a task seems to need one of these, leave the PR open with "hold for review" and say why: it needs a versioned schema and a migration Robert has approved.
@@ -45,7 +45,7 @@ Personal habit tracker for iPhone: a SwiftUI app plus a WidgetKit home-screen wi
 - Do not give the archive step the API key or `-allowProvisioningUpdates`. Automatic signing at archive time makes Xcode create a new development certificate on every run, until the account's limit is reached.
 - A new target that has an entitlements file must be added to the script's signing step and to its check, or it ships without its entitlements. The script stops before uploading if the app or the widget lacks the App Group or a distribution signature.
 - The build number is the workflow's run number, passed as `CURRENT_PROJECT_VERSION`. Do not set a build number anywhere else.
-- The first upload succeeded on 2026-12-16 (build 1). Installing a TestFlight build on Robert's phone over the build from Xcode has not been checked.
+- The first upload succeeded on 2026-12-16 (build 1). The same day Robert installed build 3 from TestFlight over the build Xcode had put on his iPhone: TestFlight offered to replace the app in place, and his habits and history were all still there afterwards. His phone now takes its builds from TestFlight.
 
 ## Project layout
 
