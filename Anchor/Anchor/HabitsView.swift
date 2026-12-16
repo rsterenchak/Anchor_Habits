@@ -338,7 +338,7 @@ struct HabitsView: View {
         backupLabel = BackupFolder.rowText(calendar: store.calendar)
         do {
             let now = Date.now
-            let today = DayKey.string(for: now, calendar: store.calendar)
+            let today = store.dayKey(for: now)
             let stats = try store.habitStats(at: now)
             let doneToday = Set(try store.completions(on: today).compactMap { $0.habit?.id })
             let dueToday = Set(try store.todayStatus(at: now).habits.map(\.id))
@@ -368,7 +368,7 @@ struct HabitsView: View {
             if !card.isDoneToday {
                 try store.checkOff(habitID: card.id, at: now)
             } else if let stored = try store.habits().first(where: { $0.id == card.id }),
-                      let completion = try store.liveCompletion(of: stored, on: DayKey.string(for: now, calendar: store.calendar)) {
+                      let completion = try store.liveCompletion(of: stored, on: store.dayKey(for: now)) {
                 try store.undo(completion, now: now)
             }
         }
@@ -543,6 +543,6 @@ private struct CheckCircle: View {
 #Preview {
     let store = AnchorStore(container: try! AnchorPersistence.makeContainer(inMemory: true))
     try! store.addSampleHabits()
-    return HabitsView(store: store, day: DayKey.string(for: .now))
+    return HabitsView(store: store, day: store.dayKey(for: .now))
         .preferredColorScheme(.dark)
 }

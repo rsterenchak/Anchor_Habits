@@ -7,7 +7,7 @@ import Foundation
 
 /// Decides which habits are due on a day.
 nonisolated enum DaySchedule {
-    /// The habits due on `date`, in anchor order.
+    /// The habits due on the day `date` falls in, in anchor order.
     ///
     /// - Every-day habits are always due.
     /// - Certain-days habits are due on their weekdays.
@@ -19,7 +19,8 @@ nonisolated enum DaySchedule {
     ///   unless it has a live check-off in `weekCompletions` on that day, in
     ///   which case it is due and counts as done as usual.
     ///
-    /// `weekCompletions` are the completions of the week `date` falls in.
+    /// `weekCompletions` are the completions of the calendar week the day
+    /// `date` falls in is named in.
     /// Undone completions and any outside that week are ignored, and several
     /// check-offs of one habit on one day count once. Pass `date`'s own
     /// completions too, or a paused habit checked off that day is left out.
@@ -33,11 +34,11 @@ nonisolated enum DaySchedule {
         dayType: DayType,
         weekCompletions: [Completion],
         pauses: [HabitPause],
-        calendar: Calendar = .current
+        clock: DayClock
     ) -> [Habit] {
-        let today = DayKey.string(for: date, calendar: calendar)
-        let weekday = calendar.component(.weekday, from: date)
-        let weekDays = dayKeys(inWeekOf: date, calendar: calendar)
+        let today = clock.dayKey(for: date)
+        let weekday = clock.weekday(of: date)
+        let weekDays = Set(clock.weekDayKeys(of: date))
 
         // For each habit, the earlier days of this week it was checked off.
         var doneDays: [UUID: Set<String>] = [:]
@@ -78,17 +79,23 @@ nonisolated enum DaySchedule {
             .map(\.element)
     }
 
-    /// The `DayKey` strings of the seven days in the calendar week containing `date`.
-    private static func dayKeys(inWeekOf date: Date, calendar: Calendar) -> Set<String> {
-        guard let week = calendar.dateInterval(of: .weekOfYear, for: date) else {
-            return [DayKey.string(for: date, calendar: calendar)]
-        }
-        var keys: Set<String> = []
-        for offset in 0..<7 {
-            if let day = calendar.date(byAdding: .day, value: offset, to: week.start) {
-                keys.insert(DayKey.string(for: day, calendar: calendar))
-            }
-        }
-        return keys
+    /// `dueHabits(_:on:dayType:weekCompletions:pauses:clock:)` with days
+    /// starting at midnight.
+    static func dueHabits(
+        _ habits: [Habit],
+        on date: Date,
+        dayType: DayType,
+        weekCompletions: [Completion],
+        pauses: [HabitPause],
+        calendar: Calendar = .current
+    ) -> [Habit] {
+        dueHabits(
+            habits,
+            on: date,
+            dayType: dayType,
+            weekCompletions: weekCompletions,
+            pauses: pauses,
+            clock: DayClock(calendar: calendar)
+        )
     }
 }

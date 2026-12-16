@@ -78,8 +78,10 @@ nonisolated struct HabitStats {
     let habits: [Habit]
     let pauses: [HabitPause]
     let date: Date
-    let calendar: Calendar
-    /// The day type of the day a date falls on.
+    /// Turns moments into days. Each day below is the moment it starts.
+    let clock: DayClock
+    var calendar: Calendar { clock.calendar }
+    /// The day type of the day a date falls in.
     let dayType: (Date) -> DayType
 
     /// The live completions, for working out which habits are due on a day.
@@ -99,13 +101,13 @@ nonisolated struct HabitStats {
         completions: [Completion],
         pauses: [HabitPause],
         date: Date,
-        calendar: Calendar = .current,
+        clock: DayClock,
         dayType: @escaping (Date) -> DayType
     ) {
         self.habits = habits
         self.pauses = pauses.filter { $0.deletedAt == nil }
         self.date = date
-        self.calendar = calendar
+        self.clock = clock
         self.dayType = dayType
 
         let live = completions.filter { $0.deletedAt == nil }
@@ -123,6 +125,26 @@ nonisolated struct HabitStats {
         self.doneDays = doneDays
         self.doneSlots = doneSlots
         self.replay = replayFreezes()
+    }
+
+    /// `init(habits:completions:pauses:date:clock:dayType:)` with days
+    /// starting at midnight.
+    init(
+        habits: [Habit],
+        completions: [Completion],
+        pauses: [HabitPause],
+        date: Date,
+        calendar: Calendar = .current,
+        dayType: @escaping (Date) -> DayType
+    ) {
+        self.init(
+            habits: habits,
+            completions: completions,
+            pauses: pauses,
+            date: date,
+            clock: DayClock(calendar: calendar),
+            dayType: dayType
+        )
     }
 
     // MARK: Freezes
@@ -153,10 +175,10 @@ nonisolated struct HabitStats {
 
     private func weekStreak(for habit: Habit, target: Int) -> Int {
         let start = startDay(of: habit)
-        guard var week = calendar.dateInterval(of: .weekOfYear, for: date) else { return 0 }
+        var week = clock.weekDays(of: date)
         var streak = 0
         var isCurrentWeek = true
-        while week.end > start {
+        while let lastDay = week.last, lastDay >= start {
             if daysDone(habit, in: week) >= target {
                 streak += 1
             } else if hasPausedDay(habit, in: week) {
@@ -165,9 +187,8 @@ nonisolated struct HabitStats {
                 break
             }
             isCurrentWeek = false
-            guard let previous = calendar.date(byAdding: .day, value: -1, to: week.start),
-                  let previousWeek = calendar.dateInterval(of: .weekOfYear, for: previous) else { break }
-            week = previousWeek
+            guard let firstDay = week.first else { break }
+            week = clock.weekDays(of: clock.startOfDay(firstDay, plus: -1))
         }
         return streak
     }
@@ -185,10 +206,10 @@ nonisolated struct HabitStats {
     /// (target × days / 7), capped at 1. Paused days not checked off are
     /// left out of the span.
     func thirtyDayPercentage(for habit: Habit) -> Double? {
-        let today = calendar.startOfDay(for: date)
+        let today = clock.startOfDay(for: date)
         let start = startDay(of: habit)
         let days = (0..<30)
-            .compactMap { calendar.date(byAdding: .day, value: -$0, to: today) }
+            .map { clock.startOfDay(today, plus: -$0) }
             .filter { $0 >= start }
 
         if case .timesPerWeek(let target) = habit.schedule {
@@ -214,7 +235,7 @@ nonisolated struct HabitStats {
 
     // MARK: Daily score
 
-    /// The habits due on the day `day` falls on, and how many of them were
+    /// The habits due on the day `day` falls in, and how many of them were
     /// checked off. Which habits are due follows `DaySchedule.dueHabits`, so
     /// for today it matches what the widget shows. Defaults to `date`.
     ///
@@ -223,8 +244,8 @@ nonisolated struct HabitStats {
     /// earlier days of that week, as in `lastFourWeeks(for:)`.
     func dailyScore(on day: Date? = nil) -> DailyScore {
         let day = day ?? date
-        let start = calendar.startOfDay(for: day)
-        let key = DayKey.string(for: day, calendar: calendar)
+        let start = clock.startOfDay(for: day)
+        let key = clock.dayKey(for: day)
         // Only the days up to this one count toward its week's target, and
         // `DaySchedule` leaves this day's own out; it would also count later
         // days of a past week.
@@ -234,7 +255,7 @@ nonisolated struct HabitStats {
             dayType: dayType(day),
             weekCompletions: completions.filter { $0.day <= key },
             pauses: pauses,
-            calendar: calendar
+            clock: clock
         )
         return DailyScore(done: due.filter { isDone($0, on: day) }.count, due: due.count)
     }
@@ -246,8 +267,8 @@ nonisolated struct HabitStats {
     /// not happened yet and are nil. Today's score counts what is done so
     /// far. Defaults to the week containing `date`.
     func weekDailyScores(inWeekOf day: Date? = nil) -> [DailyScore?] {
-        let today = calendar.startOfDay(for: date)
-        return weekDays(of: day ?? date).map { $0 > today ? nil : dailyScore(on: $0) }
+        let today = clock.startOfDay(for: date)
+        return clock.weekDays(of: day ?? date).map { $0 > today ? nil : dailyScore(on: $0) }
     }
 
     /// The share of due habits checked off across the calendar week
@@ -257,10 +278,10 @@ nonisolated struct HabitStats {
     /// As in `thirtyDayPercentage(for:)`, today counts only what is done, so
     /// an open today does not pull the percentage down.
     func weekPercentage(inWeekOf day: Date? = nil) -> Double? {
-        let today = calendar.startOfDay(for: date)
+        let today = clock.startOfDay(for: date)
         var done = 0
         var due = 0
-        for weekDay in weekDays(of: day ?? date) where weekDay <= today {
+        for weekDay in clock.weekDays(of: day ?? date) where weekDay <= today {
             let score = dailyScore(on: weekDay)
             done += score.done
             due += weekDay == today ? score.done : score.due
@@ -282,10 +303,10 @@ nonisolated struct HabitStats {
     /// A times-per-week habit is due on a day until its week's target was met
     /// on earlier days of that week.
     func lastFourWeeks(for habit: Habit) -> [DayMark] {
-        let today = calendar.startOfDay(for: date)
+        let today = clock.startOfDay(for: date)
         let start = startDay(of: habit)
         return (0..<28).reversed().map { offset in
-            guard let day = calendar.date(byAdding: .day, value: -offset, to: today) else { return .notDue }
+            let day = clock.startOfDay(today, plus: -offset)
             if isDone(habit, on: day) { return .done }
             if day < start || day == today { return .notDue }
             return isDueGivenEarlierDays(habit, on: day) ? .missed : .notDue
@@ -311,16 +332,17 @@ nonisolated struct HabitStats {
     /// on earlier days of that week. A check-off on a day that was not due
     /// is left out.
     func weekdayPattern(for habit: Habit) -> [Double?] {
-        let today = calendar.startOfDay(for: date)
+        let today = clock.startOfDay(for: date)
         let start = startDay(of: habit)
         var due: [Int: Int] = [:]
         var done: [Int: Int] = [:]
         for offset in 0..<56 {
-            guard let day = calendar.date(byAdding: .day, value: -offset, to: today), day >= start else { continue }
+            let day = clock.startOfDay(today, plus: -offset)
+            guard day >= start else { continue }
             let isDone = isDone(habit, on: day)
             if day == today && !isDone { continue }
             guard isDueGivenEarlierDays(habit, on: day) else { continue }
-            let weekday = calendar.component(.weekday, from: day)
+            let weekday = clock.weekday(of: day)
             due[weekday, default: 0] += 1
             if isDone { done[weekday, default: 0] += 1 }
         }
@@ -343,16 +365,15 @@ nonisolated struct HabitStats {
     /// done, and a check-off on a day that was not due is left out.
     func onTimeOrRescued(for habit: Habit) -> SlotSplit? {
         guard habit.secondChanceMinutes != nil else { return nil }
-        let today = calendar.startOfDay(for: date)
+        let today = clock.startOfDay(for: date)
         let start = startDay(of: habit)
         var onTime = 0
         var rescued = 0
         var missed = 0
         for offset in 0..<30 {
-            guard let day = calendar.date(byAdding: .day, value: -offset, to: today),
-                  day >= start,
-                  dayType(day) == .routine else { continue }
-            let slot = doneSlots[habit.id]?[DayKey.string(for: day, calendar: calendar)]
+            let day = clock.startOfDay(today, plus: -offset)
+            guard day >= start, dayType(day) == .routine else { continue }
+            let slot = doneSlots[habit.id]?[clock.dayKey(for: day)]
             if day == today && slot == nil { continue }
             guard isDueGivenEarlierDays(habit, on: day) else { continue }
             switch slot {
@@ -369,8 +390,7 @@ nonisolated struct HabitStats {
     /// The distinct days in the week containing `date` that `habit` was
     /// checked off, today included.
     func daysDoneThisWeek(for habit: Habit) -> Int {
-        guard let week = calendar.dateInterval(of: .weekOfYear, for: date) else { return 0 }
-        return daysDone(habit, in: week)
+        daysDone(habit, in: clock.weekDays(of: date))
     }
 
     // MARK: Replay
@@ -390,7 +410,7 @@ nonisolated struct HabitStats {
             return true
         }
         let starts = Dictionary(tracked.map { ($0.id, startDay(of: $0)) }, uniquingKeysWith: min)
-        let today = calendar.startOfDay(for: date)
+        let today = clock.startOfDay(for: date)
         guard var day = starts.values.min() else { return result }
 
         while day <= today {
@@ -399,9 +419,9 @@ nonisolated struct HabitStats {
                 started,
                 on: day,
                 dayType: dayType(day),
-                weekCompletions: completionsByDay[DayKey.string(for: day, calendar: calendar)] ?? [],
+                weekCompletions: completionsByDay[clock.dayKey(for: day)] ?? [],
                 pauses: pauses,
-                calendar: calendar
+                clock: clock
             )
             var missed: [Habit] = []
             for habit in due {
@@ -422,7 +442,8 @@ nonisolated struct HabitStats {
                     result.streaks[habit.id] = 0
                 }
             }
-            guard let next = calendar.date(byAdding: .day, value: 1, to: day) else { break }
+            let next = clock.startOfDay(day, plus: 1)
+            guard next > day else { break }
             day = next
         }
         return result
@@ -436,9 +457,9 @@ nonisolated struct HabitStats {
             [habit],
             on: day,
             dayType: dayType(day),
-            weekCompletions: completionsByDay[DayKey.string(for: day, calendar: calendar)] ?? [],
+            weekCompletions: completionsByDay[clock.dayKey(for: day)] ?? [],
             pauses: pauses,
-            calendar: calendar
+            clock: clock
         ).isEmpty
     }
 
@@ -447,58 +468,44 @@ nonisolated struct HabitStats {
     /// later days of a past week. `day`'s own completions are passed so a
     /// paused day that was checked off stays due.
     private func isDueGivenEarlierDays(_ habit: Habit, on day: Date) -> Bool {
-        let key = DayKey.string(for: day, calendar: calendar)
+        let key = clock.dayKey(for: day)
         return !DaySchedule.dueHabits(
             [habit],
             on: day,
             dayType: dayType(day),
             weekCompletions: completions.filter { $0.day <= key },
             pauses: pauses,
-            calendar: calendar
+            clock: clock
         ).isEmpty
     }
 
     /// Whether a pause covers `habit` on `day`.
     private func isPaused(_ habit: Habit, on day: Date) -> Bool {
-        let key = DayKey.string(for: day, calendar: calendar)
+        let key = clock.dayKey(for: day)
         return pauses.contains { $0.covers(habit.id, on: key) }
     }
 
     /// Whether a pause covers `habit` on any day of `week`.
-    private func hasPausedDay(_ habit: Habit, in week: DateInterval) -> Bool {
-        (0..<7)
-            .compactMap { calendar.date(byAdding: .day, value: $0, to: week.start) }
-            .contains { isPaused(habit, on: $0) }
+    private func hasPausedDay(_ habit: Habit, in week: [Date]) -> Bool {
+        week.contains { isPaused(habit, on: $0) }
     }
 
     private func isDone(_ habit: Habit, on day: Date) -> Bool {
-        doneDays[habit.id]?.contains(DayKey.string(for: day, calendar: calendar)) ?? false
-    }
-
-    /// The start of each of the seven days in the calendar week containing
-    /// `day`, first day first.
-    private func weekDays(of day: Date) -> [Date] {
-        guard let week = calendar.dateInterval(of: .weekOfYear, for: day) else {
-            return [calendar.startOfDay(for: day)]
-        }
-        return (0..<7).compactMap { calendar.date(byAdding: .day, value: $0, to: week.start) }
+        doneDays[habit.id]?.contains(clock.dayKey(for: day)) ?? false
     }
 
     /// The number of distinct days in `week` that `habit` was checked off.
-    private func daysDone(_ habit: Habit, in week: DateInterval) -> Int {
-        (0..<7)
-            .compactMap { calendar.date(byAdding: .day, value: $0, to: week.start) }
-            .filter { isDone(habit, on: $0) }
-            .count
+    private func daysDone(_ habit: Habit, in week: [Date]) -> Int {
+        week.filter { isDone(habit, on: $0) }.count
     }
 
     /// The start of the day `habit`'s history begins: the earlier of the day
     /// it was created and the day of its first completion.
     private func startDay(of habit: Habit) -> Date {
-        let created = calendar.startOfDay(for: habit.createdAt)
+        let created = clock.startOfDay(for: habit.createdAt)
         let firstDone = completions
             .filter { $0.habit?.id == habit.id }
-            .map { calendar.startOfDay(for: $0.completedAt) }
+            .map { clock.startOfDay(for: $0.completedAt) }
             .min()
         return min(created, firstDone ?? created)
     }

@@ -21,7 +21,7 @@ struct ContentView: View {
     @Environment(\.scenePhase) private var scenePhase
     @State private var tab: AppTab = .stats
     @State private var store: AnchorStore
-    @State private var today = DayKey.string(for: .now)
+    @State private var today = DayClock.current().dayKey(for: .now)
     @State private var hasLeftForeground = false
     @State private var reloadError: String?
 
@@ -103,7 +103,7 @@ struct ContentView: View {
     /// follow, since the widget's check-offs never reach them on their own,
     /// and the day's backup is written if it is due.
     private func reloadFromDisk() {
-        today = DayKey.string(for: .now)
+        today = DayClock.current().dayKey(for: .now)
         do {
             store = AnchorStore(container: try AnchorPersistence.makeContainer())
             reloadError = nil

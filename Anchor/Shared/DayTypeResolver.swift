@@ -61,31 +61,41 @@ nonisolated enum WorkDays {
     }
 }
 
-/// Decides whether a date is a routine day or a free day.
+/// Decides whether a day is a routine day or a free day.
 nonisolated enum DayTypeResolver {
-    /// That day's override wins. Otherwise a work day is a routine day and
-    /// any other day is a free day.
+    /// The type of the day `date` falls in. That day's override wins.
+    /// Otherwise a work day is a routine day and any other day is a free day.
+    static func dayType(
+        on date: Date,
+        override: DayType?,
+        workDays: Set<Int>,
+        clock: DayClock
+    ) -> DayType {
+        if let override { return override }
+        return workDays.contains(clock.weekday(of: date)) ? .routine : .free
+    }
+
+    /// `dayType(on:override:workDays:clock:)` with days starting at midnight.
     static func dayType(
         on date: Date,
         override: DayType?,
         workDays: Set<Int>,
         calendar: Calendar = .current
     ) -> DayType {
-        if let override { return override }
-        return workDays.contains(calendar.component(.weekday, from: date)) ? .routine : .free
+        dayType(on: date, override: override, workDays: workDays, clock: DayClock(calendar: calendar))
     }
 }
 
 extension AnchorStore {
-    /// The day type of the day `date` falls on, from that day's
+    /// The day type of the day `date` falls in, from that day's
     /// `DayOverride` and the work days.
     func dayType(on date: Date, workDays: Set<Int> = WorkDays.current()) throws -> DayType {
-        let override = try dayOverride(for: DayKey.string(for: date, calendar: calendar))
+        let override = try dayOverride(for: dayClock.dayKey(for: date))
         return DayTypeResolver.dayType(
             on: date,
             override: override?.dayType,
             workDays: workDays,
-            calendar: calendar
+            clock: dayClock
         )
     }
 }

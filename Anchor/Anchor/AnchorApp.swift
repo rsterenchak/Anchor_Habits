@@ -68,7 +68,7 @@ final class NotificationDelegate: NSObject, UNUserNotificationCenterDelegate {
             }
         }
         await ReminderResponder.handle(
-            ReminderActions.response(actionIdentifier: actionIdentifier, userInfo: userInfo, now: .now)
+            ReminderActions.response(actionIdentifier: actionIdentifier, userInfo: userInfo, now: .now, clock: .current())
         )
     }
 }

@@ -37,9 +37,7 @@ nonisolated enum PauseSummary {
     /// The `DayKey` `days` days after `day`, or nil if `day` is not a valid
     /// `DayKey`.
     static func day(_ day: String, plus days: Int, calendar: Calendar = .current) -> String? {
-        guard let start = ReminderActions.date(ofDay: day, calendar: calendar),
-              let date = calendar.date(byAdding: .day, value: days, to: start) else { return nil }
-        return DayKey.string(for: date, calendar: calendar)
+        DayClock(calendar: calendar).day(day, plus: days)
     }
 
     /// How many days `to` is after `from`, negative when it is before, or

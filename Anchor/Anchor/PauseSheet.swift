@@ -46,19 +46,19 @@ struct PauseSheet: View {
         } else {
             _checked = State(initialValue: Set(habits.map(\.id)))
             _length = State(initialValue: 3)
-            _pickedLastDay = State(initialValue: calendar.startOfDay(for: .now))
+            _pickedLastDay = State(initialValue: store.dayClock.namedDate(for: .now))
             _reason = State(initialValue: nil)
         }
     }
 
     private var calendar: Calendar { store.calendar }
-    private var today: String { DayKey.string(for: .now, calendar: calendar) }
+    private var today: String { store.dayKey(for: .now) }
     private var allChecked: Bool { !habits.isEmpty && checked.count == habits.count }
 
     /// The first paused day: an edited pause keeps its own.
     private var firstDay: String {
         if let editing { return editing.firstDay }
-        return startsYesterday ? DayKey.string(for: store.yesterday(of: .now), calendar: calendar) : today
+        return startsYesterday ? store.dayClock.dayKey(before: .now) : today
     }
 
     /// The last paused day the chosen length gives.
@@ -73,7 +73,7 @@ struct PauseSheet: View {
 
     /// The days "Pick a date" can choose: the first day to 30 days after it.
     private var pickableDays: ClosedRange<Date> {
-        let start = ReminderActions.date(ofDay: firstDay, calendar: calendar) ?? calendar.startOfDay(for: .now)
+        let start = ReminderActions.date(ofDay: firstDay, calendar: calendar) ?? store.dayClock.namedDate(for: .now)
         let end = calendar.date(byAdding: .day, value: AnchorStore.maxPauseDays, to: start) ?? start
         return start...end
     }

@@ -41,7 +41,7 @@ struct CheckOffIntent: AppIntent {
         let now = Date.now
         try store.checkOff(habitID: id, at: now)
         WidgetCenter.shared.reloadAllTimelines()
-        await ReminderScheduler.clearDelivered(habitID: id, day: DayKey.string(for: now, calendar: store.calendar))
+        await ReminderScheduler.clearDelivered(habitID: id, day: store.dayKey(for: now))
         await ReminderScheduler.refreshAndWait(store: store, askPermission: false)
         return .result()
     }
@@ -55,7 +55,7 @@ struct UndoCheckOffIntent: AppIntent {
     @MainActor
     func perform() async throws -> some IntentResult {
         let store = AnchorStore(container: try AnchorPersistence.makeContainer())
-        try store.undoMostRecent(on: DayKey.string(for: .now))
+        try store.undoMostRecent(on: store.dayKey(for: .now))
         WidgetCenter.shared.reloadAllTimelines()
         await ReminderScheduler.refreshAndWait(store: store, askPermission: false)
         return .result()
@@ -83,11 +83,11 @@ struct ToggleCheckOffIntent: AppIntent {
         let store = AnchorStore(container: try AnchorPersistence.makeContainer())
         let now = Date.now
         if let habit = try store.habits().first(where: { $0.id == id }),
-           let done = try store.liveCompletion(of: habit, on: DayKey.string(for: now)) {
+           let done = try store.liveCompletion(of: habit, on: store.dayKey(for: now)) {
             try store.undo(done, now: now)
         } else {
             try store.checkOff(habitID: id, at: now)
-            await ReminderScheduler.clearDelivered(habitID: id, day: DayKey.string(for: now, calendar: store.calendar))
+            await ReminderScheduler.clearDelivered(habitID: id, day: store.dayKey(for: now))
         }
         WidgetCenter.shared.reloadAllTimelines()
         await ReminderScheduler.refreshAndWait(store: store, askPermission: false)
@@ -115,7 +115,7 @@ struct SetDayTypeIntent: AppIntent {
     func perform() async throws -> some IntentResult {
         guard let dayType = DayType(rawValue: dayType) else { return .result() }
         let store = AnchorStore(container: try AnchorPersistence.makeContainer())
-        try store.setDayType(dayType, for: DayKey.string(for: .now))
+        try store.setDayType(dayType, for: store.dayKey(for: .now))
         WidgetCenter.shared.reloadAllTimelines()
         await ReminderScheduler.refreshAndWait(store: store, askPermission: false)
         return .result()

@@ -11,6 +11,9 @@ import Foundation
 /// fetching "a day" does not depend on time zone math over timestamps, and a
 /// past-day correction can name its day directly. The format maps to a
 /// Postgres `date` when sync arrives.
+///
+/// `string(for:)` names a plain calendar date. The app's day a moment falls
+/// in, which follows the day-start time, comes from `DayClock.dayKey(for:)`.
 nonisolated enum DayKey {
     static func string(for date: Date, calendar: Calendar = .current) -> String {
         let parts = calendar.dateComponents([.year, .month, .day], from: date)

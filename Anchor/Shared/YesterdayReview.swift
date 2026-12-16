@@ -44,7 +44,8 @@ nonisolated struct YesterdayReview: Equatable, Sendable {
     /// something logged later.
     var hasRows: Bool { !rows.isEmpty }
 
-    /// The habits the card lists for `day`, which is yesterday.
+    /// The habits the card lists for the day `day` falls in, which is
+    /// yesterday.
     ///
     /// A habit is listed when it was due that day, by `dayType` and
     /// `DaySchedule.dueHabits`, and either has no live check-off that day or
@@ -60,10 +61,10 @@ nonisolated struct YesterdayReview: Equatable, Sendable {
         pauses: [HabitPause],
         on day: Date,
         dayType: DayType,
-        calendar: Calendar = .current
+        clock: DayClock
     ) -> [YesterdayRow] {
-        let key = DayKey.string(for: day, calendar: calendar)
-        let start = calendar.startOfDay(for: day)
+        let key = clock.dayKey(for: day)
+        let start = clock.startOfDay(for: day)
         let dayCompletions = completions.filter { $0.deletedAt == nil && $0.day == key }
         var slots: [UUID: CompletionSlot] = [:]
         for completion in dayCompletions.sorted(by: { $0.completedAt < $1.completedAt }) {
@@ -74,7 +75,7 @@ nonisolated struct YesterdayReview: Equatable, Sendable {
         let candidates = habits.filter { habit in
             if habit.deletedAt != nil { return false }
             if case .timesPerWeek = habit.schedule { return false }
-            return calendar.startOfDay(for: habit.createdAt) <= start
+            return clock.startOfDay(for: habit.createdAt) <= start
         }
         let due = DaySchedule.dueHabits(
             candidates,
@@ -82,7 +83,7 @@ nonisolated struct YesterdayReview: Equatable, Sendable {
             dayType: dayType,
             weekCompletions: dayCompletions,
             pauses: pauses,
-            calendar: calendar
+            clock: clock
         )
         return due.compactMap { habit -> YesterdayRow? in
             switch slots[habit.id] {
@@ -91,6 +92,26 @@ nonisolated struct YesterdayReview: Equatable, Sendable {
             default: nil
             }
         }
+    }
+
+    /// `rows(habits:completions:pauses:on:dayType:clock:)` with days
+    /// starting at midnight.
+    static func rows(
+        habits: [Habit],
+        completions: [Completion],
+        pauses: [HabitPause],
+        on day: Date,
+        dayType: DayType,
+        calendar: Calendar = .current
+    ) -> [YesterdayRow] {
+        rows(
+            habits: habits,
+            completions: completions,
+            pauses: pauses,
+            on: day,
+            dayType: dayType,
+            clock: DayClock(calendar: calendar)
+        )
     }
 
     // MARK: Hiding
@@ -116,11 +137,11 @@ nonisolated struct YesterdayReview: Equatable, Sendable {
 }
 
 extension AnchorStore {
-    /// The yesterday card for the day before the one `date` falls on, with
+    /// The yesterday card for the day before the one `date` falls in, with
     /// that day's type from `dayType(on:workDays:)`.
     func yesterdayReview(at date: Date = .now, workDays: Set<Int> = WorkDays.current()) throws -> YesterdayReview {
         let yesterday = yesterday(of: date)
-        let day = DayKey.string(for: yesterday, calendar: calendar)
+        let day = dayClock.dayKey(for: yesterday)
         return YesterdayReview(
             day: day,
             rows: YesterdayReview.rows(
@@ -129,7 +150,7 @@ extension AnchorStore {
                 pauses: try pauses(),
                 on: yesterday,
                 dayType: try dayType(on: yesterday, workDays: workDays),
-                calendar: calendar
+                clock: dayClock
             )
         )
     }
