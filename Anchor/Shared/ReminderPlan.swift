@@ -22,10 +22,10 @@ nonisolated struct PlannedReminder: Equatable, Sendable {
         case snooze
         /// 12:00 on a free day.
         case freeDayNudge
-        /// 8:00 PM on a free day.
+        /// 5:00 PM on a free day.
         case freeDaySweep
-        /// 8:00 PM on the live pause's last day, the evening before its
-        /// habits come back.
+        /// 1:00 PM on the live pause's last day, before its habits come
+        /// back.
         case pauseEnding
     }
 
@@ -53,9 +53,9 @@ nonisolated enum ReminderPlan {
 
     /// Minutes after midnight of the free-day reminders.
     static let freeDayNudgeMinutes = 12 * 60
-    static let freeDaySweepMinutes = 20 * 60
+    static let freeDaySweepMinutes = 17 * 60
     /// Minutes after midnight of the reminder on a pause's last day.
-    static let pauseEndingMinutes = 20 * 60
+    static let pauseEndingMinutes = 13 * 60
 
     /// The reminders for `days` days starting with the day `now` falls in,
     /// in time order, at most `maxReminders`. Reminders at or before `now`
@@ -79,13 +79,13 @@ nonisolated enum ReminderPlan {
     /// Log-only habits get none.
     ///
     /// On a free day there are no per-habit reminders, only a nudge at 12:00
-    /// and a sweep at 8:00 PM, each only when a due habit is still open.
+    /// and a sweep at 5:00 PM, each only when a due habit is still open.
     ///
     /// Due comes from `DaySchedule.dueHabits`, so a habit paused on a day
     /// gets nothing that day; done means a live completion on that day.
     ///
     /// The live pause, the one whose last day is `now`'s day or later, gets
-    /// a reminder at 8:00 PM on its last day when it covers a live habit.
+    /// a reminder at 1:00 PM on its last day when it covers a live habit.
     /// It is planned even when the last day is beyond `days` days, because
     /// the app may not be opened while the habits are paused.
     static func reminders(

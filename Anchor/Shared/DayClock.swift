@@ -209,6 +209,16 @@ nonisolated struct DayClock: Sendable {
         )
     }
 
+    /// A clock time, minutes after midnight, as the app writes it: "7:30 PM",
+    /// "12:00 AM". The app is written in English, so this is too.
+    static func clockText(_ minutes: Int) -> String {
+        let clock = ((minutes % minutesPerDay) + minutesPerDay) % minutesPerDay
+        let hour = clock / 60
+        let twelveHour = hour % 12 == 0 ? 12 : hour % 12
+        let minute = clock % 60
+        return "\(twelveHour):\(minute < 10 ? "0" : "")\(minute) \(hour < 12 ? "AM" : "PM")"
+    }
+
     // MARK: Helpers
 
     /// The midnight of the calendar date a `DayKey` names.

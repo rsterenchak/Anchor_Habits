@@ -234,7 +234,7 @@ struct ReminderSchedulerTests {
 
         let sweep = try #require(requests.first { $0.identifier == "free.2026-12-12.freeDaySweep" })
         #expect(sweep.title == "Free day")
-        #expect(sweep.fireAt == DateComponents(year: 2026, month: 12, day: 12, hour: 20, minute: 0))
+        #expect(sweep.fireAt == DateComponents(year: 2026, month: 12, day: 12, hour: 17, minute: 0))
     }
 
     @Test func editingAReasonReplacesTheHabitsPendingRequests() throws {
@@ -520,7 +520,7 @@ struct ReminderSchedulerTests {
         #expect(ending.body == "All 2 habits come back tomorrow.")
         #expect(ending.subtitle == "")
         #expect(!"\(ending.title) \(ending.subtitle) \(ending.body)".contains("Sick"))
-        #expect(ending.fireAt == DateComponents(year: 2026, month: 12, day: 12, hour: 20, minute: 0))
+        #expect(ending.fireAt == DateComponents(year: 2026, month: 12, day: 12, hour: 13, minute: 0))
         #expect(ending.categoryIdentifier == ReminderActions.pauseEndingCategoryIdentifier)
         #expect(ending.habitID == nil)
         #expect(ending.userInfo == ["day": "2026-12-12", "kind": "pauseEnding"])

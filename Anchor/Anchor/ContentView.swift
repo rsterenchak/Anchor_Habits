@@ -52,7 +52,7 @@ struct ContentView: View {
                     .tag(AppTab.stats)
                     .toolbarBackground(AppColor.background, for: .tabBar)
                     .toolbarBackground(.visible, for: .tabBar)
-                HabitsView(store: store, day: today)
+                HabitsView(store: store, day: today, reloadStore: reloadFromDisk)
                     .id(ObjectIdentifier(store))
                     .tabItem { Label("Habits", systemImage: "list.bullet") }
                     .tag(AppTab.habits)
@@ -94,7 +94,8 @@ struct ContentView: View {
         }
     }
 
-    /// Runs each time the app returns to the foreground.
+    /// Runs each time the app returns to the foreground, and after the
+    /// day-start time is saved, so the new store's clock uses it.
     ///
     /// The widget writes to the store from its own process, and this
     /// process's context is not told. Opening a new container, as the widget

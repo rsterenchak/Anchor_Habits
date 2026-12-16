@@ -152,13 +152,23 @@ nonisolated enum PauseSummary {
         return "Paused · \(reason.title)"
     }
 
-    /// The body of the reminder the evening before a pause ends: "All 5
-    /// habits come back tomorrow.", "2 habits come back tomorrow." or
-    /// "1 habit comes back tomorrow."
+    /// The body of the reminder on a pause's last day when days start at
+    /// midnight: "All 5 habits come back tomorrow.", "2 habits come back
+    /// tomorrow." or "1 habit comes back tomorrow."
     static func comeBackTomorrow(habitCount: Int, coversAllHabits: Bool) -> String {
+        comeBack(habitCount: habitCount, coversAllHabits: coversAllHabits, when: "tomorrow")
+    }
+
+    /// The body of the reminder on a pause's last day when days start at
+    /// another time, which the title names: "All 5 habits come back then."
+    static func comeBackThen(habitCount: Int, coversAllHabits: Bool) -> String {
+        comeBack(habitCount: habitCount, coversAllHabits: coversAllHabits, when: "then")
+    }
+
+    private static func comeBack(habitCount: Int, coversAllHabits: Bool, when: String) -> String {
         let which = coversAllHabits ? "All \(habits(habitCount))" : habits(habitCount)
         let verb = habitCount == 1 ? "comes" : "come"
-        return "\(which) \(verb) back tomorrow."
+        return "\(which) \(verb) back \(when)."
     }
 
     /// "1 habit", "2 habits".
