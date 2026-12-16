@@ -1,0 +1,52 @@
+name: TestFlight
+# Builds the app for iPhone, signs it and uploads it to TestFlight, so a new
+# build reaches Robert's phone without his Mac.
+#
+# When it runs:
+# - after the Test workflow passes on a push to main. A merge that changes only
+#   documentation starts no test, so it uploads nothing.
+# - on the first of each month, because a TestFlight build stops opening 90
+#   days after it was uploaded.
+# - by hand, from the Actions tab.
+on:
+  workflow_run:
+    workflows: [Test]
+    types: [completed]
+    branches: [main]
+  schedule:
+    - cron: '41 9 1 * *'
+  workflow_dispatch:
+  # Temporary, while the workflow is being set up: removed before this merges.
+  push:
+    branches: [ci/testflight]
+permissions:
+  contents: read
+concurrency:
+  # One upload at a time, in order. A later one waits; it is not cancelled.
+  group: testflight
+  cancel-in-progress: false
+jobs:
+  upload:
+    # After a test run, upload only when that run passed and was for a push.
+    # The daily scheduled test and pull request tests upload nothing.
+    if: >-
+      github.event_name != 'workflow_run' ||
+      (github.event.workflow_run.conclusion == 'success' &&
+       github.event.workflow_run.event == 'push')
+    runs-on: xcode-27
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # The commit the test run passed on, not whatever main is by now.
+          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
+      - name: Archive, sign and upload
+        env:
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
+          BUILD_NUMBER: ${{ github.run_number }}
+        run: ./scripts/testflight-upload.sh
+      - name: Remove the key from the runner
+        if: always()
+        run: rm -rf "$HOME/.appstoreconnect"
