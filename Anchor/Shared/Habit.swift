@@ -47,6 +47,11 @@ nonisolated final class Habit: SyncedRecord {
 
     var reminderLevelRaw: String
 
+    /// Where the habit comes in the routine, lowest first. Every habit stored
+    /// before the order could be set has 0, so those tie and fall back to
+    /// anchor order; see `inRoutineOrder(_:)`.
+    var routineOrder: Int = 0
+
     @Relationship(deleteRule: .cascade, inverse: \Completion.habit)
     var completions: [Completion] = []
 
@@ -120,6 +125,21 @@ nonisolated final class Habit: SyncedRecord {
         let trimmed = String((why ?? "").trimmingCharacters(in: .whitespacesAndNewlines).prefix(whyLimit))
             .trimmingCharacters(in: .whitespacesAndNewlines)
         return trimmed.isEmpty ? nil : trimmed
+    }
+
+    /// `habits` in routine order, the one order the app, the widget and the
+    /// reminders use: by `routineOrder`, then by the anchor's `sortOrder` with
+    /// habits that have no anchor after those that do, then by `createdAt`.
+    /// Habits that tie on all three keep the order they were given in.
+    static func inRoutineOrder(_ habits: [Habit]) -> [Habit] {
+        habits.enumerated()
+            .sorted { lhs, rhs in
+                let left = lhs.element
+                let right = rhs.element
+                return (left.routineOrder, left.anchor?.sortOrder ?? Int.max, left.createdAt, lhs.offset)
+                    < (right.routineOrder, right.anchor?.sortOrder ?? Int.max, right.createdAt, rhs.offset)
+            }
+            .map(\.element)
     }
 
     var reminderLevel: ReminderLevel {

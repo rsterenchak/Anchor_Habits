@@ -3,8 +3,9 @@
 //  Anchor
 //
 //  The Habits tab from docs/mockups/habits-screen.html: the header with the
-//  active count, the banked freezes and "New habit", then one card per
-//  habit, due today or not. Tapping a card opens the habit editor. The
+//  active count, the banked freezes, "Reorder" and "New habit", then one
+//  card per habit, due today or not, in routine order. "Reorder" opens
+//  RoutineOrderSheet. Tapping a card opens the habit editor. The
 //  "Work days" row at the bottom opens WorkDaysSheet, the "Day starts at"
 //  row under it opens DayStartSheet, and the "Export data" row under that
 //  writes every record to a JSON file and opens the share
@@ -88,6 +89,7 @@ struct HabitsView: View {
     @State private var isEditingWorkDays = false
     @State private var dayStartLabel = ""
     @State private var isEditingDayStart = false
+    @State private var isReordering = false
     @State private var remindersOff = false
     @State private var lastExportLabel = ""
     @State private var exportFile: ExportFile?
@@ -152,6 +154,9 @@ struct HabitsView: View {
         // A changed work-day set can change today's day type and what is due.
         .sheet(isPresented: $isEditingWorkDays, onDismiss: load) {
             WorkDaysSheet(store: store)
+        }
+        .sheet(isPresented: $isReordering, onDismiss: load) {
+            RoutineOrderSheet(store: store)
         }
         .sheet(isPresented: $isEditingDayStart, onDismiss: load) {
             DayStartSheet(store: store, onSave: reloadStore)
@@ -353,6 +358,12 @@ struct HabitsView: View {
                     .foregroundStyle(AppColor.secondary)
             }
             Spacer()
+            Button("Reorder") { isReordering = true }
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(AppColor.text)
+                .padding(.horizontal, 14)
+                .frame(height: 44)
+                .overlay(Capsule().stroke(AppColor.border, lineWidth: 1))
             Button("New habit") { editing = .new }
                 .font(.system(size: 13, weight: .semibold))
                 .foregroundStyle(AppColor.text)

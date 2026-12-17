@@ -186,10 +186,11 @@ struct HabitStatsTests {
         let store = try makeStore()
         let coffee = try store.createAnchor(name: "With coffee", sortOrder: 0)
         let sleep = try store.createAnchor(name: "Before sleep", sortOrder: 1)
-        // Fiber earns the only freeze. Vitamins is created later but its
-        // anchor comes first, so it is first in line on Dec 8.
+        // Fiber earns the only freeze. Vitamins is created later but comes
+        // first in the routine, so it is first in line on Dec 8.
         let fiber = try store.createHabit(name: "Fiber", anchor: sleep, now: date(1))
         let vitamins = try store.createHabit(name: "Vitamins", anchor: coffee, now: date(7))
+        try store.setRoutineOrder([vitamins.id, fiber.id])
         let done = try checkOff(store, fiber, 1...7) + checkOff(store, vitamins, [7])
             // Both missed Dec 8, both done Dec 9.
             + checkOff(store, fiber, [9]) + checkOff(store, vitamins, [9])

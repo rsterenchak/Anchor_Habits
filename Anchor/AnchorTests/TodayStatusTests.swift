@@ -89,8 +89,9 @@ struct TodayStatusTests {
         // Mondays only.
         try store.createHabit(name: "Workout", schedule: .weekdays([2]), now: date(6, 3))
 
-        #expect(try store.todayStatus(at: date(10)).habits.map(\.name) == ["Fiber", "Vitamins"])
-        #expect(try store.todayStatus(at: date(7)).habits.map(\.name) == ["Fiber", "Vitamins", "Workout"])
+        // In routine order, which is creation order until it is set.
+        #expect(try store.todayStatus(at: date(10)).habits.map(\.name) == ["Vitamins", "Fiber"])
+        #expect(try store.todayStatus(at: date(7)).habits.map(\.name) == ["Vitamins", "Fiber", "Workout"])
 
         try store.setDayType(.free, for: "2026-12-10")
         #expect(try store.todayStatus(at: date(10)).habits.map(\.name) == ["Fiber"])
@@ -212,30 +213,6 @@ struct TodayStatusTests {
     }
 
     // MARK: Today screen
-
-    @Test func reminderTimesSortRowsIntoMorningAfternoonEveningAndAnyTime() throws {
-        let store = try makeStore()
-        try store.createHabit(name: "Late", reminderMinutes: 17 * 60, now: date(6, 1))
-        try store.createHabit(name: "Free", now: date(6, 2))
-        try store.createHabit(name: "Noon", reminderMinutes: 12 * 60, now: date(6, 3))
-        try store.createHabit(name: "Early", reminderMinutes: 11 * 60 + 59, now: date(6, 4))
-        try store.createHabit(name: "Teatime", reminderMinutes: 16 * 60 + 59, now: date(6, 5))
-
-        let groups = try store.todayStatus(at: date(10), workDays: WorkDays.standard).groups
-        #expect(groups.map(\.timeOfDay) == [.morning, .afternoon, .evening, .anyTime])
-        #expect(groups.map { $0.habits.map(\.name) } == [["Early"], ["Noon", "Teatime"], ["Late"], ["Free"]])
-        #expect(groups.map(\.timeOfDay.title) == ["Morning", "Afternoon", "Evening", "Any time"])
-    }
-
-    @Test func emptyGroupsAreLeftOut() throws {
-        let store = try makeStore()
-        try store.createHabit(name: "Fiber", reminderMinutes: 7 * 60)
-        let groups = try store.todayStatus(at: date(10)).groups
-        #expect(groups.map(\.timeOfDay) == [.morning])
-
-        let empty = try makeStore()
-        #expect(try empty.todayStatus(at: date(10)).groups.isEmpty)
-    }
 
     @Test func anchorLineAddsTheSecondChanceAnchorAndTheWindowEnd() throws {
         let store = try makeStore()

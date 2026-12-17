@@ -20,7 +20,7 @@ This brief covers the first phase only: the iOS app, its widget and its notifica
 - The widget and the reminders keep working when the app itself has not been opened for two weeks.
 - Each habit's schedule matches how it really happens: every day, certain weekdays, or a number of times per week, with a per-habit choice to skip free days.
 - Reminders follow anchors. A habit can have a second-chance slot that re-prompts if it is still open, or a time window that stays open until it closes, and each habit has its own reminder level: log only, gentle, or persistent.
-- The day type changes the experience. A routine day shows one habit at a time in anchor order with anchor-based reminders. A free day shows every habit at once in any order, with one midday nudge and one last check at 5:00 PM. The default comes from the weekday and one tap overrides it for today.
+- The day type changes the experience. A routine day shows one habit at a time in the routine order, set by dragging habits into place, with anchor-based reminders. Until the order is first set, habits come in anchor order. A free day shows every habit at once in any order, with one midday nudge and one last check at 5:00 PM. The default comes from the weekday and one tap overrides it for today.
 - A missed day costs something but not everything: a streak that earned freezes can protect, next to a 30-day percentage that never drops to zero. A times-per-week habit counts its streak in weeks.
 - A habit can be paused for a stretch of days (illness, injury, travel) without breaking its streak, and it comes back on its own on a day chosen when the pause starts.
 - Opening the app shows progress first: streak and 30-day percentage per habit, a calendar heatmap, the weekly trend, the day-of-week pattern, how often the primary slot was hit versus the second chance, and a daily score.
@@ -30,7 +30,7 @@ This brief covers the first phase only: the iOS app, its widget and its notifica
 - **Home-screen widget**, medium and small, with a routine-day face ("next up") and a free-day face (checklist). As in `docs/mockups/widget.html`.
 - **Notifications.** A reminder can be marked done or snoozed from the notification itself. No mockup; uses the system notification layout.
 - **Stats screen.** The tab the app opens on: today's check-off strip, this week's daily scores, 30-day percentage and streak per habit. As in `docs/mockups/stats-screen.html`. The mockup does not yet draw the day-of-week pattern, the slot hit rate or the daily score history.
-- **Today screen.** Every habit due today, grouped by when its anchor falls. As in `docs/mockups/today-screen.html`.
+- **Today screen.** Every habit due today in one list, in the routine order, each row with its anchor. As in `docs/mockups/today-screen.html`.
 - **Habits screen.** One card per habit with its schedule, streak and a four-week heatmap. As in `docs/mockups/habits-screen.html`.
 - **Habit editor.** One scrolling form: name, how often, skip on free days, anchor picked from a reusable list, second chance, reminder level. As in `docs/mockups/habit-editor.html`. The mockup draws only the "Every day" state; "Certain days" and "Times a week" are described in its header comment.
 - **Day-type settings.** Where the work days that make a weekday a routine day are set. No mockup exists yet.
