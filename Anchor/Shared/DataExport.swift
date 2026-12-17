@@ -48,6 +48,9 @@ nonisolated struct DataExport: Codable, Equatable, Sendable {
         var secondChanceMinutes: Int?
         var windowEndMinutes: Int?
         var reminderLevelRaw: String
+        /// Optional so a file written before the routine order existed still
+        /// decodes; such a file has no value here.
+        var routineOrder: Int? = nil
     }
 
     struct AnchorRecord: Codable, Equatable, Sendable {
@@ -192,7 +195,8 @@ extension AnchorStore {
                     secondChanceAnchorID: $0.secondChanceAnchor?.id,
                     secondChanceMinutes: $0.secondChanceMinutes,
                     windowEndMinutes: $0.windowEndMinutes,
-                    reminderLevelRaw: $0.reminderLevelRaw
+                    reminderLevelRaw: $0.reminderLevelRaw,
+                    routineOrder: $0.routineOrder
                 )
             },
             anchors: try allRecords(HabitAnchor.self).map {

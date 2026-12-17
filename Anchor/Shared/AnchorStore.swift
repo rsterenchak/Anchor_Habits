@@ -85,6 +85,8 @@ final class AnchorStore {
 
     // MARK: Habits
 
+    /// Adds a habit last in the routine order: its `routineOrder` is one
+    /// above the highest of the live habits.
     @discardableResult
     func createHabit(
         name: String,
@@ -113,17 +115,33 @@ final class AnchorStore {
             ownerID: ownerID,
             now: now
         )
+        habit.routineOrder = (try habits().map(\.routineOrder).max() ?? -1) + 1
         context.insert(habit)
         try context.save()
         return habit
     }
 
+    /// Every live habit, in routine order (`Habit.inRoutineOrder(_:)`).
     func habits() throws -> [Habit] {
         let descriptor = FetchDescriptor<Habit>(
             predicate: #Predicate { $0.deletedAt == nil },
             sortBy: [SortDescriptor(\.createdAt)]
         )
-        return try context.fetch(descriptor)
+        return Habit.inRoutineOrder(try context.fetch(descriptor))
+    }
+
+    /// Sets the routine order to `habitIDs`, as the reorder sheet's Done
+    /// does: the habit with the first id gets `routineOrder` 0, the next 1,
+    /// and so on. Ids of no live habit are skipped. A habit whose order
+    /// changes is stamped with `updatedAt`.
+    func setRoutineOrder(_ habitIDs: [UUID], now: Date = .now) throws {
+        let byID = Dictionary(try habits().map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        for (index, id) in habitIDs.enumerated() {
+            guard let habit = byID[id], habit.routineOrder != index else { continue }
+            habit.routineOrder = index
+            habit.updatedAt = now
+        }
+        try context.save()
     }
 
     /// Replaces every setting of `habit` with the given values, as the habit

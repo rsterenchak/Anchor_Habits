@@ -159,6 +159,8 @@ struct DayScheduleTests {
         try store.createHabit(name: "LeetCode", anchor: work, now: date(7, 4))
         try store.createHabit(name: "Fiber", anchor: coffee, now: date(7, 5))
         try store.createHabit(name: "Off today", schedule: .weekdays([3]), anchor: coffee, now: date(7, 6))
+        // As habits stored before the routine order could be set, which all tie.
+        for habit in try store.habits() { habit.routineOrder = 0 }
 
         // Habits sharing an anchor keep their given order; unanchored habits come last.
         #expect(try due(store, on: date(7)) == ["Vitamins", "Fiber", "LeetCode", "Rotations", "Unanchored"])

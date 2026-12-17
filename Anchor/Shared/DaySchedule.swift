@@ -7,7 +7,7 @@ import Foundation
 
 /// Decides which habits are due on a day.
 nonisolated enum DaySchedule {
-    /// The habits due on the day `date` falls in, in anchor order.
+    /// The habits due on the day `date` falls in, in routine order.
     ///
     /// - Every-day habits are always due.
     /// - Certain-days habits are due on their weekdays.
@@ -26,8 +26,7 @@ nonisolated enum DaySchedule {
     /// completions too, or a paused habit checked off that day is left out.
     /// `pauses` may hold any pauses; deleted ones are ignored.
     ///
-    /// Habits are ordered by their anchor's `sortOrder`. Habits with no anchor
-    /// come last. Habits that tie keep the order they were given in.
+    /// Habits are ordered by `Habit.inRoutineOrder(_:)`.
     static func dueHabits(
         _ habits: [Habit],
         on date: Date,
@@ -70,13 +69,7 @@ nonisolated enum DaySchedule {
             }
         }
 
-        return due.enumerated()
-            .sorted { lhs, rhs in
-                let left = lhs.element.anchor?.sortOrder ?? Int.max
-                let right = rhs.element.anchor?.sortOrder ?? Int.max
-                return left != right ? left < right : lhs.offset < rhs.offset
-            }
-            .map(\.element)
+        return Habit.inRoutineOrder(due)
     }
 
     /// `dueHabits(_:on:dayType:weekCompletions:pauses:clock:)` with days

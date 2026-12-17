@@ -489,42 +489,27 @@ struct DayClockTests {
         #expect(ending.fireAt == DateComponents(year: 2026, month: 12, day: 12, hour: 13, minute: 0))
     }
 
-    // MARK: Today groups
+    // MARK: Routine order
 
-    @Test func atAMidnightStartTheGroupsRunNightToEvening() throws {
-        let store = try makeStore(dayStart: 0)
-        try store.createHabit(name: "Late", reminderMinutes: 18 * 60, now: date(1, 1))
-        try store.createHabit(name: "Free", now: date(1, 2))
-        try store.createHabit(name: "Lunch", reminderMinutes: 13 * 60, now: date(1, 3))
-        try store.createHabit(name: "Dawn", reminderMinutes: 5 * 60, now: date(1, 4))
-        try store.createHabit(name: "Small hours", reminderMinutes: 4 * 60 + 59, now: date(1, 5))
-
-        let groups = try store.todayStatus(at: date(10, 9), workDays: everyDay).groups
-        #expect(groups.map(\.timeOfDay) == [.night, .morning, .afternoon, .evening, .anyTime])
-        #expect(groups.map { $0.habits.map(\.name) } == [["Small hours"], ["Dawn"], ["Lunch"], ["Late"], ["Free"]])
-        #expect(groups.first?.timeOfDay.title == "Night")
-    }
-
-    @Test func atAnEveningStartTheGroupsRunFromTheStartAndEveningCanComeTwice() throws {
+    @Test func dueHabitsAndTodaysStatusFollowTheRoutineOrderAtAnEveningStart() throws {
         let store = try makeStore(dayStart: nightStart)
-        try store.createHabit(name: "Early evening", reminderMinutes: 18 * 60, now: date(1, 1))
-        try store.createHabit(name: "Free", now: date(1, 2))
-        try store.createHabit(name: "Lunch", reminderMinutes: 13 * 60, now: date(1, 3))
-        try store.createHabit(name: "Breakfast", reminderMinutes: 7 * 60, now: date(1, 4))
-        try store.createHabit(name: "Small hours", reminderMinutes: 1 * 60, now: date(1, 5))
-        try store.createHabit(name: "Late evening", reminderMinutes: 21 * 60, now: date(1, 6))
+        let breakfast = try store.createHabit(name: "Breakfast", reminderMinutes: 7 * 60, now: date(1, 1))
+        let late = try store.createHabit(name: "Late evening", reminderMinutes: 21 * 60, now: date(1, 2))
+        let free = try store.createHabit(name: "Free", now: date(1, 3))
+        let small = try store.createHabit(name: "Small hours", reminderMinutes: 1 * 60, now: date(1, 4))
+        try store.setRoutineOrder([free.id, small.id, late.id, breakfast.id])
 
-        let groups = try store.todayStatus(at: date(9, 20), workDays: everyDay).groups
-        #expect(groups.map(\.timeOfDay) == [.evening, .night, .morning, .afternoon, .evening, .anyTime])
-        #expect(groups.map { $0.habits.map(\.name) } == [
-            ["Late evening"], ["Small hours"], ["Breakfast"], ["Lunch"], ["Early evening"], ["Free"],
-        ])
-
-        // With nothing before the start, Evening comes once, at the top.
-        let lateOnly = try makeStore(dayStart: nightStart)
-        try lateOnly.createHabit(name: "Late evening", reminderMinutes: 21 * 60, now: date(1))
-        try lateOnly.createHabit(name: "Breakfast", reminderMinutes: 7 * 60, now: date(1, 1))
-        let fewer = try lateOnly.todayStatus(at: date(9, 20), workDays: everyDay).groups
-        #expect(fewer.map(\.timeOfDay) == [.evening, .morning])
+        // Wednesday 8 PM is in Thursday, which started at 7:30 PM.
+        let order = ["Free", "Small hours", "Late evening", "Breakfast"]
+        #expect(try store.todayStatus(at: date(9, 20), workDays: everyDay).habits.map(\.name) == order)
+        let due = DaySchedule.dueHabits(
+            Array(try store.habits().reversed()),
+            on: date(9, 20),
+            dayType: .routine,
+            weekCompletions: [],
+            pauses: [],
+            clock: store.dayClock
+        )
+        #expect(due.map(\.name) == order)
     }
 }

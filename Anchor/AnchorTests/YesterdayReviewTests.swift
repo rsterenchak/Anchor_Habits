@@ -81,6 +81,8 @@ struct YesterdayReviewTests {
         let fiber = try store.createHabit(name: "Fiber", anchor: late, now: date(1))
         let walk = try store.createHabit(name: "Walk", anchor: early, now: date(1))
         try store.createHabit(name: "Work prep", skipOnFreeDays: true, now: date(1))
+        // As habits stored before the routine order could be set, which all tie.
+        for habit in try store.habits() { habit.routineOrder = 0 }
 
         #expect(try rows(store, on: date(9), dayType: .free).map(\.id) == [walk.id, fiber.id])
     }

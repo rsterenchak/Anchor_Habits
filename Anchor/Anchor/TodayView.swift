@@ -4,7 +4,7 @@
 //
 //  The Today tab from docs/mockups/today-screen.html: the date and the day
 //  menu, the pause banner, the yesterday card, the score card, then today's
-//  due habits grouped by reminder time.
+//  due habits in one list, in routine order.
 //
 
 import SwiftUI
@@ -58,16 +58,9 @@ struct TodayView: View {
                     }
                     if let status {
                         ScoreCard(status: status)
-                        // A group can appear twice, at both ends of the day.
-                        ForEach(Array(status.groups.enumerated()), id: \.offset) { _, group in
-                            VStack(alignment: .leading, spacing: 6) {
-                                Text(group.timeOfDay.title.uppercased())
-                                    .font(.system(size: 11, weight: .bold))
-                                    .tracking(0.66)
-                                    .foregroundStyle(AppColor.secondary)
-                                ForEach(group.habits, id: \.id) { habit in
-                                    TodayRow(habit: habit) { toggle(habit) }
-                                }
+                        VStack(alignment: .leading, spacing: 6) {
+                            ForEach(status.habits, id: \.id) { habit in
+                                TodayRow(habit: habit) { toggle(habit) }
                             }
                         }
                         if status.habits.isEmpty {

@@ -19,7 +19,7 @@ nonisolated final class HabitAnchor: SyncedRecord {
     var deletedAt: Date?
 
     var name: String
-    /// Routine days show habits in anchor order.
+    /// Habits that tie on `Habit.routineOrder` come in anchor order.
     var sortOrder: Int
 
     /// Habits whose primary slot is this anchor.
