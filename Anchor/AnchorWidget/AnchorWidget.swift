@@ -5,7 +5,8 @@
 //  Created by Robert Sterenchak on 12/6/26.
 //
 //  The home-screen widget, medium and small. A routine day shows the next
-//  habit in anchor order; a free day shows every due habit as a checklist.
+//  habit in routine order; a free day shows the habits not done yet as a
+//  checklist.
 //  The medium size adds the undo chip and the day-type switch. When nothing
 //  is due and a pause covers today, both sizes show the paused face instead.
 //
@@ -123,6 +124,26 @@ private struct SwitchButton: View {
     }
 }
 
+/// The chip that undoes today's most recent check-off.
+private struct UndoChip: View {
+    let habitName: String
+    /// Whether the chip fills the width offered, as a grid cell does.
+    var fillsWidth = false
+
+    var body: some View {
+        Button(intent: UndoCheckOffIntent()) {
+            Label("Undo \(habitName)", systemImage: "arrow.uturn.backward")
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(Palette.text)
+                .lineLimit(1)
+                .padding(.horizontal, 12)
+                .frame(maxWidth: fillsWidth ? .infinity : nil, maxHeight: 36, alignment: .leading)
+                .background(RoundedRectangle(cornerRadius: 10).fill(Palette.chip))
+        }
+        .buttonStyle(.plain)
+    }
+}
+
 /// "before work", or "any time" for a habit with no anchor.
 private func anchorLabel(_ habit: TodayHabit) -> String {
     (habit.anchorName ?? "Any time").lowercased()
@@ -192,16 +213,7 @@ private struct RoutineMediumFace: View {
 
             HStack(spacing: 8) {
                 if let undoName = status.undoName {
-                    Button(intent: UndoCheckOffIntent()) {
-                        Label("Undo \(undoName)", systemImage: "arrow.uturn.backward")
-                            .font(.system(size: 12, weight: .semibold))
-                            .foregroundStyle(Palette.text)
-                            .lineLimit(1)
-                            .padding(.horizontal, 12)
-                            .frame(maxHeight: 36)
-                            .background(RoundedRectangle(cornerRadius: 10).fill(Palette.chip))
-                    }
-                    .buttonStyle(.plain)
+                    UndoChip(habitName: undoName)
                 }
                 Spacer(minLength: 0)
                 SwitchButton(to: .free)
@@ -262,15 +274,18 @@ private struct RoutineSmallFace: View {
 
 // MARK: Free day
 
-/// The medium free-day face holds five habit rows and the switch in a 2×3 grid.
-private let freeDayRows = 5
-
+/// The medium free-day face: the habits not done yet in a 2×3 grid, with Undo
+/// and the switch in the bottom row. `FreeDayGrid` decides what each cell holds.
 private struct FreeMediumFace: View {
     let status: TodayStatus
     /// The calendar date today is named for.
     let date: Date
 
     var body: some View {
+        let grid = FreeDayGrid(status: status)
+        let columns = FreeDayGrid.columns
+        let bottomRow = FreeDayGrid.rows - 1
+
         VStack(spacing: 6) {
             HStack(alignment: .firstTextBaseline) {
                 Eyebrow(text: "\(date.formatted(.dateTime.weekday(.wide))) · free day")
@@ -281,50 +296,57 @@ private struct FreeMediumFace: View {
             }
             .padding(.horizontal, 2)
 
-            if status.habits.isEmpty {
-                Text("Nothing due today")
+            if let message = grid.message {
+                Text(message)
                     .font(.system(size: 13, weight: .semibold))
                     .foregroundStyle(Palette.secondary)
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
                     .padding(.leading, 2)
-                SwitchButton(to: .routine)
-                    .frame(maxWidth: .infinity, alignment: .trailing)
-                    .frame(height: 36)
+                row(bottomRow, of: grid, columns: columns)
             } else {
-                // Rows of two, the switch taking the cell after the last
-                // habit. Each row shrinks below 36 points on shorter widgets.
-                let shown = Array(status.habits.prefix(freeDayRows))
+                // Each row shrinks below 36 points on shorter widgets.
                 VStack(spacing: 6) {
-                    ForEach(Array(stride(from: 0, through: shown.count, by: 2)), id: \.self) { start in
-                        HStack(spacing: 6) {
-                            ForEach(start..<min(start + 2, shown.count + 1), id: \.self) { index in
-                                if index < shown.count {
-                                    FreeDayRow(habit: shown[index])
-                                } else {
-                                    SwitchButton(to: .routine, fillsWidth: true)
-                                }
-                            }
-                            if start + 1 > shown.count {
-                                Color.clear.frame(maxWidth: .infinity)
-                            }
-                        }
-                        .frame(maxHeight: 36)
+                    ForEach(0..<FreeDayGrid.rows, id: \.self) { rowIndex in
+                        row(rowIndex, of: grid, columns: columns)
                     }
                 }
-                .frame(maxHeight: .infinity, alignment: .top)
+                .frame(maxHeight: .infinity, alignment: .bottom)
             }
+        }
+    }
+
+    private func row(_ rowIndex: Int, of grid: FreeDayGrid, columns: Int) -> some View {
+        HStack(spacing: 6) {
+            ForEach(0..<columns, id: \.self) { column in
+                cell(grid.cells[rowIndex * columns + column])
+            }
+        }
+        .frame(maxHeight: 36)
+    }
+
+    @ViewBuilder
+    private func cell(_ cell: FreeDayCell) -> some View {
+        switch cell {
+        case .habit(let habit):
+            FreeDayRow(habit: habit)
+        case .undo(let habitName):
+            UndoChip(habitName: habitName, fillsWidth: true)
+        case .daySwitch:
+            SwitchButton(to: .routine, fillsWidth: true)
+        case .empty:
+            Color.clear.frame(maxWidth: .infinity)
         }
     }
 }
 
-/// A checklist row. Tapping a checked row unchecks it.
+/// A checklist row for a habit not done yet. Tapping it checks it off.
 private struct FreeDayRow: View {
     let habit: TodayHabit
 
     var body: some View {
-        Button(intent: ToggleCheckOffIntent(habitID: habit.id)) {
+        Button(intent: CheckOffIntent(habitID: habit.id)) {
             HStack(spacing: 8) {
-                CheckCircle(isDone: habit.isDone)
+                CheckCircle(isDone: false)
                 // The first layout whose full name fits wins: full size with
                 // the streak, then 85% with the streak, then the name alone.
                 // A times-per-week count stays in the last layout too, since
@@ -340,7 +362,7 @@ private struct FreeDayRow: View {
             .background(RoundedRectangle(cornerRadius: 10).fill(Palette.chip))
         }
         .buttonStyle(.plain)
-        .accessibilityLabel(habit.isDone ? "Uncheck \(habit.name)" : "Mark \(habit.name) done")
+        .accessibilityLabel("Mark \(habit.name) done")
     }
 
     private static let nameSize: CGFloat = 13
@@ -351,8 +373,7 @@ private struct FreeDayRow: View {
         HStack(spacing: 8) {
             Text(habit.name)
                 .font(.system(size: nameSize, weight: .semibold))
-                .foregroundStyle(habit.isDone ? Palette.secondary : Palette.text)
-                .strikethrough(habit.isDone, color: Palette.secondary)
+                .foregroundStyle(Palette.text)
                 .lineLimit(1)
                 .minimumScaleFactor(Self.minimumNameScale)
             Spacer(minLength: 0)

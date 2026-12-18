@@ -333,4 +333,74 @@ struct TodayStatusTests {
         #expect(status.pause == nil)
         #expect(status.habits.map(\.name) == ["Fiber"])
     }
+
+    // MARK: Free-day grid
+
+    func freeDay(open: Int, done: Int, undoName: String?) -> (TodayStatus, [TodayHabit]) {
+        func habit(_ name: String, isDone: Bool) -> TodayHabit {
+            TodayHabit(id: UUID(), name: name, anchorName: nil, isDone: isDone, week: nil, streak: 0, thirtyDayPercentage: nil)
+        }
+        let doneHabits = (0..<done).map { habit("Done \($0)", isDone: true) }
+        let openHabits = (0..<open).map { habit("Open \($0)", isDone: false) }
+        // Done habits first, as in a day checked off in routine order.
+        let status = TodayStatus(dayType: .free, habits: doneHabits + openHabits, undoName: undoName)
+        return (status, openHabits)
+    }
+
+    @Test func freeDayGridWithNothingDoneShowsFiveOpenHabitsAndTheSwitch() {
+        let (status, open) = freeDay(open: 6, done: 0, undoName: nil)
+        let grid = FreeDayGrid(status: status)
+        #expect(grid.message == nil)
+        #expect(grid.cells == open.prefix(5).map { .habit($0) } + [.daySwitch])
+    }
+
+    @Test func freeDayGridWithOneDoneShowsFourOpenHabitsUndoAndTheSwitch() {
+        let (status, open) = freeDay(open: 5, done: 1, undoName: "Done 0")
+        let grid = FreeDayGrid(status: status)
+        #expect(grid.message == nil)
+        #expect(grid.cells == open.prefix(4).map { .habit($0) } + [.undo("Done 0"), .daySwitch])
+    }
+
+    @Test func freeDayGridWithTwoOpenLeavesTheMiddleRowEmpty() {
+        let (status, open) = freeDay(open: 2, done: 3, undoName: "Done 2")
+        let grid = FreeDayGrid(status: status)
+        #expect(grid.message == nil)
+        #expect(grid.cells == [.habit(open[0]), .habit(open[1]), .empty, .empty, .undo("Done 2"), .daySwitch])
+    }
+
+    @Test func freeDayGridWithEverythingDoneSaysAllDoneAndKeepsUndo() {
+        let (status, _) = freeDay(open: 0, done: 4, undoName: "Done 3")
+        let grid = FreeDayGrid(status: status)
+        #expect(grid.message == "All done today")
+        #expect(grid.cells == [.empty, .empty, .empty, .empty, .undo("Done 3"), .daySwitch])
+        // The header still counts every due habit.
+        #expect(status.doneCount == 4)
+        #expect(status.habits.count == 4)
+    }
+
+    @Test func freeDayGridWithNothingDueSaysSoAndShowsOnlyTheSwitch() {
+        let (status, _) = freeDay(open: 0, done: 0, undoName: nil)
+        let grid = FreeDayGrid(status: status)
+        #expect(grid.message == "Nothing due today")
+        #expect(grid.cells == [.empty, .empty, .empty, .empty, .empty, .daySwitch])
+    }
+
+    @Test func freeDayGridFollowsTheStoresRoutineOrderAndDropsADoneHabit() throws {
+        let store = try makeStore()
+        try store.setDayType(.free, for: "2026-12-10")
+        let first = try store.createHabit(name: "First", now: date(6, 1))
+        let second = try store.createHabit(name: "Second", now: date(6, 2))
+        let third = try store.createHabit(name: "Third", now: date(6, 3))
+        try store.setRoutineOrder([third.id, first.id, second.id])
+        try store.checkOff(habitID: first.id, at: date(10), workDays: [])
+
+        let grid = FreeDayGrid(status: try store.todayStatus(at: date(10), workDays: []))
+        let names = grid.cells.compactMap { cell -> String? in
+            if case .habit(let habit) = cell { return habit.name }
+            return nil
+        }
+        #expect(names == ["Third", "Second"])
+        #expect(grid.cells[4] == .undo("First"))
+        #expect(grid.cells[5] == .daySwitch)
+    }
 }
