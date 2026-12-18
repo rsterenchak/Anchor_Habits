@@ -133,6 +133,58 @@ nonisolated struct TodayStatus: Equatable, Sendable {
     var next: TodayHabit? { habits.first { !$0.isDone } }
 }
 
+/// One cell of the medium free-day face's 2×3 grid.
+nonisolated enum FreeDayCell: Equatable, Sendable {
+    /// An open habit; tapping it checks it off.
+    case habit(TodayHabit)
+    /// The Undo button, labelled with the habit it would uncheck.
+    case undo(String)
+    /// The day-type switch.
+    case daySwitch
+    /// Nothing.
+    case empty
+}
+
+/// What the medium free-day face shows: the habits not done yet, in routine
+/// order, filling the grid from the top left, and a fixed bottom row of Undo
+/// and the day switch.
+nonisolated struct FreeDayGrid: Equatable, Sendable {
+    static let columns = 2
+    static let rows = 3
+
+    /// Shown in place of the habit rows: "All done today" or "Nothing due
+    /// today". Nil while a habit is open; the top rows are then all `.empty`.
+    let message: String?
+    /// `columns × rows` cells in reading order. The last is always the day
+    /// switch; the one before it is Undo when anything was checked off today.
+    let cells: [FreeDayCell]
+
+    init(status: TodayStatus) {
+        let cellCount = Self.columns * Self.rows
+        let open = status.habits.filter { !$0.isDone }
+        let undoCell: FreeDayCell? = status.habits.isEmpty ? nil : status.undoName.map { .undo($0) }
+
+        var cells: [FreeDayCell]
+        if undoCell == nil {
+            cells = open.prefix(cellCount - 1).map { .habit($0) }
+        } else {
+            cells = open.prefix(cellCount - 2).map { .habit($0) }
+        }
+        while cells.count < cellCount - 2 { cells.append(.empty) }
+        if cells.count < cellCount - 1 { cells.append(undoCell ?? .empty) }
+        cells.append(.daySwitch)
+        self.cells = cells
+
+        if status.habits.isEmpty {
+            message = "Nothing due today"
+        } else if open.isEmpty {
+            message = "All done today"
+        } else {
+            message = nil
+        }
+    }
+}
+
 extension AnchorStore {
     /// Today's day type, due habits and undo target, for the day `date` falls in.
     ///
