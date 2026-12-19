@@ -42,7 +42,10 @@ jobs:
           ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
           ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
           ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
-          BUILD_NUMBER: ${{ github.run_number }}
+          # The run number, which rises with every run. Re-running a run keeps
+          # its number, and Apple refuses a build number it has already seen,
+          # so a re-run adds its attempt: run 10 re-run is build 10.2.
+          BUILD_NUMBER: ${{ github.run_attempt == 1 && github.run_number || format('{0}.{1}', github.run_number, github.run_attempt) }}
         run: ./scripts/testflight-upload.sh
       - name: Remove the key from the runner
         if: always()
