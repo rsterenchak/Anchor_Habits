@@ -7,7 +7,7 @@
 //  The home-screen widget, medium and small. A routine day shows the next
 //  habit in routine order; a free day shows the habits not done yet as a
 //  checklist.
-//  The medium size adds the undo chip and the day-type switch. When nothing
+//  The medium size adds the undo chip and the Routine | Free day switch. When nothing
 //  is due and a pause covers today, both sizes show the paused face instead.
 //
 
@@ -103,24 +103,55 @@ private struct CheckCircle: View {
     }
 }
 
-/// An outlined button that switches today's day type.
-private struct SwitchButton: View {
-    let to: DayType
-    /// Whether the outline fills the width offered, as a grid cell does.
-    var fillsWidth = false
+/// The two-part Routine | Free control at the right end of the medium
+/// faces' bottom row. Today's day type is lit and is not a button; the other
+/// segment switches today to it.
+private struct DaySwitch: View {
+    let today: DayType
+
+    static let width: CGFloat = 140
+    static let height: CGFloat = 36
 
     var body: some View {
-        Button(intent: SetDayTypeIntent(to)) {
-            Text(to == .free ? "Switch to free day" : "Switch to routine day")
-                .font(.system(size: 12, weight: .semibold))
+        HStack(spacing: 0) {
+            segment(.routine)
+            segment(.free)
+        }
+        .padding(3)
+        // 36 high, or less in the free-day grid's bottom row on shorter
+        // widgets, where every row shrinks.
+        .frame(width: Self.width)
+        .frame(maxHeight: Self.height)
+        .background(RoundedRectangle(cornerRadius: 10).fill(Palette.chip))
+    }
+
+    private static func title(_ dayType: DayType) -> String {
+        dayType == .routine ? "Routine" : "Free"
+    }
+
+    @ViewBuilder
+    private func segment(_ dayType: DayType) -> some View {
+        if dayType == today {
+            Text(Self.title(dayType))
+                .font(.system(size: 12, weight: .bold))
                 .foregroundStyle(Palette.text)
                 .lineLimit(1)
-                .minimumScaleFactor(0.8)
-                .padding(.horizontal, 12)
-                .frame(maxWidth: fillsWidth ? .infinity : nil, maxHeight: 36)
-                .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(Palette.line, lineWidth: 1))
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .background(RoundedRectangle(cornerRadius: 7).fill(Palette.line))
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(dayType == .routine ? "Routine day, selected" : "Free day, selected")
+        } else {
+            Button(intent: SetDayTypeIntent(dayType)) {
+                Text(Self.title(dayType))
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(Palette.secondary)
+                    .lineLimit(1)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(dayType == .routine ? "Switch to routine day" : "Switch to free day")
         }
-        .buttonStyle(.plain)
     }
 }
 
@@ -216,7 +247,7 @@ private struct RoutineMediumFace: View {
                     UndoChip(habitName: undoName)
                 }
                 Spacer(minLength: 0)
-                SwitchButton(to: .free)
+                DaySwitch(today: .routine)
             }
             .frame(height: 36)
         }
@@ -315,6 +346,8 @@ private struct FreeMediumFace: View {
         }
     }
 
+    /// A row of the grid. In the bottom row the day switch keeps its fixed
+    /// width and the cell to its left takes the rest of the row.
     private func row(_ rowIndex: Int, of grid: FreeDayGrid, columns: Int) -> some View {
         HStack(spacing: 6) {
             ForEach(0..<columns, id: \.self) { column in
@@ -332,7 +365,7 @@ private struct FreeMediumFace: View {
         case .undo(let habitName):
             UndoChip(habitName: habitName, fillsWidth: true)
         case .daySwitch:
-            SwitchButton(to: .routine, fillsWidth: true)
+            DaySwitch(today: .free)
         case .empty:
             Color.clear.frame(maxWidth: .infinity)
         }
