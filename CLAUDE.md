@@ -44,7 +44,7 @@ Personal habit tracker for iPhone: a SwiftUI app plus a WidgetKit home-screen wi
 - `scripts/testflight-upload.sh` does the work in three steps: it archives unsigned, signs the widget and the app ad hoc with their entitlements, then exports with the App Store Connect API key, which signs with Apple's cloud-managed distribution certificate. The key is the repo secrets `ASC_KEY_ID`, `ASC_ISSUER_ID` and `ASC_KEY_P8`.
 - Do not give the archive step the API key or `-allowProvisioningUpdates`. Automatic signing at archive time makes Xcode create a new development certificate on every run, until the account's limit is reached.
 - A new target that has an entitlements file must be added to the script's signing step and to its check, or it ships without its entitlements. The script stops before uploading if the app or the widget lacks the App Group or a distribution signature.
-- The build number is the workflow's run number, passed as `CURRENT_PROJECT_VERSION`. Do not set a build number anywhere else.
+- The build number is the workflow's run number, passed as `CURRENT_PROJECT_VERSION`. Do not set a build number anywhere else. Re-running a run keeps its number, and Apple refuses a build number it has already seen, so a re-run uploads as the run number plus its attempt (run 10 re-run is build 10.2).
 - The first upload succeeded on 2026-12-16 (build 1). The same day Robert installed build 3 from TestFlight over the build Xcode had put on his iPhone: TestFlight offered to replace the app in place, and his habits and history were all still there afterwards. His phone now takes its builds from TestFlight.
 
 ## Project layout
