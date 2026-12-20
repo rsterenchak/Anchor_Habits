@@ -155,6 +155,11 @@ nonisolated struct HabitStats {
 
     // MARK: Streak
 
+    /// Whether `habit` was checked off on the day with this `DayKey` string.
+    func isDone(_ habit: Habit, onDay day: String) -> Bool {
+        doneDays[habit.id]?.contains(day) ?? false
+    }
+
     /// How many due days in a row `habit` was checked off, back from `date`.
     ///
     /// Today still open does not break the streak. Days the habit is not

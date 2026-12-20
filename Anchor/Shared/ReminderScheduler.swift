@@ -109,13 +109,19 @@ nonisolated enum ReminderText {
     /// midnight.
     static let pauseEndingTitle = "Habits resume tomorrow"
 
-    /// A per-habit reminder's title is the habit's name. Its body says which
-    /// reminder it is, followed by the anchor name where there is one, and it
-    /// has no subtitle.
+    /// A per-habit reminder's title is the habit's name. Its label line says
+    /// which reminder it is, followed by the anchor name where there is one.
     ///
-    /// When the habit has a reason, the reason becomes the body and the
-    /// subtitle carries what the body would have, except that the first
-    /// nudge's subtitle is only the anchor name, or empty with no anchor.
+    /// The wording escalates. The first nudge never shows the reason: its
+    /// body is the label line and it has no subtitle. The follow-up, last
+    /// call, second chance and snooze show the reason as the body with the
+    /// label line as the subtitle, or the label line as the body with no
+    /// subtitle when there is no reason.
+    ///
+    /// A last call also says what is at stake when `streak` is 2 or more:
+    /// "143 days in a row." on a new line after the reason, or as the body
+    /// under the label line when there is no reason. Pass the streak only
+    /// where `ReminderScheduler.lastCallStreak` gives one.
     ///
     /// The free-day ones say habits are still open and give no count, because
     /// a count goes stale between scheduling and delivery.
@@ -127,7 +133,8 @@ nonisolated enum ReminderText {
         for kind: PlannedReminder.Kind,
         habitName: String?,
         anchorName: String?,
-        reason: String? = nil
+        reason: String? = nil,
+        streak: Int? = nil
     ) -> (title: String, subtitle: String, body: String) {
         let label: String
         switch kind {
@@ -142,9 +149,17 @@ nonisolated enum ReminderText {
         }
         let title = habitName ?? "Anchor"
         let kindLine = anchorName.map { "\(label) · \($0)" } ?? label
-        guard let reason, !reason.isEmpty else { return (title, "", kindLine) }
-        let subtitle = kind == .nudge ? (anchorName ?? "") : kindLine
-        return (title, subtitle, reason)
+        if kind == .nudge { return (title, "", kindLine) }
+        let reason = reason.flatMap { $0.isEmpty ? nil : $0 }
+        let stake = kind == .lastCall ? streak.flatMap { stakeLine(streak: $0) } : nil
+        let body = [reason, stake].compactMap { $0 }.joined(separator: "\n")
+        return body.isEmpty ? (title, "", kindLine) : (title, kindLine, body)
+    }
+
+    /// What a last call says is at stake: "143 days in a row.", or nil for
+    /// a streak under 2.
+    static func stakeLine(streak: Int) -> String? {
+        streak >= 2 ? "\(streak) days in a row." : nil
     }
 
     /// The anchor named in a habit's reminder: the second-chance anchor for
@@ -238,6 +253,35 @@ enum ReminderScheduler {
         return ReminderChanges(remove: remove, add: add)
     }
 
+    /// The streak a last call names: the one the habit holds going into the
+    /// reminder's day, worked out from `stats` as of `now`.
+    ///
+    /// Only for a last call of a daily or certain-days habit, on `now`'s day
+    /// or on the next day once the habit is checked off on `now`'s day. Nil
+    /// for anything else, including a last call further ahead and a
+    /// times-per-week habit. The streak may be under 2;
+    /// `ReminderText.stakeLine(streak:)` leaves those out.
+    nonisolated static func lastCallStreak(
+        for reminder: PlannedReminder,
+        habit: Habit,
+        stats: HabitStats,
+        now: Date
+    ) -> Int? {
+        guard reminder.kind == .lastCall else { return nil }
+        if case .timesPerWeek = habit.schedule { return nil }
+        let clock = stats.clock
+        let today = clock.dayKey(for: now)
+        if reminder.day == today {
+            // A last call is planned only while today is open, so the streak
+            // as of now is the one going into today.
+        } else if reminder.day == clock.dayKey(for: clock.startOfDay(now, plus: 1)) {
+            guard stats.isDone(habit, onDay: today) else { return nil }
+        } else {
+            return nil
+        }
+        return stats.streak(for: habit)
+    }
+
     // MARK: From the store
 
     /// The plan for the next `days` days starting with `now`'s day, from the
@@ -254,10 +298,15 @@ enum ReminderScheduler {
         )
     }
 
-    /// The plan as notification requests, with their words.
+    /// The plan as notification requests, with their words. A last call's
+    /// stake comes from the streaks as of `now`.
     static func requests(store: AnchorStore, now: Date = .now, workDays: Set<Int> = WorkDays.current()) throws -> [ReminderRequest] {
         let habits = Dictionary(try store.habits().map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-        return try plan(store: store, now: now, workDays: workDays).map { reminder in
+        let planned = try plan(store: store, now: now, workDays: workDays)
+        let stats = try planned.contains { $0.kind == .lastCall }
+            ? store.habitStats(at: now, workDays: workDays)
+            : nil
+        return planned.map { reminder in
             let fireAt = store.calendar.dateComponents(fireAtComponents, from: reminder.date)
             if reminder.kind == .pauseEnding {
                 let text = ReminderText.pauseEnding(
@@ -281,7 +330,10 @@ enum ReminderScheduler {
                 for: reminder.kind,
                 habitName: habit?.name,
                 anchorName: habit.flatMap { ReminderText.anchorName(for: reminder.kind, habit: $0) },
-                reason: habit?.why
+                reason: habit?.why,
+                streak: habit.flatMap { habit in
+                    stats.flatMap { lastCallStreak(for: reminder, habit: habit, stats: $0, now: now) }
+                }
             )
             return ReminderRequest(
                 identifier: reminder.identifier,
