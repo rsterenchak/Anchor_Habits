@@ -69,12 +69,12 @@ struct ReminderSchedulerTests {
         }
     }
 
-    @Test func aReasonBecomesTheBodyAndTheKindMovesToTheSubtitle() {
+    @Test func aReasonBecomesTheBodyAfterTheNudgeAndTheKindMovesToTheSubtitle() {
         let reason = "So my shoulder stays fixed"
         let nudge = ReminderText.content(for: .nudge, habitName: "Rotations", anchorName: "Before shower", reason: reason)
         #expect(nudge.title == "Rotations")
-        #expect(nudge.subtitle == "Before shower")
-        #expect(nudge.body == reason)
+        #expect(nudge.subtitle == "")
+        #expect(nudge.body == "Time for it · Before shower")
 
         let followUp = ReminderText.content(for: .followUp, habitName: "Rotations", anchorName: "With coffee", reason: reason)
         #expect(followUp.title == "Rotations")
@@ -88,14 +88,164 @@ struct ReminderSchedulerTests {
         let secondChance = ReminderText.content(for: .secondChance, habitName: "Rotations", anchorName: "After dinner", reason: reason)
         #expect(secondChance.subtitle == "Second chance · After dinner")
         #expect(secondChance.body == reason)
+
+        let snooze = ReminderText.content(for: .snooze, habitName: "Rotations", anchorName: "Before shower", reason: reason)
+        #expect(snooze.subtitle == "Snoozed · Before shower")
+        #expect(snooze.body == reason)
     }
 
     @Test func aReasonWithNoAnchorLeavesTheNudgeWithoutASubtitle() {
         let reason = "So my shoulder stays fixed"
-        let kinds: [PlannedReminder.Kind] = [.nudge, .followUp, .lastCall, .secondChance]
+        let kinds: [PlannedReminder.Kind] = [.nudge, .followUp, .lastCall, .secondChance, .snooze]
         let texts = kinds.map { ReminderText.content(for: $0, habitName: "Rotations", anchorName: nil, reason: reason) }
-        #expect(texts.map(\.subtitle) == ["", "Still open", "Last call", "Second chance"])
-        #expect(texts.allSatisfy { $0.body == reason && $0.title == "Rotations" })
+        #expect(texts.map(\.subtitle) == ["", "Still open", "Last call", "Second chance", "Snoozed"])
+        #expect(texts.map(\.body) == ["Time for it", reason, reason, reason, reason])
+        #expect(texts.allSatisfy { $0.title == "Rotations" })
+    }
+
+    @Test func theNudgeLooksTheSameWithOrWithoutAReason() {
+        let plain = ReminderText.content(for: .nudge, habitName: "Rotations", anchorName: "Before shower")
+        let reasoned = ReminderText.content(for: .nudge, habitName: "Rotations", anchorName: "Before shower", reason: "So my shoulder stays fixed")
+        #expect(reasoned == plain)
+        #expect(reasoned == ("Rotations", "", "Time for it · Before shower"))
+    }
+
+    // MARK: Stake line
+
+    @Test func aLastCallNamesAStreakOfTwoOrMore() {
+        let reason = "So my shoulder stays fixed"
+
+        let one = ReminderText.content(for: .lastCall, habitName: "Rotations", anchorName: "Before shower", streak: 1)
+        #expect(one == ("Rotations", "", "Last call · Before shower"))
+        let oneReasoned = ReminderText.content(for: .lastCall, habitName: "Rotations", anchorName: "Before shower", reason: reason, streak: 1)
+        #expect(oneReasoned == ("Rotations", "Last call · Before shower", reason))
+
+        let two = ReminderText.content(for: .lastCall, habitName: "Rotations", anchorName: "Before shower", streak: 2)
+        #expect(two == ("Rotations", "Last call · Before shower", "2 days in a row."))
+        let twoReasoned = ReminderText.content(for: .lastCall, habitName: "Rotations", anchorName: "Before shower", reason: reason, streak: 2)
+        #expect(twoReasoned == ("Rotations", "Last call · Before shower", "\(reason)\n2 days in a row."))
+
+        let long = ReminderText.content(for: .lastCall, habitName: "Rotations", anchorName: "Before shower", streak: 143)
+        #expect(long == ("Rotations", "Last call · Before shower", "143 days in a row."))
+        let longReasoned = ReminderText.content(for: .lastCall, habitName: "Rotations", anchorName: nil, reason: reason, streak: 143)
+        #expect(longReasoned == ("Rotations", "Last call", "\(reason)\n143 days in a row."))
+    }
+
+    @Test func onlyALastCallNamesTheStreak() {
+        for kind in [PlannedReminder.Kind.nudge, .followUp, .secondChance, .snooze] {
+            let text = ReminderText.content(for: kind, habitName: "Rotations", anchorName: "Before shower", streak: 143)
+            #expect(text == ReminderText.content(for: kind, habitName: "Rotations", anchorName: "Before shower"))
+        }
+    }
+
+    /// A persistent daily habit with a 7:00 AM reminder, checked off on
+    /// each of `doneDays` in December 2026.
+    func persistentHabit(
+        in store: AnchorStore,
+        schedule: HabitSchedule = .daily,
+        doneDays: [Int],
+        why: String? = nil,
+        created: Date? = nil
+    ) throws -> Habit {
+        let shower = try store.createAnchor(name: "Before shower", sortOrder: 0)
+        let habit = try store.createHabit(
+            name: "Rotations", why: why, schedule: schedule, anchor: shower,
+            reminderMinutes: 7 * 60, reminderLevel: .persistent, now: created ?? date(1)
+        )
+        for day in doneDays {
+            try store.recordCompletion(of: habit, slot: .primary, at: date(day, 8))
+        }
+        return habit
+    }
+
+    func lastCall(_ habit: Habit, on day: String, in requests: [ReminderRequest]) throws -> ReminderRequest {
+        try #require(requests.first { $0.identifier == "\(habit.id.uuidString).\(day).lastCall" })
+    }
+
+    @Test func todaysLastCallNamesTheStreakGoingIntoToday() throws {
+        let store = try makeStore()
+        let habit = try persistentHabit(in: store, doneDays: [7, 8, 9], why: "So my shoulder stays fixed")
+        let requests = try ReminderScheduler.requests(store: store, now: date(10, 6), workDays: Set(1...7))
+
+        let today = try lastCall(habit, on: "2026-12-10", in: requests)
+        #expect(today.subtitle == "Last call · Before shower")
+        #expect(today.body == "So my shoulder stays fixed\n3 days in a row.")
+
+        let nudge = try #require(requests.first { $0.identifier == "\(habit.id.uuidString).2026-12-10.nudge" })
+        #expect(nudge.subtitle == "")
+        #expect(nudge.body == "Time for it · Before shower")
+    }
+
+    @Test func aStreakOfOneGetsNoStakeLine() throws {
+        let store = try makeStore()
+        let habit = try persistentHabit(in: store, doneDays: [9])
+        let requests = try ReminderScheduler.requests(store: store, now: date(10, 6), workDays: Set(1...7))
+        let today = try lastCall(habit, on: "2026-12-10", in: requests)
+        #expect(today.subtitle == "")
+        #expect(today.body == "Last call · Before shower")
+    }
+
+    @Test func tomorrowsLastCallNamesTheStreakOnlyOnceTodayIsDone() throws {
+        let store = try makeStore()
+        let habit = try persistentHabit(in: store, doneDays: [7, 8, 9])
+
+        let open = try ReminderScheduler.requests(store: store, now: date(10, 6), workDays: Set(1...7))
+        let tomorrowOpen = try lastCall(habit, on: "2026-12-11", in: open)
+        #expect(tomorrowOpen.subtitle == "")
+        #expect(tomorrowOpen.body == "Last call · Before shower")
+
+        try store.recordCompletion(of: habit, slot: .primary, at: date(10, 6, 30))
+        let done = try ReminderScheduler.requests(store: store, now: date(10, 7), workDays: Set(1...7))
+        let tomorrowDone = try lastCall(habit, on: "2026-12-11", in: done)
+        #expect(tomorrowDone.subtitle == "Last call · Before shower")
+        #expect(tomorrowDone.body == "4 days in a row.")
+    }
+
+    @Test func aLastCallBeyondTomorrowGetsNoStakeLine() throws {
+        let store = try makeStore()
+        let habit = try persistentHabit(in: store, doneDays: [7, 8, 9, 10])
+        let requests = try ReminderScheduler.requests(store: store, now: date(10, 12), workDays: Set(1...7))
+        #expect(try lastCall(habit, on: "2026-12-11", in: requests).body == "4 days in a row.")
+        for day in 12...16 {
+            let later = try lastCall(habit, on: "2026-12-\(day)", in: requests)
+            #expect(later.subtitle == "")
+            #expect(later.body == "Last call · Before shower")
+        }
+    }
+
+    @Test func aTimesPerWeekHabitsLastCallGetsNoStakeLine() throws {
+        let store = try makeStore()
+        let created = calendar.date(from: DateComponents(year: 2026, month: 11, day: 20))!
+        let habit = try persistentHabit(in: store, schedule: .timesPerWeek(2), doneDays: [], created: created)
+        for day in [23, 24, 30] {
+            let at = calendar.date(from: DateComponents(year: 2026, month: 11, day: day, hour: 8))!
+            try store.recordCompletion(of: habit, slot: .primary, at: at)
+        }
+        try store.recordCompletion(of: habit, slot: .primary, at: date(1, 8))
+        #expect(try store.habitStats(at: date(10, 6), workDays: Set(1...7)).streak(for: habit) >= 2)
+
+        let requests = try ReminderScheduler.requests(store: store, now: date(10, 6), workDays: Set(1...7))
+        let today = try lastCall(habit, on: "2026-12-10", in: requests)
+        #expect(today.subtitle == "")
+        #expect(today.body == "Last call · Before shower")
+    }
+
+    @Test func checkingTodayOffReplacesTomorrowsPendingLastCall() throws {
+        let store = try makeStore()
+        let habit = try persistentHabit(in: store, doneDays: [8, 9])
+        let tomorrowID = "\(habit.id.uuidString).2026-12-11.lastCall"
+
+        let before = try ReminderScheduler.requests(store: store, now: date(10, 6), workDays: Set(1...7))
+        #expect(try lastCall(habit, on: "2026-12-11", in: before).body == "Last call · Before shower")
+
+        _ = try store.checkOff(habitID: habit.id, at: date(10, 6, 30), workDays: Set(1...7))
+        let after = try ReminderScheduler.requests(store: store, now: date(10, 6, 30), workDays: Set(1...7))
+        let tomorrow = try lastCall(habit, on: "2026-12-11", in: after)
+        #expect(tomorrow.body == "3 days in a row.")
+
+        let changes = ReminderScheduler.changes(planned: after, pending: before)
+        #expect(changes.add.contains(tomorrow))
+        #expect(!changes.remove.contains(tomorrowID))
     }
 
     @Test func freeDayRemindersIgnoreAReason() {
@@ -242,30 +392,33 @@ struct ReminderSchedulerTests {
         let shower = try store.createAnchor(name: "Before shower", sortOrder: 0)
         let habit = try store.createHabit(
             name: "Rotations", why: "So my shoulder stays fixed", anchor: shower,
-            reminderMinutes: 7 * 60, now: date(1)
+            reminderMinutes: 7 * 60, reminderLevel: .persistent, now: date(1)
         )
-        let nudgeID = "\(habit.id.uuidString).2026-12-14.nudge"
+        let followUpID = "\(habit.id.uuidString).2026-12-14.followUp"
 
         let before = try ReminderScheduler.requests(store: store, now: date(10, 6), workDays: workDays)
-        let nudge = try #require(before.first { $0.identifier == nudgeID })
-        #expect(nudge.title == "Rotations")
-        #expect(nudge.subtitle == "Before shower")
-        #expect(nudge.body == "So my shoulder stays fixed")
+        let followUp = try #require(before.first { $0.identifier == followUpID })
+        #expect(followUp.title == "Rotations")
+        #expect(followUp.subtitle == "Still open · Before shower")
+        #expect(followUp.body == "So my shoulder stays fixed")
         #expect(ReminderScheduler.changes(planned: before, pending: before).add.isEmpty)
 
         try store.updateHabit(
             habit, name: "Rotations", why: nil, schedule: .daily, skipOnFreeDays: false,
             anchor: shower, reminderMinutes: 7 * 60, secondChanceAnchor: nil,
-            secondChanceMinutes: nil, windowEndMinutes: nil, reminderLevel: .gentle
+            secondChanceMinutes: nil, windowEndMinutes: nil, reminderLevel: .persistent
         )
         let after = try ReminderScheduler.requests(store: store, now: date(10, 6), workDays: workDays)
-        let cleared = try #require(after.first { $0.identifier == nudgeID })
+        let cleared = try #require(after.first { $0.identifier == followUpID })
         #expect(cleared.subtitle == "")
-        #expect(cleared.body == "Time for it · Before shower")
+        #expect(cleared.body == "Still open · Before shower")
 
+        // The nudge never showed the reason, so only the later ones change.
         let changes = ReminderScheduler.changes(planned: after, pending: before)
         #expect(changes.remove.isEmpty)
-        #expect(Set(changes.add.map(\.identifier)) == Set(before.filter { $0.identifier.hasPrefix(habit.id.uuidString) }.map(\.identifier)))
+        #expect(Set(changes.add.map(\.identifier)) == Set(before.filter {
+            $0.identifier.hasPrefix(habit.id.uuidString) && !$0.identifier.hasSuffix(".nudge")
+        }.map(\.identifier)))
         #expect(changes.add.contains(cleared))
     }
 
