@@ -24,6 +24,9 @@ nonisolated struct DataExport: Codable, Equatable, Sendable {
     var exportedAt: Date
     /// `Calendar` weekday numbers (1 = Sunday ... 7 = Saturday), ascending.
     var workDays: [Int]
+    /// When a day starts, as minutes after midnight. Files written before
+    /// the day start was exported have no value here.
+    var dayStartMinutes: Int? = nil
     var habits: [HabitRecord]
     var anchors: [AnchorRecord]
     var completions: [CompletionRecord]
@@ -169,7 +172,7 @@ nonisolated struct DataExport: Codable, Equatable, Sendable {
 
 extension AnchorStore {
     /// Every record in the store, soft-deleted ones included, with the work
-    /// days. Records are in creation order, ties broken by id, so exporting
+    /// days and the store's day start. Records are in creation order, ties broken by id, so exporting
     /// an unchanged store twice gives the same records. Changes nothing in
     /// the store.
     func dataExport(at now: Date = .now, workDays: Set<Int> = WorkDays.current()) throws -> DataExport {
@@ -177,6 +180,7 @@ extension AnchorStore {
             formatVersion: DataExport.currentFormatVersion,
             exportedAt: now,
             workDays: workDays.sorted(),
+            dayStartMinutes: dayClock.dayStartMinutes,
             habits: try allRecords(Habit.self).map {
                 DataExport.HabitRecord(
                     id: $0.id,
