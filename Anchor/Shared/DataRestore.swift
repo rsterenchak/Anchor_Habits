@@ -41,17 +41,128 @@ nonisolated enum DataRestore {
         /// Whether the store held no records of any model, so the restore
         /// also takes the file's work days and day start.
         var takesSettings = false
+        /// How many of the added habits are not soft-deleted.
+        var liveHabitsAdded = 0
+        /// How many of the added completions are not soft-deleted.
+        var liveCompletionsAdded = 0
 
         /// How many records the restore adds, over every model.
         var totalAdded: Int {
             anchors.added + habits.added + completions.added + dayOverrides.added + pauses.added
         }
+
+        /// How many of the file's records the store already holds.
+        var totalHeld: Int {
+            anchors.held + habits.held + completions.held + dayOverrides.held + pauses.held
+        }
+
+        /// How many of the file's records a skip rule turns away.
+        var totalSkipped: Int {
+            anchors.skipped + habits.skipped + completions.skipped + dayOverrides.skipped + pauses.skipped
+        }
     }
 
-    enum RestoreError: Error, Equatable {
+    enum RestoreError: LocalizedError, Equatable {
         /// The file was written by a newer version of the app, in a format
         /// this code does not know.
         case newerFormat(found: Int, supported: Int)
+        /// The file is not an export file this app wrote.
+        case notABackup
+
+        var errorDescription: String? {
+            switch self {
+            case .newerFormat: "This backup is from a newer version of Anchor. Update the app and try again."
+            case .notABackup: "This file is not an Anchor backup."
+            }
+        }
+    }
+
+    // MARK: Reading a file
+
+    /// Reads an export file's bytes. A file that does not decode throws
+    /// `newerFormat` when it names a format version above this code's, and
+    /// `notABackup` otherwise.
+    static func decodeBackup(_ data: Data) throws -> DataExport {
+        do {
+            return try DataExport.decoded(from: data)
+        } catch {
+            if let version = try? JSONDecoder().decode(FormatVersion.self, from: data).formatVersion,
+               version > DataExport.currentFormatVersion {
+                throw RestoreError.newerFormat(found: version, supported: DataExport.currentFormatVersion)
+            }
+            throw RestoreError.notABackup
+        }
+    }
+
+    private struct FormatVersion: Decodable {
+        var formatVersion: Int
+    }
+
+    // MARK: Wording
+
+    /// The confirmation's title: "Backup from Dec 20, 2026", with the day
+    /// the file was exported.
+    static func backupTitle(exportedAt date: Date, calendar: Calendar = .current, locale: Locale = .current) -> String {
+        var style = Date.FormatStyle(date: .abbreviated, time: .omitted, locale: locale, calendar: calendar)
+        style.timeZone = calendar.timeZone
+        return "Backup from \(date.formatted(style))"
+    }
+
+    /// The message shown before a restore: what it adds, then, each only
+    /// when it applies, the records it leaves as they are, the records it
+    /// cannot add and the settings it takes. "Everything in this backup is
+    /// already on this phone." when it adds nothing.
+    static func confirmationMessage(for summary: Summary) -> String {
+        guard summary.totalAdded > 0 else { return "Everything in this backup is already on this phone." }
+        var sentences = ["Adds \(addedCounts(summary))."]
+        if summary.totalHeld > 0 {
+            sentences.append(summary.totalHeld == 1
+                ? "1 record already on this phone stays as it is."
+                : "\(summary.totalHeld) records already on this phone stay as they are.")
+        }
+        if summary.totalSkipped > 0 {
+            sentences.append("\(count(summary.totalSkipped, "record")) could not be added.")
+        }
+        if summary.takesSettings {
+            sentences.append("Also restores your work days and day start.")
+        }
+        return sentences.joined(separator: " ")
+    }
+
+    /// The message shown after a restore, with the same counts in the past
+    /// tense: "Added 5 habits and 212 check-offs."
+    static func completedMessage(for summary: Summary) -> String {
+        guard summary.totalAdded > 0 else { return "Everything in this backup is already on this phone." }
+        var sentences = ["Added \(addedCounts(summary))."]
+        if summary.totalHeld > 0 {
+            sentences.append(summary.totalHeld == 1
+                ? "1 record already on this phone stayed as it was."
+                : "\(summary.totalHeld) records already on this phone stayed as they were.")
+        }
+        if summary.totalSkipped > 0 {
+            sentences.append("\(count(summary.totalSkipped, "record")) could not be added.")
+        }
+        if summary.takesSettings {
+            sentences.append("Also restored your work days and day start.")
+        }
+        return sentences.joined(separator: " ")
+    }
+
+    /// "5 habits and 212 check-offs", naming only live records and only the
+    /// non-zero counts, or "3 records" when neither is added.
+    private static func addedCounts(_ summary: Summary) -> String {
+        var parts: [String] = []
+        if summary.liveHabitsAdded > 0 {
+            parts.append(count(summary.liveHabitsAdded, "habit"))
+        }
+        if summary.liveCompletionsAdded > 0 {
+            parts.append(count(summary.liveCompletionsAdded, "check-off"))
+        }
+        return parts.isEmpty ? count(summary.totalAdded, "record") : parts.joined(separator: " and ")
+    }
+
+    private static func count(_ number: Int, _ noun: String) -> String {
+        number == 1 ? "1 \(noun)" : "\(number) \(noun)s"
     }
 
     /// The summary, with the ids of the records to add.
@@ -93,6 +204,7 @@ nonisolated enum DataRestore {
                 plan.summary.habits.held += 1
             } else {
                 plan.summary.habits.added += 1
+                if record.deletedAt == nil { plan.summary.liveHabitsAdded += 1 }
             }
         }
 
@@ -108,6 +220,7 @@ nonisolated enum DataRestore {
                       record.deletedAt != nil || !liveCompletions.contains(HabitDay(habitID: habitID, day: record.day)) {
                 plan.completionIDs.insert(record.id)
                 plan.summary.completions.added += 1
+                if record.deletedAt == nil { plan.summary.liveCompletionsAdded += 1 }
             } else {
                 plan.summary.completions.skipped += 1
             }
