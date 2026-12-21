@@ -10,9 +10,10 @@
 //  row under it opens DayStartSheet, and the "Export data" row under that
 //  writes every record to a JSON file and opens the share
 //  sheet with it. The "Backup folder" row under that picks a folder the app
-//  writes a backup to each day (BackupFolder). When notifications are turned
-//  off, a "Reminders are off" row under them opens the app's notification
-//  settings.
+//  writes a backup to each day (BackupFolder), and the "Restore from
+//  backup" row under that previews an export file and restores it on
+//  confirmation (RestoreRow). When notifications are turned off, a
+//  "Reminders are off" row under them opens the app's notification settings.
 //
 
 import SwiftUI
@@ -130,6 +131,7 @@ struct HabitsView: View {
                     dayStartRow
                     exportRow
                     backupRow
+                    RestoreRow(store: store, onRestore: load, reloadStore: reloadStore)
                     if remindersOff {
                         remindersOffRow
                     }

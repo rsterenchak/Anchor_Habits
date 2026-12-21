@@ -367,4 +367,155 @@ struct DataRestoreTests {
         #expect(preview.pauses == DataRestore.Counts(skipped: 1))
         #expect(try store.allRecords(Habit.self).count == 4)
     }
+
+    // MARK: Live counts
+
+    @Test func theSummaryCountsOnlyLiveHabitsAndCheckOffs() throws {
+        let summary = try makeStore().restorePreview(of: try file(of: try filledStore()))
+        // The file holds a deleted habit and an undone check-off.
+        #expect(summary.habits.added == 2)
+        #expect(summary.liveHabitsAdded == 1)
+        #expect(summary.completions.added == 2)
+        #expect(summary.liveCompletionsAdded == 1)
+    }
+
+    // MARK: Wording
+
+    @Test func theConfirmationNamesLiveHabitsAndCheckOffs() {
+        var summary = DataRestore.Summary()
+        summary.habits = DataRestore.Counts(added: 6)
+        summary.completions = DataRestore.Counts(added: 215)
+        summary.anchors = DataRestore.Counts(added: 2)
+        summary.liveHabitsAdded = 5
+        summary.liveCompletionsAdded = 212
+        #expect(DataRestore.confirmationMessage(for: summary) == "Adds 5 habits and 212 check-offs.")
+    }
+
+    @Test func theConfirmationUsesSingularsAndOnlyNonZeroCounts() {
+        var summary = DataRestore.Summary()
+        summary.habits = DataRestore.Counts(added: 1)
+        summary.completions = DataRestore.Counts(added: 1)
+        summary.liveHabitsAdded = 1
+        summary.liveCompletionsAdded = 1
+        #expect(DataRestore.confirmationMessage(for: summary) == "Adds 1 habit and 1 check-off.")
+
+        summary.liveHabitsAdded = 0
+        #expect(DataRestore.confirmationMessage(for: summary) == "Adds 1 check-off.")
+
+        summary.liveHabitsAdded = 1
+        summary.liveCompletionsAdded = 0
+        #expect(DataRestore.confirmationMessage(for: summary) == "Adds 1 habit.")
+    }
+
+    @Test func aRestoreOfOnlyDeletedOrOtherRecordsCountsRecords() {
+        var summary = DataRestore.Summary()
+        summary.habits = DataRestore.Counts(added: 1)
+        summary.completions = DataRestore.Counts(added: 1)
+        summary.pauses = DataRestore.Counts(added: 1)
+        #expect(DataRestore.confirmationMessage(for: summary) == "Adds 3 records.")
+
+        summary = DataRestore.Summary()
+        summary.anchors = DataRestore.Counts(added: 1)
+        #expect(DataRestore.confirmationMessage(for: summary) == "Adds 1 record.")
+    }
+
+    @Test func theConfirmationAddsHeldSkippedAndSettingsWhenTheyApply() {
+        var summary = DataRestore.Summary()
+        summary.habits = DataRestore.Counts(added: 5, held: 4)
+        summary.completions = DataRestore.Counts(added: 212, held: 10, skipped: 1)
+        summary.dayOverrides = DataRestore.Counts(skipped: 1)
+        summary.liveHabitsAdded = 5
+        summary.liveCompletionsAdded = 212
+        summary.takesSettings = true
+        #expect(DataRestore.confirmationMessage(for: summary) == "Adds 5 habits and 212 check-offs."
+            + " 14 records already on this phone stay as they are."
+            + " 2 records could not be added."
+            + " Also restores your work days and day start.")
+
+        summary.habits = DataRestore.Counts(added: 5, held: 1)
+        summary.completions = DataRestore.Counts(added: 212, skipped: 1)
+        summary.dayOverrides = DataRestore.Counts()
+        summary.takesSettings = false
+        #expect(DataRestore.confirmationMessage(for: summary) == "Adds 5 habits and 212 check-offs."
+            + " 1 record already on this phone stays as it is."
+            + " 1 record could not be added.")
+    }
+
+    @Test func aRestoreThatAddsNothingSaysSo() {
+        var summary = DataRestore.Summary()
+        summary.habits = DataRestore.Counts(held: 3, skipped: 1)
+        #expect(DataRestore.confirmationMessage(for: summary) == "Everything in this backup is already on this phone.")
+    }
+
+    @Test func theCompletedMessageIsInThePastTense() {
+        var summary = DataRestore.Summary()
+        summary.habits = DataRestore.Counts(added: 5, held: 4)
+        summary.completions = DataRestore.Counts(added: 212, held: 10, skipped: 2)
+        summary.liveHabitsAdded = 5
+        summary.liveCompletionsAdded = 212
+        summary.takesSettings = true
+        #expect(DataRestore.completedMessage(for: summary) == "Added 5 habits and 212 check-offs."
+            + " 14 records already on this phone stayed as they were."
+            + " 2 records could not be added."
+            + " Also restored your work days and day start.")
+
+        summary = DataRestore.Summary()
+        summary.habits = DataRestore.Counts(added: 1, held: 1)
+        summary.liveHabitsAdded = 1
+        #expect(DataRestore.completedMessage(for: summary) == "Added 1 habit. 1 record already on this phone stayed as it was.")
+
+        summary = DataRestore.Summary()
+        summary.pauses = DataRestore.Counts(added: 2)
+        #expect(DataRestore.completedMessage(for: summary) == "Added 2 records.")
+    }
+
+    @Test func theTitleNamesTheBackupsDay() {
+        let title = DataRestore.backupTitle(exportedAt: date(20, hour: 23), calendar: calendar, locale: Locale(identifier: "en_US"))
+        #expect(title == "Backup from Dec 20, 2026")
+    }
+
+    @Test func eachErrorHasItsText() {
+        #expect(DataRestore.RestoreError.notABackup.localizedDescription == "This file is not an Anchor backup.")
+        #expect(DataRestore.RestoreError.newerFormat(found: 2, supported: 1).localizedDescription
+            == "This backup is from a newer version of Anchor. Update the app and try again.")
+    }
+
+    // MARK: Reading a file
+
+    func temporaryFile(_ data: Data) throws -> URL {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("DataRestoreTests-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let url = folder.appendingPathComponent("Anchor backup 2026-12-05.json")
+        try data.write(to: url)
+        return url
+    }
+
+    @Test func aBackupFileIsReadAndDecoded() throws {
+        let store = try filledStore()
+        let url = try temporaryFile(try store.exportData(at: date(5), workDays: [2, 3, 4]))
+        defer { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
+        #expect(try BackupReader.read(url) == file(of: store))
+    }
+
+    @Test func aFileThatDoesNotDecodeIsNotABackup() throws {
+        let url = try temporaryFile(Data(#"{"name": "shopping list"}"#.utf8))
+        defer { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
+        #expect(throws: DataRestore.RestoreError.notABackup) { try BackupReader.read(url) }
+        #expect(throws: DataRestore.RestoreError.notABackup) { try DataRestore.decodeBackup(Data("not json".utf8)) }
+    }
+
+    @Test func aNewerFileThatDoesNotDecodeIsANewerFormat() throws {
+        let data = Data(#"{"formatVersion": \#(DataExport.currentFormatVersion + 1), "records": []}"#.utf8)
+        let expected = DataRestore.RestoreError.newerFormat(found: DataExport.currentFormatVersion + 1, supported: DataExport.currentFormatVersion)
+        #expect(throws: expected) { try DataRestore.decodeBackup(data) }
+    }
+
+    @Test func aNewerFileThatDecodesIsRefusedByThePreview() throws {
+        var newer = try file(of: try filledStore())
+        newer.formatVersion = DataExport.currentFormatVersion + 1
+        let url = try temporaryFile(try newer.encoded())
+        defer { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
+        let read = try BackupReader.read(url)
+        #expect(throws: DataRestore.RestoreError.self) { try makeStore().restorePreview(of: read) }
+    }
 }
