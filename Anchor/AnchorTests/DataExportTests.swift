@@ -157,6 +157,22 @@ struct DataExportTests {
         #expect(try store.habits().map(\.updatedAt) == [date(1, hour: 10)])
     }
 
+    @Test func dayStartIsWrittenAndOptional() throws {
+        let store = AnchorStore(
+            container: try AnchorPersistence.makeContainer(inMemory: true),
+            ownerID: UUID(),
+            calendar: calendar,
+            dayStartMinutes: 4 * 60
+        )
+        let export = try store.dataExport(at: date(5), workDays: [])
+        #expect(export.dayStartMinutes == 240)
+        #expect(export.formatVersion == 1)
+        let text = String(decoding: try export.encoded(), as: UTF8.self)
+        #expect(text.contains("\"dayStartMinutes\" : 240"))
+        let old = text.split(separator: "\n").filter { !$0.contains("dayStartMinutes") }.joined(separator: "\n")
+        #expect(try DataExport.decoded(from: Data(old.utf8)).dayStartMinutes == nil)
+    }
+
     @Test func fileName() {
         #expect(DataExport.fileName(for: date(12, hour: 23), calendar: calendar) == "Anchor export 2026-12-12.json")
     }
