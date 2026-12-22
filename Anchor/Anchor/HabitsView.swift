@@ -4,8 +4,9 @@
 //
 //  The Habits tab from docs/mockups/habits-screen.html: the header with the
 //  active count, the banked freezes, "Reorder" and "New habit", then one
-//  card per habit, due today or not, in routine order. "Reorder" opens
-//  RoutineOrderSheet. Tapping a card opens the habit editor. The
+//  card per habit, due today or not, in routine order. A habit paused today
+//  shows when it comes back in place of its streak and check-off circle.
+//  "Reorder" opens RoutineOrderSheet. Tapping a card opens the habit editor. The
 //  "Work days" row at the bottom opens WorkDaysSheet, the "Day starts at"
 //  row under it opens DayStartSheet, and the "Export data" row under that
 //  writes every record to a JSON file and opens the share
@@ -33,6 +34,16 @@ struct HabitCard: Equatable {
     let marks: [DayMark]
     let isDueToday: Bool
     let isDoneToday: Bool
+    /// When the habit comes back, such as "Paused · back Monday", shown in
+    /// place of the streak. Nil when the habit is not paused today.
+    let pausedLine: String?
+
+    /// What VoiceOver reads for a paused card, such as "Fiber, Daily · with
+    /// coffee, Paused, back Monday". Nil when the habit is not paused today.
+    var pausedAccessibilityLabel: String? {
+        guard let pausedLine else { return nil }
+        return "\(name), \(scheduleLine), \(pausedLine.replacingOccurrences(of: " · ", with: ", "))"
+    }
 
     /// The line under a habit's name: how often, then its anchor, then
     /// "log only" for a habit with no reminders, joined by " · ".
@@ -70,6 +81,30 @@ struct HabitCard: Equatable {
         let streakText = streak == 0 ? "No streak yet" : "\(streak)d streak"
         guard let percentage = stats.thirtyDayPercentage(for: habit) else { return streakText }
         return "\(streakText) · \(Int((percentage * 100).rounded()))%"
+    }
+
+    /// "Paused · back Monday" for a habit `pause` covers on `today`, a
+    /// `DayKey`. Nil for any other habit, and for a habit already checked off
+    /// today, because a check-off beats a pause.
+    static func pausedLine(
+        for habit: Habit,
+        pause: HabitPause?,
+        isDoneToday: Bool,
+        today: String,
+        calendar: Calendar = .current
+    ) -> String? {
+        guard let pause, !isDoneToday, pause.covers(habit.id, on: today) else { return nil }
+        return "Paused · back \(PauseSummary.returnPhrase(lastDay: pause.lastDay, today: today, calendar: calendar))"
+    }
+
+    /// The header's subtitle: "5 active · 2 freezes banked", or with habits
+    /// paused two lines, "3 active · 2 paused" and "2 freezes banked".
+    /// Active leaves the paused habits out.
+    static func headerSubtitle(for cards: [HabitCard], bankedFreezes: Int) -> String {
+        let paused = cards.filter { $0.pausedLine != nil }.count
+        let freezes = "\(bankedFreezes) \(bankedFreezes == 1 ? "freeze" : "freezes") banked"
+        guard paused > 0 else { return "\(cards.count) active · \(freezes)" }
+        return "\(cards.count - paused) active · \(paused) paused\n\(freezes)"
     }
 }
 
@@ -355,7 +390,7 @@ struct HabitsView: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text("Habits")
                     .font(.system(size: 28, weight: .bold))
-                Text("\(cards.count) active · \(bankedFreezes) \(bankedFreezes == 1 ? "freeze" : "freezes") banked")
+                Text(HabitCard.headerSubtitle(for: cards, bankedFreezes: bankedFreezes))
                     .font(.system(size: 13))
                     .foregroundStyle(AppColor.secondary)
             }
@@ -389,15 +424,24 @@ struct HabitsView: View {
             let stats = try store.habitStats(at: now)
             let doneToday = Set(try store.completions(on: today).compactMap { $0.habit?.id })
             let dueToday = Set(try store.todayStatus(at: now).habits.map(\.id))
+            let pause = try store.livePause(at: now)
             cards = try store.habits().map { habit in
-                HabitCard(
+                let isDoneToday = doneToday.contains(habit.id)
+                return HabitCard(
                     id: habit.id,
                     name: habit.name,
                     scheduleLine: HabitCard.scheduleLine(for: habit, calendar: store.calendar),
                     streakLine: HabitCard.streakLine(for: habit, stats: stats),
                     marks: stats.lastFourWeeks(for: habit),
                     isDueToday: dueToday.contains(habit.id),
-                    isDoneToday: doneToday.contains(habit.id)
+                    isDoneToday: isDoneToday,
+                    pausedLine: HabitCard.pausedLine(
+                        for: habit,
+                        pause: pause,
+                        isDoneToday: isDoneToday,
+                        today: today,
+                        calendar: store.calendar
+                    )
                 )
             }
             bankedFreezes = stats.bankedFreezes
@@ -482,8 +526,13 @@ private struct ShareSheet: UIViewControllerRepresentable {
 /// The colour of a missed heatmap cell.
 private let missedCell = Color(red: 0x2a / 255, green: 0x31 / 255, blue: 0x38 / 255)
 
+/// The fill of a paused card's circle, the row colour of the habit editor.
+private let pausedCircle = Color(red: 0x1f / 255, green: 0x24 / 255, blue: 0x29 / 255)
+
 /// One habit: name, schedule line and streak line, the four-week heatmap and
-/// today's check-off circle. Tapping anywhere but the circle opens the editor.
+/// today's check-off circle. Tapping anywhere but the circle opens the
+/// editor. A paused habit shows when it comes back in place of the streak, a
+/// dimmed heatmap, and a pause symbol in place of the circle.
 private struct HabitCardView: View {
     let card: HabitCard
     let open: () -> Void
@@ -491,33 +540,58 @@ private struct HabitCardView: View {
 
     var body: some View {
         HStack(spacing: 12) {
-            Button(action: open) {
-                HStack(spacing: 12) {
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text(card.name)
-                            .font(.system(size: 15, weight: .semibold))
-                        Text(card.scheduleLine)
-                            .font(.system(size: 12))
-                            .foregroundStyle(AppColor.secondary)
-                        Text(card.streakLine)
-                            .font(.system(size: 12, weight: .bold))
-                            .foregroundStyle(AppColor.accent)
-                    }
-                    .lineLimit(1)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    Heatmap(marks: card.marks)
-                        .accessibilityLabel("\(card.name), last 4 weeks")
-                }
-                .contentShape(Rectangle())
+            if let label = card.pausedAccessibilityLabel {
+                openButton
+                    .accessibilityLabel(label)
+                    .accessibilityValue("Last 4 weeks, \(Heatmap.summary(of: card.marks))")
+                PausedCircle()
+            } else {
+                openButton
+                CheckCircle(isDone: card.isDoneToday, isEnabled: card.isDueToday || card.isDoneToday, name: card.name, action: toggle)
             }
-            .buttonStyle(.plain)
-            .accessibilityHint("Opens the habit editor")
-            CheckCircle(isDone: card.isDoneToday, isEnabled: card.isDueToday || card.isDoneToday, name: card.name, action: toggle)
         }
         .padding(.leading, 14)
         .padding([.vertical, .trailing], 12)
         .frame(minHeight: 96)
         .background(AppColor.card, in: RoundedRectangle(cornerRadius: 18))
+    }
+
+    private var openButton: some View {
+        Button(action: open) {
+            HStack(spacing: 12) {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(card.name)
+                        .font(.system(size: 15, weight: .semibold))
+                    Text(card.scheduleLine)
+                        .font(.system(size: 12))
+                        .foregroundStyle(AppColor.secondary)
+                    if let pausedLine = card.pausedLine {
+                        HStack(spacing: 4) {
+                            Image(systemName: "pause.fill")
+                                .font(.system(size: 10, weight: .bold))
+                            Text(pausedLine)
+                                .font(.system(size: 12, weight: .bold))
+                                // "Paused · back Wednesday" is just wider than
+                                // the column on a 390-point screen.
+                                .minimumScaleFactor(0.8)
+                        }
+                        .foregroundStyle(AppColor.secondary)
+                    } else {
+                        Text(card.streakLine)
+                            .font(.system(size: 12, weight: .bold))
+                            .foregroundStyle(AppColor.accent)
+                    }
+                }
+                .lineLimit(1)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                Heatmap(marks: card.marks)
+                    .opacity(card.pausedLine == nil ? 1 : 0.55)
+                    .accessibilityLabel("\(card.name), last 4 weeks")
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityHint("Opens the habit editor")
     }
 }
 
@@ -539,7 +613,12 @@ private struct Heatmap: View {
         }
         .frame(width: 88)
         .accessibilityElement(children: .ignore)
-        .accessibilityValue("\(marks.filter { $0 == .done }.count) days done, \(marks.filter { $0 == .missed }.count) missed")
+        .accessibilityValue(Self.summary(of: marks))
+    }
+
+    /// "20 days done, 3 missed".
+    static func summary(of marks: [DayMark]) -> String {
+        "\(marks.filter { $0 == .done }.count) days done, \(marks.filter { $0 == .missed }.count) missed"
     }
 
     @ViewBuilder
@@ -584,6 +663,19 @@ private struct CheckCircle: View {
         .accessibilityLabel("Mark \(name) done")
         .accessibilityAddTraits(isDone ? .isSelected : [])
         .accessibilityHint(isEnabled ? "" : "Not due today")
+    }
+}
+
+/// The pause symbol a paused card shows where the check-off circle goes. It is
+/// not a button, and the card's label already says the habit is paused.
+private struct PausedCircle: View {
+    var body: some View {
+        Image(systemName: "pause.fill")
+            .font(.system(size: 16, weight: .bold))
+            .foregroundStyle(AppColor.secondary)
+            .frame(width: 44, height: 44)
+            .background(pausedCircle, in: Circle())
+            .accessibilityHidden(true)
     }
 }
 
