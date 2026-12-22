@@ -37,6 +37,7 @@ This brief covers the first phase only: the iOS app, its widget and its notifica
 - **Yesterday card.** The only past-day correction: a closed row at the top of the Today screen that opens to list what yesterday left open, with an "I did it" button for each. Only yesterday can be corrected, in the app and not the widget. As in `docs/mockups/yesterday-card.html`.
 - **Pause.** Started from the day menu that opens from the pill on the Today screen. A sheet chooses which habits, starting today or yesterday, for how long, and optionally why. As in `docs/mockups/pause-sheet.html`.
 - **Pause banner.** While a pause is live, a banner at the top of the Today screen names what is paused and when it returns, with buttons to add a day or end it. As in `docs/mockups/pause-banner.html`.
+- **Lock Screen widget.** The same widget in the three Lock Screen sizes. The wide one shows the next open habit with a check button that marks it done without opening the app; the circle shows how many are done; the line above the clock names the count and the next habit. As in `docs/mockups/widget-lock-screen.html`. Not built yet.
 - **Widget, paused face.** When nothing is due today because of a pause, the widget shows the day the habits come back and a button to end the pause. As in `docs/mockups/widget-paused.html`.
 
 ## Look and feel
