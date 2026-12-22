@@ -23,8 +23,9 @@
 #    Xcode uses Apple's cloud-managed distribution certificate and creates the
 #    App Store profiles, keeping the entitlements from step 2.
 #
-# Before uploading, the script checks that the signed app and widget carry the
-# App Group and a distribution signature, and stops if either is missing.
+# Before uploading, the script checks that the signed app and widget carry a
+# distribution signature, the App Group, and every entitlement their
+# entitlements files list, and stops if anything is missing.
 
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -138,8 +139,8 @@ fi
 echo "== Checking the signed build"
 unzip -q "$IPA" -d "$WORK/ipa"
 check_signed() {
-    local bundle="$1" name="$2"
-    local details entitlements
+    local bundle="$1" name="$2" source="$3"
+    local details entitlements key
     details="$(codesign -dvv "$bundle" 2>&1)"
     entitlements="$(codesign -d --entitlements - "$bundle" 2>/dev/null)"
     if ! grep -q "Authority=Apple Distribution" <<<"$details"; then
@@ -152,10 +153,21 @@ check_signed() {
         echo "$entitlements"
         exit 1
     fi
+    # Every entitlement the target's file asks for must have survived the
+    # export, so one that the profile dropped cannot ship unnoticed.
+    while IFS= read -r key; do
+        [ -n "$key" ] || continue
+        if ! grep -qF "$key" <<<"$entitlements"; then
+            echo "== Failed: $name is missing the $key entitlement from $source. It has:"
+            echo "$entitlements"
+            exit 1
+        fi
+        echo "   $name: $key present"
+    done < <(sed -n 's/.*<key>\(.*\)<\/key>.*/\1/p' "$source")
     echo "   $name: distribution signature and App Group present"
 }
-check_signed "$WORK/ipa/Payload/Anchor.app/PlugIns/AnchorWidgetExtension.appex" "the widget"
-check_signed "$WORK/ipa/Payload/Anchor.app" "the app"
+check_signed "$WORK/ipa/Payload/Anchor.app/PlugIns/AnchorWidgetExtension.appex" "the widget" "$WIDGET_ENTITLEMENTS"
+check_signed "$WORK/ipa/Payload/Anchor.app" "the app" "$APP_ENTITLEMENTS"
 
 if [ "${SKIP_UPLOAD:-}" = "1" ]; then
     echo "== Stopped before uploading (SKIP_UPLOAD=1). Build $BUILD_NUMBER is signed and checked."
