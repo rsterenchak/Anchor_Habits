@@ -27,6 +27,16 @@ nonisolated struct PlannedReminder: Equatable, Sendable {
         /// 1:00 PM on the live pause's last day, before its habits come
         /// back.
         case pauseEnding
+
+        /// Whether the reminder is marked Time Sensitive, so it breaks
+        /// through a Focus. The escalations are; the first prompts, the
+        /// second chance and a pause ending are not.
+        var isTimeSensitive: Bool {
+            switch self {
+            case .followUp, .lastCall, .snooze, .freeDaySweep: true
+            case .nudge, .secondChance, .freeDayNudge, .pauseEnding: false
+            }
+        }
     }
 
     /// Stable across plans: `<habit id>.<day>.<kind>`, with `free` in place

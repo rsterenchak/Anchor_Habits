@@ -28,6 +28,7 @@ Personal habit tracker for iPhone: a SwiftUI app plus a WidgetKit home-screen wi
 - iOS keeps only 64 pending local notifications per app. The plan stops at 60; do not raise it.
 - The widget's process can read and change the app's pending notifications. Robert checked this on the simulator on 2026-12-09: a check-off on the widget with the app stopped cancelled that habit's reminder. It has not been checked on a real iPhone.
 - Each widget intent awaits `ReminderScheduler.refreshAndWait(store:askPermission:)` with `askPermission: false` after it writes, before it returns. The widget never shows the permission prompt; only the app asks.
+- The follow-up, last call, snooze and free-day last check are marked Time Sensitive so they break through a Focus; the nudge, second chance, free-day nudge and pause ending are not. `PlannedReminder.Kind.isTimeSensitive` decides it. It depends on the app's Time Sensitive Notifications capability: without it iOS delivers them at the normal level. It has not been seen on a phone.
 - A notification's Done and Snooze buttons run in the app, launched in the background. Their handler awaits the refresh before it returns, because the system suspends the app once it does.
 
 ## Stored data
