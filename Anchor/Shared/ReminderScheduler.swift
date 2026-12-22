@@ -31,6 +31,10 @@ nonisolated struct ReminderRequest: Equatable, Sendable {
     /// snooze it is the kind of the reminder that was snoozed, whose anchor
     /// the snooze names.
     let kind: PlannedReminder.Kind?
+    /// Whether the notification goes out as Time Sensitive. Stored rather
+    /// than read from `kind`, which is nil for a free-day reminder and the
+    /// snoozed reminder's kind for a snooze.
+    let isTimeSensitive: Bool
 
     init(
         identifier: String,
@@ -41,7 +45,8 @@ nonisolated struct ReminderRequest: Equatable, Sendable {
         categoryIdentifier: String = "",
         habitID: UUID? = nil,
         day: String = "",
-        kind: PlannedReminder.Kind? = nil
+        kind: PlannedReminder.Kind? = nil,
+        isTimeSensitive: Bool = false
     ) {
         self.identifier = identifier
         self.title = title
@@ -52,6 +57,7 @@ nonisolated struct ReminderRequest: Equatable, Sendable {
         self.habitID = habitID
         self.day = day
         self.kind = kind
+        self.isTimeSensitive = isTimeSensitive
     }
 
     /// The userInfo keys.
@@ -76,7 +82,8 @@ nonisolated struct ReminderRequest: Equatable, Sendable {
         body: String,
         fireAt: DateComponents,
         categoryIdentifier: String,
-        userInfo: [AnyHashable: Any]
+        userInfo: [AnyHashable: Any],
+        isTimeSensitive: Bool = false
     ) {
         self.init(
             identifier: identifier,
@@ -87,8 +94,37 @@ nonisolated struct ReminderRequest: Equatable, Sendable {
             categoryIdentifier: categoryIdentifier,
             habitID: (userInfo[Self.habitIDKey] as? String).flatMap(UUID.init(uuidString:)),
             day: userInfo[Self.dayKey] as? String ?? "",
-            kind: (userInfo[Self.kindKey] as? String).flatMap(PlannedReminder.Kind.init(rawValue:))
+            kind: (userInfo[Self.kindKey] as? String).flatMap(PlannedReminder.Kind.init(rawValue:)),
+            isTimeSensitive: isTimeSensitive
         )
+    }
+
+    /// Reads a request back from a pending notification.
+    init(_ request: UNNotificationRequest) {
+        self.init(
+            identifier: request.identifier,
+            title: request.content.title,
+            subtitle: request.content.subtitle,
+            body: request.content.body,
+            fireAt: (request.trigger as? UNCalendarNotificationTrigger)?.dateComponents ?? DateComponents(),
+            categoryIdentifier: request.content.categoryIdentifier,
+            userInfo: request.content.userInfo,
+            isTimeSensitive: request.content.interruptionLevel == .timeSensitive
+        )
+    }
+
+    /// The notification to schedule for this request.
+    var notificationRequest: UNNotificationRequest {
+        let content = UNMutableNotificationContent()
+        content.title = title
+        content.subtitle = subtitle
+        content.body = body
+        content.sound = .default
+        content.categoryIdentifier = categoryIdentifier
+        content.userInfo = userInfo
+        content.interruptionLevel = isTimeSensitive ? .timeSensitive : .active
+        let trigger = UNCalendarNotificationTrigger(dateMatching: fireAt, repeats: false)
+        return UNNotificationRequest(identifier: identifier, content: content, trigger: trigger)
     }
 }
 
@@ -234,7 +270,8 @@ enum ReminderScheduler {
 
     /// Removes the pending identifiers the plan no longer contains and adds
     /// every planned request not already pending with the same time, text,
-    /// category and userInfo, counting the title, subtitle and body as text.
+    /// category, userInfo and Time Sensitive mark, counting the title,
+    /// subtitle and body as text.
     ///
     /// A pending request the plan does not contain stays when `keep` says so,
     /// which is how a pending snooze outlives the refreshes after it.
@@ -322,7 +359,8 @@ enum ReminderScheduler {
                     fireAt: fireAt,
                     categoryIdentifier: ReminderActions.pauseEndingCategoryIdentifier,
                     day: reminder.day,
-                    kind: .pauseEnding
+                    kind: .pauseEnding,
+                    isTimeSensitive: reminder.kind.isTimeSensitive
                 )
             }
             let habit = reminder.habitID.flatMap { habits[$0] }
@@ -344,7 +382,8 @@ enum ReminderScheduler {
                 categoryIdentifier: reminder.habitID == nil ? "" : ReminderActions.categoryIdentifier,
                 habitID: reminder.habitID,
                 day: reminder.habitID == nil ? "" : reminder.day,
-                kind: reminder.habitID == nil ? nil : reminder.kind
+                kind: reminder.habitID == nil ? nil : reminder.kind,
+                isTimeSensitive: reminder.kind.isTimeSensitive
             )
         }
     }
@@ -401,17 +440,7 @@ enum ReminderScheduler {
               let completions = try? store.liveCompletions(),
               let pauses = try? store.pauses(),
               let dayType = try? store.dayTypeLookup(workDays: WorkDays.current()) else { return }
-        let pending = await center.pendingNotificationRequests().map { request in
-            ReminderRequest(
-                identifier: request.identifier,
-                title: request.content.title,
-                subtitle: request.content.subtitle,
-                body: request.content.body,
-                fireAt: (request.trigger as? UNCalendarNotificationTrigger)?.dateComponents ?? DateComponents(),
-                categoryIdentifier: request.content.categoryIdentifier,
-                userInfo: request.content.userInfo
-            )
-        }
+        let pending = await center.pendingNotificationRequests().map { ReminderRequest($0) }
         let clock = store.dayClock
         let changes = changes(planned: planned, pending: pending) { request in
             ReminderActions.keepsSnooze(
@@ -430,16 +459,7 @@ enum ReminderScheduler {
 
     /// Schedules one request, replacing any pending under its identifier.
     static func add(_ request: ReminderRequest) async {
-        let content = UNMutableNotificationContent()
-        content.title = request.title
-        content.subtitle = request.subtitle
-        content.body = request.body
-        content.sound = .default
-        content.categoryIdentifier = request.categoryIdentifier
-        content.userInfo = request.userInfo
-        let trigger = UNCalendarNotificationTrigger(dateMatching: request.fireAt, repeats: false)
-        try? await UNUserNotificationCenter.current()
-            .add(UNNotificationRequest(identifier: request.identifier, content: content, trigger: trigger))
+        try? await UNUserNotificationCenter.current().add(request.notificationRequest)
     }
 
     /// Whether the user has turned notifications off for the app.
@@ -568,7 +588,7 @@ nonisolated enum ReminderActions {
 
     /// The snooze notification: worded like the other reminders with the
     /// label "Snoozed", naming the anchor of the reminder snoozed, and with
-    /// the same buttons.
+    /// the same buttons. Time Sensitive whatever kind was snoozed.
     static func snoozeRequest(
         habit: Habit,
         day: String,
@@ -591,7 +611,8 @@ nonisolated enum ReminderActions {
             categoryIdentifier: categoryIdentifier,
             habitID: habit.id,
             day: day,
-            kind: snoozedKind
+            kind: snoozedKind,
+            isTimeSensitive: PlannedReminder.Kind.snooze.isTimeSensitive
         )
     }
 

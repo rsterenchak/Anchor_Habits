@@ -327,6 +327,102 @@ struct ReminderSchedulerTests {
         #expect(changes.add.isEmpty)
     }
 
+    // MARK: Time Sensitive
+
+    @Test func onlyTheEscalationsAreTimeSensitive() {
+        let expected: [PlannedReminder.Kind: Bool] = [
+            .nudge: false,
+            .followUp: true,
+            .lastCall: true,
+            .secondChance: false,
+            .snooze: true,
+            .freeDayNudge: false,
+            .freeDaySweep: true,
+            .pauseEnding: false,
+        ]
+        for kind in PlannedReminder.Kind.allCases {
+            #expect(kind.isTimeSensitive == expected[kind], "\(kind)")
+        }
+    }
+
+    /// The Time Sensitive mark of each request for `owner` on a day, by the
+    /// kind at the end of its identifier.
+    func timeSensitivity(_ owner: String, on day: String, in requests: [ReminderRequest]) -> [String: Bool] {
+        let prefix = "\(owner).\(day)."
+        return Dictionary(uniqueKeysWithValues: requests
+            .filter { $0.identifier.hasPrefix(prefix) }
+            .map { (String($0.identifier.dropFirst(prefix.count)), $0.isTimeSensitive) })
+    }
+
+    @Test func aPersistentHabitsFollowUpAndLastCallAreTimeSensitive() throws {
+        let store = try makeStore()
+        let habit = try persistentHabit(in: store, doneDays: [])
+        let requests = try ReminderScheduler.requests(store: store, now: date(10, 6), workDays: workDays)
+        #expect(timeSensitivity(habit.id.uuidString, on: "2026-12-10", in: requests)
+            == ["nudge": false, "followUp": true, "lastCall": true])
+    }
+
+    @Test func aGentleHabitsNudgeIsNotTimeSensitive() throws {
+        let store = try makeStore()
+        let fiber = try store.createHabit(name: "Fiber", reminderMinutes: 7 * 60, reminderLevel: .gentle, now: date(1))
+        let requests = try ReminderScheduler.requests(store: store, now: date(10, 6), workDays: workDays)
+        #expect(timeSensitivity(fiber.id.uuidString, on: "2026-12-10", in: requests) == ["nudge": false])
+    }
+
+    @Test func onlyTheFreeDaysLastCheckIsTimeSensitive() throws {
+        let store = try makeStore()
+        _ = try store.createHabit(name: "Fiber", now: date(1))
+        let requests = try ReminderScheduler.requests(store: store, now: date(10, 6), workDays: workDays)
+        #expect(timeSensitivity("free", on: "2026-12-12", in: requests)
+            == ["freeDayNudge": false, "freeDaySweep": true])
+    }
+
+    @Test func aSnoozeIsTimeSensitiveWhateverWasSnoozed() throws {
+        let store = try makeStore()
+        let fiber = try store.createHabit(name: "Fiber", reminderMinutes: 7 * 60, now: date(1))
+        for kind in [PlannedReminder.Kind.nudge, .secondChance, .followUp, nil] {
+            let snooze = ReminderActions.snoozeRequest(habit: fiber, day: "2026-12-10", snoozedKind: kind, at: date(10, 7, 30), calendar: calendar)
+            #expect(snooze.isTimeSensitive)
+            #expect(snooze.kind == kind)
+        }
+    }
+
+    @Test func theInterruptionLevelFollowsTheRequestAndIsReadBack() throws {
+        let store = try makeStore()
+        _ = try persistentHabit(in: store, doneDays: [])
+        let planned = try ReminderScheduler.requests(store: store, now: date(10, 6), workDays: workDays)
+        #expect(Set(planned.map(\.isTimeSensitive)) == [true, false])
+        for request in planned {
+            #expect(request.notificationRequest.content.interruptionLevel == (request.isTimeSensitive ? .timeSensitive : .active))
+        }
+
+        let pending = planned.map { ReminderRequest($0.notificationRequest) }
+        #expect(pending == planned)
+        #expect(ReminderScheduler.changes(planned: planned, pending: pending) == ReminderChanges(remove: [], add: []))
+    }
+
+    @Test func aPendingRequestAtTheOldLevelIsReplacedOnce() throws {
+        let store = try makeStore()
+        _ = try persistentHabit(in: store, doneDays: [])
+        let planned = try ReminderScheduler.requests(store: store, now: date(10, 6), workDays: workDays)
+
+        // What an earlier build left pending: the same requests, with the
+        // interruption level never set.
+        let old = try planned.map { request in
+            let scheduled = request.notificationRequest
+            let content = try #require(scheduled.content.mutableCopy() as? UNMutableNotificationContent)
+            content.interruptionLevel = UNMutableNotificationContent().interruptionLevel
+            return ReminderRequest(UNNotificationRequest(identifier: scheduled.identifier, content: content, trigger: scheduled.trigger))
+        }
+        let changes = ReminderScheduler.changes(planned: planned, pending: old)
+        #expect(changes.remove.isEmpty)
+        #expect(changes.add == planned.filter(\.isTimeSensitive))
+
+        let replaced = old.filter { !$0.identifier.hasSuffix(".followUp") && !$0.identifier.hasSuffix(".lastCall") && !$0.identifier.hasSuffix(".freeDaySweep") }
+            + changes.add.map { ReminderRequest($0.notificationRequest) }
+        #expect(ReminderScheduler.changes(planned: planned, pending: replaced) == ReminderChanges(remove: [], add: []))
+    }
+
     // MARK: Permission
 
     @Test func onlyAnAuthorizedStatusSchedules() {
