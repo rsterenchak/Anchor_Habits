@@ -10,6 +10,8 @@
 //  The medium size adds the undo chip and the Routine | Free day switch. When nothing
 //  is due and a pause covers today, both sizes show the paused face instead.
 //
+//  The three Lock Screen sizes (accessory families) are drawn from `LockFace`.
+//
 
 import WidgetKit
 import SwiftUI
@@ -523,6 +525,144 @@ private struct PausedFace: View {
     }
 }
 
+// MARK: Lock Screen
+
+// The faces from docs/mockups/widget-lock-screen.html. The Lock Screen draws
+// widgets in one color, so these use the primary and secondary styles and the
+// system's accessory background, never `Palette`.
+
+/// A `LockFace.Mark` as a symbol.
+private struct LockMark: View {
+    let mark: LockFace.Mark
+    let size: CGFloat
+
+    var body: some View {
+        Image(systemName: symbol)
+            .font(.system(size: size, weight: .heavy))
+            .foregroundStyle(mark == .dash ? .secondary : .primary)
+    }
+
+    private var symbol: String {
+        switch mark {
+        case .check: "checkmark"
+        case .dash: "minus"
+        case .pause: "pause"
+        case .warning: "exclamationmark"
+        }
+    }
+}
+
+/// A mark in a filled circle, 46 points across.
+private struct LockDisc: View {
+    let mark: LockFace.Mark
+
+    var body: some View {
+        ZStack {
+            AccessoryWidgetBackground()
+            LockMark(mark: mark, size: 19)
+        }
+        .frame(width: 46, height: 46)
+        .clipShape(Circle())
+    }
+}
+
+private struct LockWideFace: View {
+    let face: LockFace.Wide
+
+    var body: some View {
+        switch face {
+        case .next(let habitID, let name, let detail):
+            HStack(spacing: 8) {
+                text(title: name, detail: detail)
+                Button(intent: CheckOffIntent(habitID: habitID)) {
+                    LockDisc(mark: .check)
+                        .contentShape(Circle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Mark \(name) done")
+            }
+            .frame(maxHeight: .infinity)
+        case .message(let mark, let title, let detail):
+            HStack(spacing: 10) {
+                LockDisc(mark: mark)
+                    .accessibilityHidden(true)
+                text(title: title, detail: detail)
+            }
+            .frame(maxHeight: .infinity)
+        }
+    }
+
+    private func text(title: String, detail: String?) -> some View {
+        VStack(alignment: .leading, spacing: 3) {
+            Text(title)
+                .font(.system(size: 15, weight: .bold))
+                .foregroundStyle(.primary)
+                .lineLimit(2)
+                .minimumScaleFactor(0.8)
+            if let detail {
+                Text(detail)
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+private struct LockCircleFace: View {
+    let face: LockFace
+
+    private static let ringWidth: CGFloat = 5
+    /// From the circle's edge to the middle of the ring.
+    private static let ringInset: CGFloat = 6
+
+    var body: some View {
+        ZStack {
+            AccessoryWidgetBackground()
+                .clipShape(Circle())
+            if let share = face.dial.ringShare {
+                Circle()
+                    .inset(by: Self.ringInset)
+                    .stroke(.secondary.opacity(0.4), lineWidth: Self.ringWidth)
+                Circle()
+                    .inset(by: Self.ringInset)
+                    .trim(from: 0, to: share)
+                    .stroke(.primary, style: StrokeStyle(lineWidth: Self.ringWidth, lineCap: .round))
+                    .rotationEffect(.degrees(-90))
+            }
+            switch face.dial {
+            case .progress(let done, let total):
+                VStack(spacing: 0) {
+                    Text("\(done)")
+                        .font(.system(size: 20, weight: .bold))
+                        .foregroundStyle(.primary)
+                    Text("of \(total)")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(.secondary)
+                }
+                .lineLimit(1)
+                .minimumScaleFactor(0.7)
+                .padding(Self.ringInset + Self.ringWidth)
+            case .mark(let mark):
+                LockMark(mark: mark, size: 22)
+            }
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(face.dialLabel)
+    }
+}
+
+private extension WidgetFamily {
+    var isLockScreen: Bool {
+        switch self {
+        case .accessoryRectangular, .accessoryCircular, .accessoryInline: true
+        default: false
+        }
+    }
+}
+
 // MARK: Entry view
 
 struct AnchorWidgetEntryView: View {
@@ -530,6 +670,42 @@ struct AnchorWidgetEntryView: View {
     var entry: Provider.Entry
 
     var body: some View {
+        Group {
+            if family.isLockScreen {
+                lockScreenFace
+            } else {
+                homeScreenFace
+                    .padding(14)
+            }
+        }
+        // Swap to the new entry without animating. With the default
+        // animation, the simulator kept drawing the old text over the new
+        // buttons after a tap.
+        .contentTransition(.identity)
+        .transaction { $0.animation = nil }
+        // iOS 17 requires a container background in every family, so the Lock
+        // Screen sizes declare an empty one.
+        .containerBackground(for: .widget) {
+            if !family.isLockScreen {
+                Palette.card
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var lockScreenFace: some View {
+        let face = LockFace(status: entry.status, today: entry.clock.dayKey(for: entry.date))
+        switch family {
+        case .accessoryCircular:
+            LockCircleFace(face: face)
+        case .accessoryInline:
+            Text(face.line)
+        default:
+            LockWideFace(face: face.wide)
+        }
+    }
+
+    private var homeScreenFace: some View {
         Group {
             if let status = entry.status, status.showsPausedFace, let pause = status.pause {
                 PausedFace(pause: pause, today: entry.clock.dayKey(for: entry.date), isSmall: family == .systemSmall)
@@ -551,12 +727,6 @@ struct AnchorWidgetEntryView: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
-        .padding(14)
-        // Swap to the new entry without animating. With the default
-        // animation, the simulator kept drawing the old text over the new
-        // buttons after a tap.
-        .contentTransition(.identity)
-        .transaction { $0.animation = nil }
     }
 }
 
@@ -566,11 +736,13 @@ struct AnchorWidget: Widget {
     var body: some WidgetConfiguration {
         StaticConfiguration(kind: kind, provider: Provider()) { entry in
             AnchorWidgetEntryView(entry: entry)
-                .containerBackground(Palette.card, for: .widget)
         }
         .configurationDisplayName("Anchor")
         .description("Check off today's habits.")
-        .supportedFamilies([.systemSmall, .systemMedium])
+        .supportedFamilies([
+            .systemSmall, .systemMedium,
+            .accessoryRectangular, .accessoryCircular, .accessoryInline,
+        ])
         // The faces set their own 14-point padding, as the mockup does, so
         // the free-day grid fits the shorter medium widgets.
         .contentMarginsDisabled()
@@ -615,6 +787,20 @@ private extension TodayStatus {
 
     static let sampleRoutine = sample(.routine)
     static let sampleFree = sample(.free)
+    static let sampleAllDone: TodayStatus = {
+        let habits = sampleRoutine.habits.map {
+            TodayHabit(
+                id: $0.id,
+                name: $0.name,
+                anchorName: $0.anchorName,
+                isDone: true,
+                week: $0.week,
+                streak: $0.streak,
+                thirtyDayPercentage: $0.thirtyDayPercentage
+            )
+        }
+        return TodayStatus(dayType: .routine, habits: habits, undoName: "Workout")
+    }()
     /// The paused mockup: every habit paused for being sick.
     static let samplePaused = TodayStatus(
         dayType: .routine,
@@ -645,4 +831,37 @@ private extension TodayStatus {
     StatusEntry(date: .now, status: .sampleRoutine)
     StatusEntry(date: .now, status: .sampleFree)
     StatusEntry(date: .now, status: .samplePaused)
+}
+
+#Preview("Lock Screen wide", as: .accessoryRectangular) {
+    AnchorWidget()
+} timeline: {
+    StatusEntry(date: .now, status: .sampleRoutine)
+    StatusEntry(date: .now, status: .sampleFree)
+    StatusEntry(date: .now, status: .sampleAllDone)
+    StatusEntry(date: .now, status: TodayStatus(dayType: .routine, habits: [], undoName: nil))
+    StatusEntry(date: .now, status: .samplePaused)
+    StatusEntry(date: .now, status: nil)
+}
+
+#Preview("Lock Screen circle", as: .accessoryCircular) {
+    AnchorWidget()
+} timeline: {
+    StatusEntry(date: .now, status: .sampleRoutine)
+    StatusEntry(date: .now, status: .sampleFree)
+    StatusEntry(date: .now, status: .sampleAllDone)
+    StatusEntry(date: .now, status: TodayStatus(dayType: .routine, habits: [], undoName: nil))
+    StatusEntry(date: .now, status: .samplePaused)
+    StatusEntry(date: .now, status: nil)
+}
+
+#Preview("Lock Screen line", as: .accessoryInline) {
+    AnchorWidget()
+} timeline: {
+    StatusEntry(date: .now, status: .sampleRoutine)
+    StatusEntry(date: .now, status: .sampleFree)
+    StatusEntry(date: .now, status: .sampleAllDone)
+    StatusEntry(date: .now, status: TodayStatus(dayType: .routine, habits: [], undoName: nil))
+    StatusEntry(date: .now, status: .samplePaused)
+    StatusEntry(date: .now, status: nil)
 }
