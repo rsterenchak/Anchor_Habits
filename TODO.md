@@ -277,7 +277,7 @@
   - File: `Anchor/Shared/OwnerID.swift`
   <!-- id: e8896226-da06-43e4-8beb-c16c54bce912 -->
 
-- [ ] **[MEDIUM]** Skip the UI test bundle in scripts/xcode-test.sh while it has no tests
+- [x] **[MEDIUM]** Skip the UI test bundle in scripts/xcode-test.sh while it has no tests — Completed: 2026-12-23
   - Type: feature
   - Description: `Anchor/AnchorUITests/AnchorUITests.swift` holds only the empty setUp and tearDown that Xcode generated, yet every pass of `scripts/xcode-test.sh` installs and launches the `AnchorUITests` runner app to execute 0 tests. In the Test run on commit 6d2b5fa (Dec 23) that took about 70 seconds, and a Claude run makes up to three passes. Make the script pass `-skip-testing:AnchorUITests` to its `xcodebuild test` call whenever no file under `Anchor/AnchorUITests/` declares a test (no `func test` and no `@Test`), and print one `==` line saying the UI tests were skipped because the target has none, so adding the first UI test turns them back on with no further change. Keep building both schemes and running every `AnchorTests` test exactly as now, and keep the script working on the bash 3.2 that macOS ships (an empty array expanded under `set -u` fails there). Update the lines in `CLAUDE.md` that say what the script runs. Do not add, remove or edit any test, and do not change the Xcode scheme or project file. There is no unit test for the script; this run's own passes are the check, and the PR body must quote the skip line and the passing `AnchorTests` count from the log.
   - File: `scripts/xcode-test.sh`, `CLAUDE.md`
