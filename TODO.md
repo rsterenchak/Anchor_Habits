@@ -271,7 +271,7 @@
   - File: `Anchor/Shared/ReminderScheduler.swift`, `Anchor/Shared/ReminderPlan.swift`, `Anchor/AnchorTests/ReminderSchedulerTests.swift`, `CLAUDE.md`
   <!-- id: 5d635a60-8bb6-4089-835d-e2a7f1d91941 -->
 
-- [ ] **[LOW]** Document the standard-defaults fallback in OwnerID.current
+- [x] **[LOW]** Document the standard-defaults fallback in OwnerID.current — Completed: 2026-12-23
   - Type: feature
   - Description: `OwnerID.current(defaults:)` in `Anchor/Shared/OwnerID.swift` has no doc comment, and its first line (`let defaults = defaults ?? .standard`) silently falls back to standard UserDefaults when the App Group suite cannot be opened. Add a `///` doc comment directly above `static func current` saying that it returns the stored ID, creates and stores one on first call, and falls back to `UserDefaults.standard` when the App Group suite is unavailable, in which case the app and the widget would not share the ID. Comment only: change no code, add no test, and leave the type's existing doc comment as it is. No changelog entry, since nothing user-visible changes.
   - File: `Anchor/Shared/OwnerID.swift`
