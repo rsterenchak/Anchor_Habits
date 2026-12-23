@@ -1,7 +1,8 @@
 #!/bin/bash
 #
 # Builds the Anchor and AnchorWidgetExtension schemes and runs the Anchor test
-# plan on an iPhone simulator. Exits non-zero if any step fails.
+# plan on an iPhone simulator. Exits non-zero if any step fails. The UI test
+# target is skipped for as long as it declares no test.
 #
 # This is what CI and the Claude run pipeline call. It needs a Mac with Xcode
 # and at least one iPhone simulator installed. It needs no certificate,
@@ -83,12 +84,24 @@ build() {
 build Anchor
 build AnchorWidgetExtension
 
+test_options=(-parallel-testing-enabled NO)
+
+# With no UI test to run, xcodebuild still installs and launches the UI test
+# runner app, which takes about a minute. grep exits 1 only when it read every
+# file and found no test; on any other status the UI tests stay in the run.
+ui_tests_status=0
+grep -rqE 'func[[:space:]]+test|@Test' Anchor/AnchorUITests || ui_tests_status=$?
+if [ "$ui_tests_status" -eq 1 ]; then
+    echo "== Skipping the UI tests: AnchorUITests declares no test"
+    test_options+=(-skip-testing:AnchorUITests)
+fi
+
 echo "== Testing scheme Anchor"
 xcodebuild test \
     -project "$PROJECT" \
     -scheme Anchor \
     -destination "$destination" \
-    -parallel-testing-enabled NO \
+    "${test_options[@]}" \
     "${SIGNING[@]}"
 
 echo "== Passed: both schemes built and the Anchor test plan passed in $((SECONDS - started))s"
