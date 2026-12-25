@@ -13,8 +13,10 @@
 //  sheet with it. The "Backup folder" row under that picks a folder the app
 //  writes a backup to each day (BackupFolder), and the "Restore from
 //  backup" row under that previews an export file and restores it on
-//  confirmation (RestoreRow). When notifications are turned off, a
-//  "Reminders are off" row under them opens the app's notification settings.
+//  confirmation (RestoreRow). The "Account" row under that opens
+//  AccountSheet, and is absent when the app has no account server. When
+//  notifications are turned off, a "Reminders are off" row under them opens
+//  the app's notification settings.
 //
 
 import SwiftUI
@@ -112,6 +114,8 @@ struct HabitsView: View {
     let store: AnchorStore
     /// Today's `DayKey`, so the screen reads again when the day changes.
     let day: String
+    /// Behind the "Account" row. `ContentView` holds it and shows its sheet.
+    let account: AccountModel
     /// Reopens the store, as a return to the foreground does, after the
     /// day-start time is saved.
     var reloadStore: () -> Void = {}
@@ -167,6 +171,9 @@ struct HabitsView: View {
                     exportRow
                     backupRow
                     RestoreRow(store: store, onRestore: load, reloadStore: reloadStore)
+                    if account.isAvailable {
+                        AccountRow(account: account)
+                    }
                     if remindersOff {
                         remindersOffRow
                     }
@@ -178,6 +185,8 @@ struct HabitsView: View {
         .background(AppColor.background)
         .foregroundStyle(AppColor.text)
         .task(id: day) { load() }
+        // A return to the foreground rebuilds this screen, so this reads again.
+        .task { await account.refresh() }
         // Returning from Settings rebuilds this screen, so this reads again.
         .task { remindersOff = await ReminderScheduler.isDenied() }
         .onReceive(NotificationCenter.default.publisher(for: ReminderScheduler.authorizationDidChange)) { _ in
@@ -682,6 +691,6 @@ private struct PausedCircle: View {
 #Preview {
     let store = AnchorStore(container: try! AnchorPersistence.makeContainer(inMemory: true))
     try! store.addSampleHabits()
-    return HabitsView(store: store, day: store.dayKey(for: .now))
+    return HabitsView(store: store, day: store.dayKey(for: .now), account: .preview())
         .preferredColorScheme(.dark)
 }

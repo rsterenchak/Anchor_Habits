@@ -24,9 +24,13 @@ struct ContentView: View {
     @State private var today = DayClock.current().dayKey(for: .now)
     @State private var hasLeftForeground = false
     @State private var reloadError: String?
+    /// Held here, with its sheet, because the tabs are rebuilt each time the
+    /// app returns to the foreground, as it does from reading the code in Mail.
+    @State private var account: AccountModel
 
-    init(store: AnchorStore) {
+    init(store: AnchorStore, account: AccountModel? = nil) {
         _store = State(initialValue: store)
+        _account = State(initialValue: account ?? AccountModel(client: .shared))
     }
 
     var body: some View {
@@ -52,7 +56,7 @@ struct ContentView: View {
                     .tag(AppTab.stats)
                     .toolbarBackground(AppColor.background, for: .tabBar)
                     .toolbarBackground(.visible, for: .tabBar)
-                HabitsView(store: store, day: today, reloadStore: reloadFromDisk)
+                HabitsView(store: store, day: today, account: account, reloadStore: reloadFromDisk)
                     .id(ObjectIdentifier(store))
                     .tabItem { Label("Habits", systemImage: "list.bullet") }
                     .tag(AppTab.habits)
@@ -64,6 +68,9 @@ struct ContentView: View {
         .background(AppColor.background)
         // The app is dark graphite whatever the system setting.
         .preferredColorScheme(.dark)
+        .sheet(isPresented: $account.isSheetShown) {
+            AccountSheet(account: account)
+        }
         .task {
             ReminderScheduler.refresh(store: store)
             await BackupFolder.backUpIfDue(store: store)
@@ -120,5 +127,5 @@ struct ContentView: View {
 
 #Preview {
     let store = AnchorStore(container: try! AnchorPersistence.makeContainer(inMemory: true))
-    ContentView(store: store)
+    ContentView(store: store, account: .preview())
 }

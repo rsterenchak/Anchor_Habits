@@ -1,0 +1,65 @@
+<!doctype html>
+<!--
+Surface: Account row on the Habits screen, and the sheet it opens. Sign-in with a code sent by email; there is no password.
+
+The row sits under "Restore from backup", styled like "Work days". Its value is "Off" when signed out, "On" when signed
+in, and "Sign in again" when the server ended the session. With no account server configured there is no row.
+
+State 1, signed out. "Send code" works once the text has an @ with something on both sides. The field uses the email
+keyboard, with no autocapitalization and no autocorrection. "Sign in again" opens this state too.
+State 2, code sent. The number field is marked as a one-time code. "Sign in" works at 6 or more digits. "Send a new code"
+works again 60 seconds after the last send, which is how often the server allows one; it is drawn waiting. "Use a different
+email" goes back to state 1.
+State 3, signed in. "Sign out" asks first: "Sign out? Your habits stay on this phone."
+
+"Close" closes the sheet and forgets nothing: after a code is sent it reopens on state 2. The sheet also stays open while
+the app is in the background, so the code can be read in Mail.
+
+A failure shows in plain words under the field:
+a code the server refuses: "That code is wrong or has expired."
+an email with no account: "No account for that email."
+too many requests: "Too many tries. Wait a minute and try again."
+no connection: "No connection. Try again when you are online."
+anything else: "Could not reach the account server."
+
+Rules.
+Signing in never creates an account. Signing out signs out this phone only.
+Signing in or out changes no habit, no history, and nothing on the widget or in the reminders.
+The email and the code are sample values.
+-->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Anchor account sheet</title>
+<style>button{font:inherit;cursor:pointer}</style>
+</head>
+<body style="margin:0;background:#0f1215;color:#f2f4f5;font-family:-apple-system,'SF Pro Text',system-ui,'Inter',sans-serif">
+<div style="width:390px;margin:0 auto;box-sizing:border-box;padding:24px 0;display:flex;flex-direction:column;gap:10px">
+<span style="margin:14px 20px 0;font-size:11px;font-weight:700;color:#a3abb3;letter-spacing:0.06em;text-transform:uppercase">The row, on the Habits screen</span>
+<div style="padding: 0 20px"><button style="width: 100%; height: 52px; display: flex; align-items: center; gap: 8px; padding: 0 14px; border: 0; border-radius: 18px; background: #15181c; color: #f2f4f5; text-align: left"><span style="flex: 1; font-size: 15px; font-weight: 600">Account</span><span style="font-size: 15px; color: #a3abb3">Off</span><svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true" style="flex: none; fill: none; stroke: #a3abb3; stroke-width: 3; stroke-linecap: round; stroke-linejoin: round"><path d="M9 5l7 7-7 7"></path></svg></button></div>
+<span style="margin:14px 20px 0;font-size:11px;font-weight:700;color:#a3abb3;letter-spacing:0.06em;text-transform:uppercase">State 1 · signed out</span>
+<div style="box-sizing: border-box; padding: 16px 20px 24px; border-radius: 22px 22px 0 0; background: #0f1215; border: 1px solid #252b31; border-bottom: 0; display: flex; flex-direction: column; gap: 16px">
+<div style="position: relative; height: 44px; display: flex; align-items: center; justify-content: center"><button style="position: absolute; left: 0; height: 44px; padding: 0; border: 0; background: transparent; color: #a3abb3; font-size: 15px; font-weight: 600">Close</button><span style="font-size: 16px; font-weight: 700">Account</span></div>
+<span style="font-size: 13px; color: #a3abb3; line-height: 1.4">Sign in with a code sent to your email.</span>
+<input aria-label="Email" value="robert@example.com" type="email" style="box-sizing: border-box; width: 100%; height: 44px; padding: 0 12px; border: 1px solid #4a525b; border-radius: 10px; background: #15181c; color: #f2f4f5; font: inherit; font-size: 16px; font-weight: 600">
+<button style="height: 52px; border: 0; border-radius: 16px; background: #4ade80; color: #0f1215; font-size: 16px; font-weight: 700">Send code</button>
+</div>
+<span style="margin:14px 20px 0;font-size:11px;font-weight:700;color:#a3abb3;letter-spacing:0.06em;text-transform:uppercase">State 2 · code sent, after a wrong code</span>
+<div style="box-sizing: border-box; padding: 16px 20px 24px; border-radius: 22px 22px 0 0; background: #0f1215; border: 1px solid #252b31; border-bottom: 0; display: flex; flex-direction: column; gap: 16px">
+<div style="position: relative; height: 44px; display: flex; align-items: center; justify-content: center"><button style="position: absolute; left: 0; height: 44px; padding: 0; border: 0; background: transparent; color: #a3abb3; font-size: 15px; font-weight: 600">Close</button><span style="font-size: 16px; font-weight: 700">Account</span></div>
+<span style="font-size: 13px; color: #a3abb3; line-height: 1.4">Enter the code sent to robert@example.com</span>
+<input aria-label="Code" value="123456" inputmode="numeric" autocomplete="one-time-code" style="box-sizing: border-box; width: 100%; height: 44px; padding: 0 12px; border: 1px solid #4a525b; border-radius: 10px; background: #15181c; color: #f2f4f5; font: inherit; font-size: 16px; font-weight: 600">
+<span style="font-size: 13px; color: #a3abb3; line-height: 1.4">That code is wrong or has expired.</span>
+<button style="height: 52px; border: 0; border-radius: 16px; background: #4ade80; color: #0f1215; font-size: 16px; font-weight: 700">Sign in</button>
+<div style="display: flex; flex-direction: column"><button disabled style="height: 44px; border: 0; background: transparent; color: #f2f4f5; font-size: 15px; font-weight: 600; opacity: 0.4">Send a new code</button><button style="height: 44px; border: 0; background: transparent; color: #f2f4f5; font-size: 15px; font-weight: 600">Use a different email</button></div>
+</div>
+<span style="margin:14px 20px 0;font-size:11px;font-weight:700;color:#a3abb3;letter-spacing:0.06em;text-transform:uppercase">State 3 · signed in</span>
+<div style="box-sizing: border-box; padding: 16px 20px 24px; border-radius: 22px 22px 0 0; background: #0f1215; border: 1px solid #252b31; border-bottom: 0; display: flex; flex-direction: column; gap: 16px">
+<div style="position: relative; height: 44px; display: flex; align-items: center; justify-content: center"><button style="position: absolute; left: 0; height: 44px; padding: 0; border: 0; background: transparent; color: #a3abb3; font-size: 15px; font-weight: 600">Close</button><span style="font-size: 16px; font-weight: 700">Account</span></div>
+<div style="display: flex; flex-direction: column; gap: 2px"><span style="font-size: 13px; color: #a3abb3">Signed in as</span><span style="font-size: 16px; font-weight: 600">robert@example.com</span></div>
+<button style="height: 52px; border: 1px solid #4a525b; border-radius: 16px; background: transparent; color: #f2f4f5; font-size: 16px; font-weight: 700">Sign out</button>
+</div>
+</div>
+</body>
+</html>
