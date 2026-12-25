@@ -11,7 +11,6 @@ import Testing
 private let config = SupabaseConfig(url: "https://sync.test", publishableKey: "test-key")
 private let userID = UUID(uuidString: "AAAAAAAA-0000-0000-0000-000000000001")!
 private let otherUserID = UUID(uuidString: "AAAAAAAA-0000-0000-0000-000000000002")!
-private let uploadTables = ["anchors", "habits", "completions", "day_overrides", "pauses", "settings"]
 private let readTables = ["completions", "habits", "anchors", "day_overrides", "pauses", "settings"]
 
 private let calendar: Calendar = {
@@ -48,7 +47,7 @@ private func serverRows<Row: SyncRow>(_ rows: [Row]) throws -> [String] {
     }
 }
 
-private func serverValue(_ value: Any) -> Any {
+func serverValue(_ value: Any) -> Any {
     if let texts = value as? [String] { return texts.map { serverValue($0) } }
     guard let text = value as? String else { return value }
     if UUID(uuidString: text) != nil { return text.lowercased() }
@@ -67,16 +66,19 @@ private actor StubServer: AuthTransport {
     private var readStatuses: [Int]
     private let isOffline: Bool
     private(set) var requests: [URLRequest] = []
-    /// While set, a read waits here until `release()`.
-    private var isHolding: Bool
+    /// While set, a read of this table, or of any when it is empty, waits
+    /// here until `release()`.
+    private var holdsAt: String?
     private var held: [CheckedContinuation<Void, Never>] = []
     private var arrivals: [CheckedContinuation<Void, Never>] = []
+    private var isWaiting = false
 
-    init(_ tables: [String: [String]] = [:], readStatuses: [Int] = [], isOffline: Bool = false, isHolding: Bool = false) {
+    init(_ tables: [String: [String]] = [:], readStatuses: [Int] = [], isOffline: Bool = false, isHolding: Bool = false,
+         holdsAt: String? = nil) {
         self.tables = tables
         self.readStatuses = readStatuses
         self.isOffline = isOffline
-        self.isHolding = isHolding
+        self.holdsAt = isHolding ? "" : holdsAt
     }
 
     /// The reads so far, without the uploads and the token renewals.
@@ -89,9 +91,10 @@ private actor StubServer: AuthTransport {
             return (Data(#"{"access_token":"access-2","expires_in":3600,"refresh_token":"refresh-2"}"#.utf8), 200)
         }
         guard request.httpMethod == "GET" else { return (Data(), 201) }
-        arrivals.forEach { $0.resume() }
-        arrivals = []
-        if isHolding {
+        if let holdsAt, holdsAt.isEmpty || holdsAt == request.table {
+            isWaiting = true
+            arrivals.forEach { $0.resume() }
+            arrivals = []
             await withCheckedContinuation { held.append($0) }
         }
         let status = readStatuses.isEmpty ? 200 : readStatuses.removeFirst()
@@ -100,13 +103,14 @@ private actor StubServer: AuthTransport {
         return (Data("[\(page.joined(separator: ","))]".utf8), 200)
     }
 
+    /// Returns once a read waits.
     func waitForFirstRead() async {
-        guard reads.isEmpty else { return }
+        guard !isWaiting else { return }
         await withCheckedContinuation { arrivals.append($0) }
     }
 
     func release() {
-        isHolding = false
+        holdsAt = nil
         held.forEach { $0.resume() }
         held = []
     }
@@ -123,7 +127,7 @@ private extension URLRequest {
 
 private extension StubServer {
     /// A server that has everything in `export`.
-    init(holding export: DataExport, isHolding: Bool = false) throws {
+    init(holding export: DataExport, holdsAt: String? = nil) throws {
         self.init([
             "anchors": try serverRows(export.anchors.map { SyncAnchorRow($0, accountID: userID) }),
             "habits": try serverRows(export.habits.map { SyncHabitRow($0, accountID: userID) }),
@@ -131,7 +135,7 @@ private extension StubServer {
             "day_overrides": try serverRows(export.dayOverrides.map { SyncDayOverrideRow($0, accountID: userID) }),
             "pauses": try serverRows(export.pauses.map { SyncPauseRow($0, accountID: userID) }),
             "settings": try serverRows([SyncSettingsRow(export, accountID: userID, updatedAt: syncTime)]),
-        ], isHolding: isHolding)
+        ], holdsAt: holdsAt)
     }
 }
 
@@ -160,7 +164,10 @@ private final class Phone {
             config: config, transport: server, store: InMemorySessionStore(session.map { StoredAccount(session: $0) }),
             now: { syncTime }, onSignOut: { state.clear() }
         )
-        uploader = SyncUploader(client: client, config: config, transport: server, state: state, now: { syncTime })
+        uploader = SyncUploader(
+            client: client, config: config, transport: server, state: state, settings: defaults,
+            didApply: { _ in }, now: { syncTime }
+        )
     }
 
     deinit {
@@ -305,14 +312,15 @@ struct SyncDownloadTests {
     @Test func everyTableIsReadChildrenFirst() async throws {
         let store = try filledStore()
         let server = try StubServer(holding: try store.dataExport(at: syncTime))
-        _ = await (try Phone(server)).uploader.uploadAndCheck(from: store)
+        _ = await (try Phone(server)).uploader.syncNow(from: store)
 
-        #expect(await server.requests.map(\.table) == uploadTables + readTables)
+        // Nothing read is sent back.
+        #expect(await server.requests.map(\.table) == readTables)
         let reads = await server.reads
         #expect(reads.map { $0.url?.absoluteString } == readTables.map {
             // The settings table has no id column.
             let key = $0 == "settings" ? "owner_id" : "id"
-            return "https://sync.test/rest/v1/\($0)?select=*&order=synced_at.asc,\(key).asc&limit=500&offset=0"
+            return "https://sync.test/rest/v1/\($0)?select=*&order=synced_at.desc,\(key).desc&limit=500&offset=0"
         })
         for request in reads {
             #expect(request.timeoutInterval == 15)
@@ -325,7 +333,7 @@ struct SyncDownloadTests {
 
     /// Reads the server's rows alone, with no upload and no store.
     private func read(_ server: StubServer) async throws -> SyncDownload.Rows {
-        try await SyncDownload.Reader(config: config, userID: userID) { try await server.send($0).body }.rows()
+        try await SyncDownload.Reader(config: config, userID: userID) { try await server.send($0).body }.read().rows
     }
 
     @Test func manyRowsAreReadFiveHundredAtATime() async throws {
@@ -368,35 +376,35 @@ struct SyncDownloadTests {
     @Test func aRefusedTokenIsRenewedOnceAndTheReadRetried() async throws {
         let store = try makeStore()
         let server = StubServer(readStatuses: [401])
-        let check = await (try Phone(server)).uploader.uploadAndCheck(from: store)
-        #expect(await server.requests.map(\.table) == ["settings", "completions", "token"] + readTables)
+        let outcome = await (try Phone(server)).uploader.syncNow(from: store)
+        #expect(await server.requests.map(\.table) == ["completions", "token"] + readTables + ["settings"])
         #expect(await server.reads[1].value(forHTTPHeaderField: "Authorization") == "Bearer access-2")
-        #expect(check == .planned(habits: 0, checkOffs: 0, plan: SyncDownload.Plan()))
+        #expect(outcome == .applied(habits: 0, checkOffs: 0, plan: SyncDownload.Plan()))
     }
 
     @Test func aSecondRefusalEndsTheRead() async throws {
         let store = try makeStore()
         let server = StubServer(readStatuses: [401, 401])
         let phone = try Phone(server)
-        #expect(await phone.uploader.uploadAndCheck(from: store) == .failed(reason: "Sign in again"))
-        #expect(await server.requests.map(\.table) == ["settings", "completions", "token", "completions"])
-        // The upload before it went well, and its status stays.
-        #expect(phone.state.status == SyncStatus(lastFinished: syncTime, failure: nil))
+        #expect(await phone.uploader.syncNow(from: store) == .failed(reason: "Sign in again"))
+        #expect(await server.requests.map(\.table) == ["completions", "token", "completions"])
+        #expect(phone.state.status == SyncStatus(lastFinished: nil, failure: "Sign in again"))
     }
 
     @Test func aFailedReadSaysWhy() async throws {
         let store = try makeStore()
         let refused = try Phone(StubServer(readStatuses: [200, 503]))
-        #expect(await refused.uploader.uploadAndCheck(from: store) == .failed(reason: "Server error 503"))
+        #expect(await refused.uploader.syncNow(from: store) == .failed(reason: "Server error 503"))
         let offline = try Phone(StubServer(isOffline: true))
-        #expect(await offline.uploader.uploadAndCheck(from: store) == .failed(reason: "No connection"))
+        #expect(await offline.uploader.syncNow(from: store) == .failed(reason: "No connection"))
         #expect(offline.state.status.failure == "No connection")
-        for broken in [#"{"id":"no"}"#, "not json"] {
+        let unstamped = try serverRows([SyncHabitRow(habit(1), accountID: userID)]).map {
+            $0.replacingOccurrences(of: "synced_at", with: "other")
+        }
+        for broken in [#"{"id":"no"}"#, "not json"] + unstamped {
             let phone = try Phone(StubServer(["habits": [broken]]))
-            #expect(
-                await phone.uploader.uploadAndCheck(from: store)
-                    == .failed(reason: "the server's rows could not be read")
-            )
+            #expect(await phone.uploader.syncNow(from: store) == .failed(reason: "Could not read the server's rows"))
+            #expect(phone.state.status.failure == "Could not read the server's rows")
         }
     }
 
@@ -411,24 +419,24 @@ struct SyncDownloadTests {
     @Test func nothingIsReadWhenSignedOutOrWithNoServer() async throws {
         let store = try filledStore()
         let server = StubServer()
-        #expect(await (try Phone(server, signedInAs: nil)).uploader.uploadAndCheck(from: store) == nil)
+        #expect(await (try Phone(server, signedInAs: nil)).uploader.syncNow(from: store) == nil)
         for empty in [
             SupabaseConfig(url: "", publishableKey: "test-key"),
             SupabaseConfig(url: "https://sync.test", publishableKey: ""),
         ] {
-            #expect(await (try Phone(server, config: empty)).uploader.uploadAndCheck(from: store) == nil)
+            #expect(await (try Phone(server, config: empty)).uploader.syncNow(from: store) == nil)
         }
         #expect(await server.requests.isEmpty)
     }
 
-    // MARK: Nothing is written
+    // MARK: Nothing to do
 
     @Test func rowsThisPhoneUploadedChangeNothing() async throws {
         let store = try filledStore()
         let server = try StubServer(holding: try store.dataExport(at: syncTime))
-        let check = try #require(await (try Phone(server)).uploader.uploadAndCheck(from: store))
-        guard case let .planned(habits, checkOffs, plan) = check else {
-            Issue.record("\(check)")
+        let outcome = try #require(await (try Phone(server)).uploader.syncNow(from: store))
+        guard case let .applied(habits, checkOffs, plan) = outcome else {
+            Issue.record("\(outcome)")
             return
         }
         #expect(habits == 2)
@@ -437,94 +445,72 @@ struct SyncDownloadTests {
             anchors: .init(held: 1), habits: .init(held: 2), completions: .init(held: 3),
             dayOverrides: .init(held: 2), pauses: .init(held: 1)
         ))
-        #expect(check.lines == [
-            "On your account: 2 habits and 2 check-offs.", "A download would change nothing on this phone.",
+        #expect(outcome.lines == [
+            "On your account: 2 habits and 2 check-offs.", "The download changed nothing on this phone.",
         ])
-    }
-
-    @Test func aCheckWritesNothing() async throws {
-        let store = try filledStore()
-        // The server has more than the phone, so there is something to write.
-        var more = try store.dataExport(at: syncTime)
-        more.habits.append(habit(1))
-        more.workDays = [1]
-        let phone = try Phone(try StubServer(holding: more))
-        await phone.uploader.upload(from: store)
-        let ledger = try Data(contentsOf: phone.ledgerFile)
-        let status = phone.state.status
-        var before = try store.dataExport(at: date(5))
-
-        let check = await phone.uploader.uploadAndCheck(from: store)
-        #expect(check?.lines.last == "A download would add 1 record on this phone. "
-            + "It would also take your account's work days and day start.")
-        #expect(!store.context.hasChanges)
-        let after = try AnchorStore(
-            container: store.container, ownerID: store.ownerID, calendar: calendar, dayStartMinutes: 0
-        ).dataExport(at: date(6))
-        before.exportedAt = after.exportedAt
-        #expect(after == before)
-        #expect(try Data(contentsOf: phone.ledgerFile) == ledger)
-        #expect(phone.state.status == status)
-    }
-
-    @Test func readingAnotherUsersLedgerChangesNothing() async throws {
-        let phone = try Phone(StubServer())
-        await phone.uploader.upload(from: try makeStore())
-        #expect(phone.state.read(for: userID).ledger.settings != nil)
-        #expect(phone.state.read(for: otherUserID).ledger == SyncLedger(userID: otherUserID))
-        #expect(phone.state.status.lastFinished == syncTime)
-        #expect(phone.state.read(for: userID).ledger.settings != nil)
     }
 
     // MARK: One at a time
 
-    @Test func anUploadDuringACheckWaitsAndThenSends() async throws {
+    @Test func aSyncDuringSyncNowStartsNothing() async throws {
         let store = try makeStore()
         let server = StubServer(isHolding: true)
         let phone = try Phone(server)
-        let sync = Task { await phone.uploader.uploadAndCheck(from: store) }
+        let first = Task { await phone.uploader.syncNow(from: store) }
         await server.waitForFirstRead()
-        try store.createAnchor(name: "With coffee", sortOrder: 0, now: date(20))
-        let upload = Task { await phone.uploader.upload(from: store) }
-        // Long enough for the upload to reach the uploader.
+        let second = Task { await phone.uploader.sync(from: store) }
+        // Long enough for the second call to reach the uploader.
         try await Task.sleep(for: .milliseconds(200))
-        #expect(await server.requests.map(\.table) == ["settings", "completions"])
         await server.release()
-        #expect(await sync.value != nil)
-        await upload.value
-        #expect(await server.requests.map(\.table) == ["settings"] + readTables + ["anchors"])
+        #expect(await first.value != nil)
+        await second.value
+        #expect(await server.requests.map(\.table) == readTables + ["settings"])
     }
 
-    @Test func anUploadAloneReadsNothing() async throws {
-        let server = StubServer()
-        await (try Phone(server)).uploader.upload(from: try filledStore())
-        #expect(await server.reads.isEmpty)
-    }
-
-    @Test func signingOutDuringACheckLeavesNoResult() async throws {
+    @Test func syncNowDuringASyncWaitsAndThenReadsEverything() async throws {
         let store = try makeStore()
         let server = StubServer(isHolding: true)
         let phone = try Phone(server)
-        let sync = Task { await phone.uploader.uploadAndCheck(from: store) }
+        let first = Task { await phone.uploader.sync(from: store) }
+        await server.waitForFirstRead()
+        let second = Task { await phone.uploader.syncNow(from: store) }
+        try await Task.sleep(for: .milliseconds(200))
+        #expect(await server.requests.map(\.table) == ["completions"])
+        await server.release()
+        await first.value
+        #expect(await second.value != nil)
+        #expect(await server.requests.map(\.table) == readTables + ["settings"] + readTables)
+    }
+
+    @Test func signingOutDuringADownloadAppliesNothing() async throws {
+        let store = try makeStore()
+        // Held at the last table, so everything else was read.
+        let server = try StubServer(holding: export(habits: [habit(1)], workDays: [1]), holdsAt: "settings")
+        let phone = try Phone(server)
+        let sync = Task { await phone.uploader.syncNow(from: store) }
         await server.waitForFirstRead()
         await phone.client.signOut()
         await server.release()
         #expect(await sync.value == nil)
-        #expect(await server.reads.count == 1)
+        #expect(await server.reads.count == 6)
+        #expect(try store.habits().isEmpty)
+        #expect(WorkDays.current(defaults: phone.defaults) == WorkDays.standard)
+        #expect(!FileManager.default.fileExists(atPath: phone.ledgerFile.path))
+        #expect(phone.state.status == SyncStatus())
     }
 
     @Test func theModelKeepsTheResultUntilSignOut() async throws {
         let phone = try Phone(StubServer())
         let model = AccountModel(client: phone.client, syncState: phone.state, now: { syncTime })
         await model.refresh()
-        #expect(model.downloadCheck == nil)
+        #expect(model.download == nil)
         let store = try makeStore()
-        await model.syncNow { await phone.uploader.uploadAndCheck(from: store) }
-        #expect(model.downloadCheck == .planned(habits: 0, checkOffs: 0, plan: SyncDownload.Plan()))
+        await model.syncNow { await phone.uploader.syncNow(from: store) }
+        #expect(model.download == .applied(habits: 0, checkOffs: 0, plan: SyncDownload.Plan()))
         await model.refresh()
-        #expect(model.downloadCheck != nil)
+        #expect(model.download != nil)
         await model.signOut()
-        #expect(model.downloadCheck == nil)
+        #expect(model.download == nil)
     }
 
     // MARK: Adding, changing and holding
@@ -661,6 +647,7 @@ struct SyncDownloadTests {
         // Nothing sent from this phone yet.
         #expect(taken(account, lastSent: nil) == account)
         #expect(taken(nil, lastSent: nil) == nil)
+        #expect(taken(phone, lastSent: nil) == nil)
         // Changed on the other phone only.
         #expect(taken(account, lastSent: phone) == account)
         // Changed on neither.
@@ -668,13 +655,15 @@ struct SyncDownloadTests {
         // Changed here since they were sent.
         #expect(taken(account, lastSent: SyncLedger.Settings(workDays: [1], dayStartMinutes: 0)) == nil)
         #expect(taken(account, lastSent: account) == nil)
+        // Changed the same way on both.
+        #expect(taken(phone, lastSent: account) == nil)
     }
 
     // MARK: Wording
 
     @Test func theAccountLineCountsLiveRows() {
-        func line(_ server: DataExport) -> String? {
-            SyncDownload.Check(rows: rows(server), plan: SyncDownload.Plan()).lines.first
+        func line(_ server: DataExport, uploaded: DataExport? = nil) -> String? {
+            SyncDownload.Outcome(rows: rows(server), plan: SyncDownload.Plan(), uploaded: uploaded).lines.first
         }
         #expect(line(export()) == "On your account: 0 habits and 0 check-offs.")
         #expect(line(export(
@@ -683,6 +672,12 @@ struct SyncDownloadTests {
         #expect(line(export(
             habits: (0..<5).map { habit($0) }, completions: (0..<212).map { checkOff($0, of: 1) }
         )) == "On your account: 5 habits and 212 check-offs.")
+        // One record is new on this phone, one was undone there and one is not
+        // on it.
+        #expect(line(
+            export(habits: [habit(1)], completions: [checkOff(3, of: 1), checkOff(4, of: nil)]),
+            uploaded: export(habits: [habit(1), habit(2)], completions: [checkOff(3, of: 1, deleted: date(3))])
+        ) == "On your account: 2 habits and 1 check-off.")
     }
 
     /// The line for these counts, spread over two tables.
@@ -700,27 +695,27 @@ struct SyncDownloadTests {
     }
 
     @Test func thePlanLine() {
-        #expect(line() == "A download would change nothing on this phone.")
+        #expect(line() == "The download changed nothing on this phone.")
         #expect(line(add: 14, change: 2, remove: 1)
-            == "A download would add 14 records, change 2 and remove 1 duplicate on this phone.")
-        #expect(line(add: 1) == "A download would add 1 record on this phone.")
-        #expect(line(add: 3, change: 1) == "A download would add 3 records and change 1 on this phone.")
-        #expect(line(add: 3, remove: 2) == "A download would add 3 records and remove 2 duplicates on this phone.")
-        #expect(line(change: 1) == "A download would change 1 record on this phone.")
-        #expect(line(change: 2, remove: 1) == "A download would change 2 records and remove 1 duplicate on this phone.")
-        #expect(line(remove: 1) == "A download would remove 1 duplicate on this phone.")
-        #expect(line(add: 2, skip: 3, settings: true) == "A download would add 2 records on this phone. "
-            + "It would also take your account's work days and day start. 3 rows could not be added.")
-        #expect(line(skip: 1) == "A download would change nothing on this phone. 1 row could not be added.")
-        #expect(line(settings: true) == "A download would take your account's work days and day start.")
+            == "The download added 14 records, changed 2 and removed 1 duplicate on this phone.")
+        #expect(line(add: 1) == "The download added 1 record on this phone.")
+        #expect(line(add: 3, change: 1) == "The download added 3 records and changed 1 on this phone.")
+        #expect(line(add: 3, remove: 2) == "The download added 3 records and removed 2 duplicates on this phone.")
+        #expect(line(change: 1) == "The download changed 1 record on this phone.")
+        #expect(line(change: 2, remove: 1) == "The download changed 2 records and removed 1 duplicate on this phone.")
+        #expect(line(remove: 1) == "The download removed 1 duplicate on this phone.")
+        #expect(line(add: 2, skip: 3, settings: true) == "The download added 2 records on this phone. "
+            + "It also took your account's work days and day start. 3 rows could not be added.")
+        #expect(line(skip: 1) == "The download changed nothing on this phone. 1 row could not be added.")
+        #expect(line(settings: true) == "The download took your account's work days and day start.")
     }
 
-    @Test func aFailedCheckIsOneLine() {
-        func lines(_ error: Error) -> [String] { SyncDownload.Check(error: error).lines }
-        #expect(lines(AuthError.offline) == ["Could not check the download: No connection"])
-        #expect(lines(AuthError.signedOut) == ["Could not check the download: Sign in again"])
-        #expect(lines(AuthError.refused(status: 503)) == ["Could not check the download: Server error 503"])
+    @Test func aFailedDownloadIsOneLine() {
+        func lines(_ error: Error) -> [String] { SyncDownload.Outcome(error: error).lines }
+        #expect(lines(AuthError.offline) == ["Could not download: No connection"])
+        #expect(lines(AuthError.signedOut) == ["Could not download: Sign in again"])
+        #expect(lines(AuthError.refused(status: 503)) == ["Could not download: Server error 503"])
         #expect(lines(SyncDownload.UnreadableRows())
-            == ["Could not check the download: the server's rows could not be read"])
+            == ["Could not download: Could not read the server's rows"])
     }
 }

@@ -56,7 +56,7 @@ final class NotificationDelegate: NSObject, UNUserNotificationCenterDelegate {
 
     /// The system suspends the app once this returns, so it returns only
     /// after the action and what follows it have finished: the reminder
-    /// refresh, the day's backup and the upload.
+    /// refresh, the day's backup and the sync.
     nonisolated func userNotificationCenter(
         _ center: UNUserNotificationCenter,
         didReceive response: UNNotificationResponse
@@ -100,7 +100,7 @@ enum ReminderResponder {
             NotificationCenter.default.post(name: ReminderActions.storeDidChange, object: nil)
             await ReminderScheduler.refreshAndWait(store: store)
             await BackupFolder.backUpIfDue(store: store)
-            await SyncUploader.shared.upload(from: store, within: SyncUploader.reminderLimit)
+            await SyncUploader.shared.sync(from: store, within: SyncUploader.reminderLimit)
         case let .snooze(habitID, day, kind, date):
             guard let store = try? AnchorStore(container: AnchorPersistence.makeContainer()) else { return }
             if let date, let habit = try? store.habits().first(where: { $0.id == habitID }) {
@@ -110,7 +110,7 @@ enum ReminderResponder {
             }
             await ReminderScheduler.refreshAndWait(store: store)
             await BackupFolder.backUpIfDue(store: store)
-            await SyncUploader.shared.upload(from: store, within: SyncUploader.reminderLimit)
+            await SyncUploader.shared.sync(from: store, within: SyncUploader.reminderLimit)
         case let .addPauseDay(lastDay):
             guard let store = try? AnchorStore(container: AnchorPersistence.makeContainer()),
                   (try? ReminderActions.addPauseDay(store: store, lastDay: lastDay)) == true else { return }
@@ -118,7 +118,7 @@ enum ReminderResponder {
             NotificationCenter.default.post(name: ReminderActions.storeDidChange, object: nil)
             await ReminderScheduler.refreshAndWait(store: store)
             await BackupFolder.backUpIfDue(store: store)
-            await SyncUploader.shared.upload(from: store, within: SyncUploader.reminderLimit)
+            await SyncUploader.shared.sync(from: store, within: SyncUploader.reminderLimit)
         }
     }
 }

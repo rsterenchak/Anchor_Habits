@@ -56,7 +56,7 @@ struct ContentView: View {
                     .tag(AppTab.stats)
                     .toolbarBackground(AppColor.background, for: .tabBar)
                     .toolbarBackground(.visible, for: .tabBar)
-                HabitsView(store: store, day: today, account: account, reloadStore: reloadFromDisk)
+                HabitsView(store: store, day: today, account: account, reloadStore: { reloadFromDisk() })
                     .id(ObjectIdentifier(store))
                     .tabItem { Label("Habits", systemImage: "list.bullet") }
                     .tag(AppTab.habits)
@@ -69,15 +69,15 @@ struct ContentView: View {
         // The app is dark graphite whatever the system setting.
         .preferredColorScheme(.dark)
         .sheet(isPresented: $account.isSheetShown) {
-            AccountSheet(account: account) { await SyncUploader.shared.uploadAndCheck(from: store) }
+            AccountSheet(account: account) { await SyncUploader.shared.syncNow(from: store) }
         }
         .task {
             ReminderScheduler.refresh(store: store)
             await BackupFolder.backUpIfDue(store: store)
-            await SyncUploader.shared.upload(from: store)
+            await SyncUploader.shared.sync(from: store)
         }
         .onChange(of: account.signIns) {
-            Task { await SyncUploader.shared.upload(from: store) }
+            Task { await SyncUploader.shared.sync(from: store) }
         }
         // The Account row and its sheet both show the model.
         .onReceive(NotificationCenter.default.publisher(for: SyncState.didChange)) { _ in
@@ -98,6 +98,10 @@ struct ContentView: View {
         .onReceive(NotificationCenter.default.publisher(for: ReminderActions.storeDidChange)) { _ in
             reloadFromDisk()
         }
+        // A sync took changes from the account, and uploads after them itself.
+        .onReceive(NotificationCenter.default.publisher(for: SyncUploader.storeDidChange)) { _ in
+            reloadFromDisk(syncs: false)
+        }
         .onChange(of: scenePhase) { old, new in
             if old == .active {
                 hasLeftForeground = true
@@ -109,27 +113,28 @@ struct ContentView: View {
         }
     }
 
-    /// Runs each time the app returns to the foreground, and after the
-    /// day-start time is saved, so the new store's clock uses it.
+    /// Runs each time the app returns to the foreground, after the day-start
+    /// time is saved, so the new store's clock uses it, and after a download
+    /// changed the store, which must not start another sync.
     ///
     /// The widget writes to the store from its own process, and this
     /// process's context is not told. Opening a new container, as the widget
     /// does for each read, shows what is on disk now. The app can also sit in
     /// memory past midnight, so the day is read again too. The reminders
     /// follow, since the widget's check-offs never reach them on their own,
-    /// the day's backup is written if it is due, and what changed is uploaded
-    /// if an account is signed in.
-    private func reloadFromDisk() {
+    /// the day's backup is written if it is due, and the store is synced if an
+    /// account is signed in.
+    private func reloadFromDisk(syncs: Bool = true) {
         today = DayClock.current().dayKey(for: .now)
         do {
             store = AnchorStore(container: try AnchorPersistence.makeContainer())
             reloadError = nil
             ReminderScheduler.refresh(store: store)
-            // Only a store that opened is backed up or uploaded.
+            // Only a store that opened is backed up or synced.
             let store = store
             Task {
                 await BackupFolder.backUpIfDue(store: store)
-                await SyncUploader.shared.upload(from: store)
+                if syncs { await SyncUploader.shared.sync(from: store) }
             }
         } catch {
             reloadError = "Could not reload habits. \(error.localizedDescription)"

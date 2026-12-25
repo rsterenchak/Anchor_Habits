@@ -3,7 +3,7 @@
 Surface: Account row on the Habits screen, and the sheet it opens. Sign-in with a code sent by email; there is no password.
 
 The row sits under "Restore from backup", styled like "Work days". Its value is "Off" when signed out and "Sign in again" when
-the server ended the session. Signed in, it adds the last upload: "On · today", "On · yesterday", "On · 4 days ago",
+the server ended the session. Signed in, it adds the last sync: "On · today", "On · yesterday", "On · 4 days ago",
 "On · not synced yet" or "On · sync failed". With no account server configured there is no row.
 
 State 1, signed out. "Send code" works once the text has an @ with something on both sides. The field uses the email
@@ -11,21 +11,22 @@ keyboard, with no autocapitalization and no autocorrection. "Sign in again" open
 State 2, code sent. The number field is marked as a one-time code. "Sign in" works at 6 or more digits. "Send a new code"
 works again 60 seconds after the last send, which is how often the server allows one; it is drawn waiting. "Use a different
 email" goes back to state 1.
-State 3, signed in. Under the email, a status line says when an upload last finished: "Synced today at 8:14 AM", "Synced
-yesterday", "Synced Dec 20" or "Not synced yet". After a failed upload it is "Sync failed" with the reason under it in
-secondary text: "No connection", "Sign in again", "Server error 503" with the server's status code, "No answer from the
-server", or "Could not read the data on this phone". "Sync now" uploads what the server does not have yet, then checks what a
-download would change, and reads "Syncing…" and waits while it does both. "Sign out" asks first: "Sign out? Your habits stay
-on this phone."
-The check shows two lines in secondary text, under the status line and its reason. There are none until the first "Sync now",
-and an upload the app makes by itself leaves them as they are. They are forgotten at sign-out and when the app closes.
-The first line counts what is on the account, without what was deleted: "On your account: 5 habits and 212 check-offs."
-The second is "A download would change nothing on this phone." or names the parts that are not zero: "A download would add 14
-records, change 2 and remove 1 duplicate on this phone." After it, when they apply: "It would also take your account's work
-days and day start." and "3 rows could not be added." When only the work days and day start would change, it is "A download
-would take your account's work days and day start."
-When the check fails, one line replaces the two: "Could not check the download: No connection", with the same reasons as a
-failed upload, or "the server's rows could not be read".
+State 3, signed in. Under the email, a status line says when a sync last finished, its download and its upload both: "Synced
+today at 8:14 AM", "Synced yesterday", "Synced Dec 20" or "Not synced yet". After a failed sync it is "Sync failed" with the
+reason under it in secondary text: "No connection", "Sign in again", "Server error 503" with the server's status code, "No
+answer from the server", "Could not read the data on this phone", "Could not read the server's rows" or "Could not save the
+download on this phone". When both halves fail, the reason is the download's. "Sync now" reads every row of the account, takes
+what is newer than what the phone has, then uploads what the server does not have yet, and reads "Syncing…" and waits while it
+does. "Sign out" asks first: "Sign out? Your habits stay on this phone."
+"Sync now" then shows two lines in secondary text, under the status line and its reason. There are none until the first "Sync
+now", and a sync the app makes by itself leaves them as they are. They are forgotten at sign-out and when the app closes.
+The first line counts what is on the account after the sync, without what was deleted: "On your account: 5 habits and 212
+check-offs."
+The second says what the download did: "The download changed nothing on this phone." or the parts that are not zero: "The
+download added 14 records, changed 2 and removed 1 duplicate on this phone." After it, when they apply: "It also took your
+account's work days and day start." and "3 rows could not be added." When only the work days and day start changed, it is "The
+download took your account's work days and day start."
+When the download fails, one line replaces the two: "Could not download: No connection", with the same reasons as above.
 
 "Close" closes the sheet and forgets nothing: after a code is sent it reopens on state 2. The sheet also stays open while
 the app is in the background, so the code can be read in Mail.
@@ -39,10 +40,11 @@ anything else: "Could not reach the account server."
 
 Rules.
 Signing in never creates an account. Signing out signs out this phone only.
-Signing in or out changes no habit, no history, and nothing on the widget or in the reminders. Nor does an upload or the check
-after it: they only read what is on the phone. Nothing can apply a download yet.
-The app also uploads by itself: when it opens or comes back to the foreground, after a sign-in, and after a reminder's
-button. Signing out forgets when the last upload was.
+Signing out changes no habit, no history, and nothing on the widget or in the reminders. Signing in starts a sync.
+A sync can change all of them. The newest change to a record wins, whichever phone made it, and a deleted record is kept as
+deleted, never removed. When a download changed something, the tabs, the widget and the reminders show it at once.
+The app also syncs by itself: when it opens or comes back to the foreground, after a sign-in, and after a reminder's button.
+Then only the status line shows it. Signing out forgets when the last sync was.
 The email and the code are sample values.
 -->
 <html lang="en">
@@ -76,11 +78,11 @@ The email and the code are sample values.
 <div style="box-sizing: border-box; padding: 16px 20px 24px; border-radius: 22px 22px 0 0; background: #0f1215; border: 1px solid #252b31; border-bottom: 0; display: flex; flex-direction: column; gap: 16px">
 <div style="position: relative; height: 44px; display: flex; align-items: center; justify-content: center"><button style="position: absolute; left: 0; height: 44px; padding: 0; border: 0; background: transparent; color: #a3abb3; font-size: 15px; font-weight: 600">Close</button><span style="font-size: 16px; font-weight: 700">Account</span></div>
 <div style="display: flex; flex-direction: column; gap: 2px"><span style="font-size: 13px; color: #a3abb3">Signed in as</span><span style="font-size: 16px; font-weight: 600">robert@example.com</span></div>
-<div style="display: flex; flex-direction: column; gap: 2px"><span style="font-size: 15px">Synced today at 8:14 AM</span><span style="font-size: 13px; color: #a3abb3; line-height: 1.4">On your account: 5 habits and 212 check-offs.</span><span style="font-size: 13px; color: #a3abb3; line-height: 1.4">A download would change nothing on this phone.</span></div>
+<div style="display: flex; flex-direction: column; gap: 2px"><span style="font-size: 15px">Synced today at 8:14 AM</span><span style="font-size: 13px; color: #a3abb3; line-height: 1.4">On your account: 5 habits and 212 check-offs.</span><span style="font-size: 13px; color: #a3abb3; line-height: 1.4">The download changed nothing on this phone.</span></div>
 <button style="height: 52px; border: 0; border-radius: 16px; background: #4ade80; color: #0f1215; font-size: 16px; font-weight: 700">Sync now</button>
 <button style="height: 52px; border: 1px solid #4a525b; border-radius: 16px; background: transparent; color: #f2f4f5; font-size: 16px; font-weight: 700">Sign out</button>
 </div>
-<span style="margin:14px 20px 0;font-size:11px;font-weight:700;color:#a3abb3;letter-spacing:0.06em;text-transform:uppercase">State 3 · signed in, after a failed upload</span>
+<span style="margin:14px 20px 0;font-size:11px;font-weight:700;color:#a3abb3;letter-spacing:0.06em;text-transform:uppercase">State 3 · signed in, after a failed sync</span>
 <div style="box-sizing: border-box; padding: 16px 20px 24px; border-radius: 22px 22px 0 0; background: #0f1215; border: 1px solid #252b31; border-bottom: 0; display: flex; flex-direction: column; gap: 16px">
 <div style="position: relative; height: 44px; display: flex; align-items: center; justify-content: center"><button style="position: absolute; left: 0; height: 44px; padding: 0; border: 0; background: transparent; color: #a3abb3; font-size: 15px; font-weight: 600">Close</button><span style="font-size: 16px; font-weight: 700">Account</span></div>
 <div style="display: flex; flex-direction: column; gap: 2px"><span style="font-size: 13px; color: #a3abb3">Signed in as</span><span style="font-size: 16px; font-weight: 600">robert@example.com</span></div>
