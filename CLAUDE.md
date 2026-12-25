@@ -43,7 +43,10 @@ Personal habit tracker for iPhone: a SwiftUI app plus a WidgetKit home-screen wi
 
 ## Sync
 
-- The account sync with Supabase is not built yet. `Anchor/Anchor/SyncRows.swift` holds the rows it will upload, one type per server table, built from a `DataExport`; nothing sends them.
+- Sign-in with a code Supabase emails exists: `Anchor/Anchor/AuthClient.swift` makes the calls and `Anchor/Anchor/AccountSheet.swift` holds the Habits screen's "Account" row and its sheet. `Anchor/Anchor/SyncRows.swift` holds the rows the sync will upload, one type per server table, built from a `DataExport`; nothing sends them yet.
+- The project URL and the publishable key are in `Anchor/Anchor/SupabaseConfig.swift`. The publishable key is meant to ship inside the app; no other key goes in the repo.
+- The session is one Keychain item of the app's own, with no access group, so the widget cannot read it. Get a token from `AuthClient.shared.accessToken()`, which refreshes it when needed, and make no second client in the app: each refresh token works once.
+- Never print or log a token, a code or the key, and put none in an error message.
 - The server's tables are created by SQL that Robert runs by hand in Supabase. A run never runs SQL and holds no server credentials.
 - The keys in `SyncRows.swift` must match the server's columns exactly. A task that adds, renames or removes a row key leaves its PR open with "hold for review" and gives in it the SQL Robert must run before the build that sends the key.
 - Every row of one type encodes the same keys, a nil value as JSON null, because the server refuses a batch whose objects differ in their keys. The synthesized `Encodable` drops nil optionals, so a row with one writes `encode(to:)` by hand.
