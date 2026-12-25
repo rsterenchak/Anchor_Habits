@@ -349,6 +349,98 @@ struct SyncRowsTests {
         #expect(String(decoding: try file.encoded(), as: UTF8.self).contains("\"2026-12-01T01:00:00.123Z\""))
     }
 
+    // MARK: Reading the server's rows
+
+    /// A server row with every key shared by the record tables, `deleted_at`
+    /// as given, and `rest` after them.
+    func serverRow(deletedAt: String, _ rest: String) -> Data {
+        Data("""
+        [{
+            "id": "00000000-0000-0000-0000-000000000001",
+            "owner_id": "aaaaaaaa-0000-0000-0000-000000000000",
+            "local_owner_id": "bbbbbbbb-0000-0000-0000-000000000000",
+            "created_at": "2026-12-01T01:00:00+00:00",
+            "updated_at": "2026-12-01T02:00:00+00:00",
+            "deleted_at": \(deletedAt),
+            "synced_at": "2026-12-25T09:34:30.268546+00:00",
+            \(rest)
+        }]
+        """.utf8)
+    }
+
+    let deleted = "\"2026-12-01T03:00:00+00:00\""
+
+    @Test func anchorRowsFromTheServer() throws {
+        let rest = #""name": "Before shower", "sort_order": 4"#
+        #expect(try SyncDownload.decode(serverRow(deletedAt: deleted, rest))
+            == [SyncAnchorRow(anchorRecord(deletedAt: hour(3)), accountID: accountID)])
+        #expect(try SyncDownload.decode(serverRow(deletedAt: "null", rest))
+            == [SyncAnchorRow(anchorRecord(), accountID: accountID)])
+    }
+
+    @Test func habitRowsFromTheServer() throws {
+        #expect(try SyncDownload.decode(serverRow(deletedAt: deleted, """
+            "name": "Stretch", "why": "Back pain", "schedule_kind": "weekdays", "weekdays": [2, 4, 6],
+            "times_per_week": 3, "skip_on_free_days": true, "anchor_id": "00000000-0000-0000-0000-000000000002",
+            "reminder_minutes": 420, "second_chance_anchor_id": "00000000-0000-0000-0000-000000000003",
+            "second_chance_minutes": 540, "window_end_minutes": 1260, "reminder_level": "persistent",
+            "routine_order": 7
+            """)) == [SyncHabitRow(fullHabitRecord(), accountID: accountID)])
+        #expect(try SyncDownload.decode(serverRow(deletedAt: "null", """
+            "name": "Read", "why": null, "schedule_kind": "daily", "weekdays": [], "times_per_week": null,
+            "skip_on_free_days": false, "anchor_id": null, "reminder_minutes": null,
+            "second_chance_anchor_id": null, "second_chance_minutes": null, "window_end_minutes": null,
+            "reminder_level": "logOnly", "routine_order": 0
+            """)) == [SyncHabitRow(emptyHabitRecord(), accountID: accountID)])
+    }
+
+    @Test func completionRowsFromTheServer() throws {
+        let rest = #""completed_at": "2026-12-01T04:00:00+00:00", "day": "2026-11-30", "slot": "secondChance""#
+        #expect(try SyncDownload.decode(
+            serverRow(deletedAt: deleted, #""habit_id": "00000000-0000-0000-0000-000000000002", "# + rest)
+        ) == [SyncCompletionRow(completionRecord(deletedAt: hour(3), habitID: id(2)), accountID: accountID)])
+        #expect(try SyncDownload.decode(serverRow(deletedAt: "null", #""habit_id": null, "# + rest))
+            == [SyncCompletionRow(completionRecord(), accountID: accountID)])
+    }
+
+    @Test func dayOverrideRowsFromTheServer() throws {
+        let rest = #""day": "2026-12-05", "day_type": "free""#
+        #expect(try SyncDownload.decode(serverRow(deletedAt: deleted, rest))
+            == [SyncDayOverrideRow(dayOverrideRecord(deletedAt: hour(3)), accountID: accountID)])
+        #expect(try SyncDownload.decode(serverRow(deletedAt: "null", rest))
+            == [SyncDayOverrideRow(dayOverrideRecord(), accountID: accountID)])
+    }
+
+    @Test func pauseRowsFromTheServer() throws {
+        let days = #""first_day": "2026-12-10", "last_day": "2026-12-12", "#
+        #expect(try SyncDownload.decode(serverRow(deletedAt: deleted, days + """
+            "reason": "sick", "covers_all_habits": false,
+            "habit_ids": ["00000000-0000-0000-0000-000000000002", "00000000-0000-0000-0000-000000000003"]
+            """)) == [SyncPauseRow(
+                pauseRecord(deletedAt: hour(3), reasonRaw: "sick", coversAllHabits: false, habitIDs: [id(2), id(3)]),
+                accountID: accountID
+            )])
+        #expect(try SyncDownload.decode(
+            serverRow(deletedAt: "null", days + #""reason": null, "covers_all_habits": true, "habit_ids": []"#)
+        ) == [SyncPauseRow(pauseRecord(), accountID: accountID)])
+    }
+
+    @Test func settingsRowsFromTheServer() throws {
+        for (json, workDays) in [("[2, 3, 6]", [2, 3, 6]), ("[]", [])] {
+            #expect(try SyncDownload.decode(Data("""
+            [{
+                "owner_id": "aaaaaaaa-0000-0000-0000-000000000000",
+                "updated_at": "2026-12-01T06:00:00+00:00",
+                "work_days": \(json),
+                "day_start_minutes": 240,
+                "synced_at": "2026-12-25T09:34:30.268546+00:00"
+            }]
+            """.utf8)) == [SyncSettingsRow(
+                export(workDays: workDays, dayStartMinutes: 240), accountID: accountID, updatedAt: hour(6)
+            )])
+        }
+    }
+
     // MARK: From a store
 
     @Test func rowsFromAStoreKeepRelationshipsAndSoftDeletes() throws {

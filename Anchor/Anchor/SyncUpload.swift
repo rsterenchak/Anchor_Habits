@@ -5,7 +5,8 @@
 //  The one-way upload to the sync server: every record of the store the
 //  server does not have yet, while an account is signed in. The phone stays
 //  the source of truth. The upload reads the store through `dataExport()`,
-//  never writes to it, and downloads nothing.
+//  never writes to it, and downloads nothing. "Sync now" follows it with the
+//  check in SyncDownload.swift, which writes nothing either.
 //
 //  Which records to send comes from a ledger of what was sent, not from the
 //  time of the last upload: a restore adds records with old `updatedAt`
@@ -24,6 +25,7 @@ import os
 nonisolated protocol SyncRecordRow: SyncRow {
     var id: UUID { get }
     var updatedAt: Date { get }
+    var deletedAt: Date? { get }
 }
 
 nonisolated extension SyncAnchorRow: SyncRecordRow {}
@@ -62,7 +64,8 @@ nonisolated struct SyncLedger: Codable, Equatable, Sendable {
         }
     }
 
-    private static func milliseconds(_ date: Date) -> Int64 {
+    /// The precision in which two times of a record are compared.
+    static func milliseconds(_ date: Date) -> Int64 {
         Int64((date.timeIntervalSince1970 * 1000).rounded())
     }
 }
@@ -173,12 +176,24 @@ nonisolated final class SyncState: Sendable {
     /// came with another user's ledger is cleared.
     func begin(for userID: UUID) -> (run: Int, ledger: SyncLedger) {
         currentRun.withLock { run in
-            let kept = (try? Data(contentsOf: ledgerFile)).flatMap { try? JSONDecoder().decode(SyncLedger.self, from: $0) }
-            guard let kept else { return (run, SyncLedger(userID: userID)) }
+            guard let kept = keptLedger() else { return (run, SyncLedger(userID: userID)) }
             if kept.userID == userID { return (run, kept) }
             clearStatus()
             return (run, SyncLedger(userID: userID))
         }
+    }
+
+    /// What `begin(for:)` returns, for a check, which changes nothing: the
+    /// status that came with another user's ledger stays.
+    func read(for userID: UUID) -> (run: Int, ledger: SyncLedger) {
+        currentRun.withLock { run in
+            let kept = keptLedger().flatMap { $0.userID == userID ? $0 : nil }
+            return (run, kept ?? SyncLedger(userID: userID))
+        }
+    }
+
+    private func keptLedger() -> SyncLedger? {
+        (try? Data(contentsOf: ledgerFile)).flatMap { try? JSONDecoder().decode(SyncLedger.self, from: $0) }
     }
 
     func isCurrent(_ run: Int) -> Bool {
@@ -237,8 +252,8 @@ nonisolated final class SyncState: Sendable {
 
 // MARK: Uploader
 
-/// Sends the store's unsent records. Use `shared` in the app, so only one
-/// upload runs at a time.
+/// Sends the store's unsent records, and checks what a download would change.
+/// Use `shared` in the app, so only one upload or check runs at a time.
 actor SyncUploader {
     nonisolated static let shared = SyncUploader(
         client: .shared,
@@ -260,6 +275,8 @@ actor SyncUploader {
 
     /// The upload in flight.
     private var running: Task<Void, Never>?
+    /// The check in flight, which an upload waits for.
+    private var checking: Task<SyncDownload.Check?, Never>?
 
     init(
         client: AuthClient,
@@ -305,9 +322,29 @@ actor SyncUploader {
         timer.cancel()
     }
 
+    /// "Sync now": `upload(from:)`, then a check of what a download would
+    /// change, whether or not the upload went well. The check reads the
+    /// account's rows and writes nothing, here or on the server. Returns nil
+    /// when there is nothing to say: no account is signed in, or it was
+    /// signed out meanwhile.
+    func uploadAndCheck(from store: AnchorStore) async -> SyncDownload.Check? {
+        await upload(from: store)
+        // Another upload can have started since.
+        while let running { await running.value }
+        if let checking { return await checking.value }
+        let task = Task {
+            let check = await check(store)
+            checking = nil
+            return check
+        }
+        checking = task
+        return await task.value
+    }
+
     /// A task of its own, so a view that goes away does not stop it.
     private func start(_ store: AnchorStore) -> Task<Void, Never> {
         let task = Task {
+            _ = await checking?.value
             await run(store)
             running = nil
         }
@@ -335,6 +372,22 @@ actor SyncUploader {
         }
     }
 
+    private func check(_ store: AnchorStore) async -> SyncDownload.Check? {
+        guard config.isConfigured, let userID = await client.userID() else { return nil }
+        let (run, ledger) = state.read(for: userID)
+        let result: SyncDownload.Check
+        do {
+            let reader = SyncDownload.Reader(config: config, userID: userID) { try await self.send($0, run: run) }
+            let rows = try await reader.rows()
+            let export = try await store.dataExport(at: now())
+            result = .init(rows: rows, plan: SyncDownload.plan(rows, into: export, lastSent: ledger.settings))
+        } catch {
+            result = .init(error: error)
+        }
+        // After a sign-out the result is of an account the phone has left.
+        return state.isCurrent(run) ? result : nil
+    }
+
     /// Sends the rows the ledger does not hold, and saves the ledger after
     /// each request, so a failure resends only what is left.
     private func send<Row: SyncRecordRow>(_ rows: [Row], run: Int, ledger: inout SyncLedger) async throws {
@@ -357,35 +410,43 @@ actor SyncUploader {
 
     // MARK: Requests
 
-    /// Sends one batch. A 401 renews the token and tries once more.
+    /// Sends one batch.
     private func post<Row: SyncRow>(_ rows: [Row], run: Int) async throws {
-        try Task.checkCancellation()
-        let body = try Row.requestBody(for: rows)
-        let token = try await client.accessToken()
-        var status = try await send(body, to: Row.table, token: token, run: run)
-        if status == 401 {
-            let renewed = try await client.accessToken(replacing: token)
-            status = try await send(body, to: Row.table, token: renewed, run: run)
-            if status == 401 { throw AuthError.signedOut }
-        }
-        guard (200..<300).contains(status) else { throw AuthError.refused(status: status) }
+        guard let url = URL(string: "\(config.url)/rest/v1/\(Row.table)") else { throw AuthError.notConfigured }
+        var request = URLRequest(url: url)
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.setValue("resolution=merge-duplicates,return=minimal", forHTTPHeaderField: "Prefer")
+        request.httpBody = try Row.requestBody(for: rows)
+        _ = try await send(request, run: run)
     }
 
-    /// Sends one request and returns the answer's status.
-    private func send(_ body: Data, to table: String, token: String, run: Int) async throws -> Int {
+    /// Sends one request of an upload or a check and returns the body of a
+    /// 200–299 answer. A 401 renews the token and tries once more.
+    private func send(_ request: URLRequest, run: Int) async throws -> Data {
+        try Task.checkCancellation()
+        let token = try await client.accessToken()
+        var answer = try await send(request, token: token, run: run)
+        if answer.status == 401 {
+            let renewed = try await client.accessToken(replacing: token)
+            answer = try await send(request, token: renewed, run: run)
+            if answer.status == 401 { throw AuthError.signedOut }
+        }
+        guard (200..<300).contains(answer.status) else { throw AuthError.refused(status: answer.status) }
+        return answer.body
+    }
+
+    /// Adds the key, the token and the timeout, and sends the request once.
+    private func send(_ request: URLRequest, token: String, run: Int) async throws -> (body: Data, status: Int) {
         // After a sign-out the token can be another account's.
         guard state.isCurrent(run) else { throw CancellationError() }
         try Task.checkCancellation()
-        guard let url = URL(string: "\(config.url)/rest/v1/\(table)") else { throw AuthError.notConfigured }
-        var request = URLRequest(url: url, timeoutInterval: 15)
-        request.httpMethod = "POST"
+        var request = request
+        request.timeoutInterval = 15
         request.setValue(config.publishableKey, forHTTPHeaderField: "apikey")
         request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
-        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        request.setValue("resolution=merge-duplicates,return=minimal", forHTTPHeaderField: "Prefer")
-        request.httpBody = body
         do {
-            return try await transport.send(request).status
+            return try await transport.send(request)
         } catch {
             throw AuthError(transportError: error)
         }

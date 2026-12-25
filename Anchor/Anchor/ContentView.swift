@@ -69,7 +69,7 @@ struct ContentView: View {
         // The app is dark graphite whatever the system setting.
         .preferredColorScheme(.dark)
         .sheet(isPresented: $account.isSheetShown) {
-            AccountSheet(account: account) { await SyncUploader.shared.upload(from: store) }
+            AccountSheet(account: account) { await SyncUploader.shared.uploadAndCheck(from: store) }
         }
         .task {
             ReminderScheduler.refresh(store: store)
