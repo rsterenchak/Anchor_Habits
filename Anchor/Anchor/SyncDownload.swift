@@ -213,7 +213,9 @@ nonisolated extension SyncDownload {
     /// the same habit checked off on both, say. So the plan also retires all
     /// but one, over what the store would hold afterwards, and by rules that
     /// choose the same record on both phones.
-    static func plan(_ rows: Rows, into store: DataExport, lastSent: SyncLedger.Settings?) -> Plan {
+    static func plan(
+        _ rows: Rows, into store: DataExport, lastSent: SyncLedger.Settings?, calendar: Calendar = .current
+    ) -> Plan {
         var plan = Plan()
         plan.anchors = compare(rows.anchors, with: store.anchors.map { ($0.id, $0.updatedAt) })
         plan.habits = compare(rows.habits, with: store.habits.map { ($0.id, $0.updatedAt) })
@@ -231,8 +233,10 @@ nonisolated extension SyncDownload {
         plan.dayOverrides.retired = duplicateDayOverrides(
             merged(rows.dayOverrides, over: store.dayOverrides.map { SyncDayOverrideRow($0, accountID: $0.ownerID) }, plan.dayOverrides)
         )
+        let clock = DayClock(calendar: calendar, dayStartMinutes: store.dayStartMinutes ?? 0)
         plan.pauses.retired = overlappingPauses(
-            merged(rows.pauses, over: store.pauses.map { SyncPauseRow($0, accountID: $0.ownerID) }, plan.pauses)
+            merged(rows.pauses, over: store.pauses.map { SyncPauseRow($0, accountID: $0.ownerID) }, plan.pauses),
+            today: clock.dayKey(for: store.exportedAt)
         )
 
         if let row = rows.settings {
@@ -301,11 +305,16 @@ nonisolated extension SyncDownload {
 
     /// Of pauses whose days overlap, all but the one updated last. A pause
     /// that overlaps only a retired one stays.
-    private static func overlappingPauses(_ live: [SyncPauseRow]) -> Set<UUID> {
+    ///
+    /// Only pauses whose last day is `today` or later count, the ones the
+    /// store keeps one of. One phone can start a pause on the last day of a
+    /// pause that has ended, and then both are right.
+    private static func overlappingPauses(_ live: [SyncPauseRow], today: String) -> Set<UUID> {
+        // `DayKey` strings sort in date order.
+        let notEnded = live.filter { $0.lastDay >= today }
         var staying: [SyncPauseRow] = []
         var retired: Set<UUID> = []
-        for row in live.sorted(by: { first($0, $1, by: \.updatedAt, >) }) {
-            // `DayKey` strings sort in date order.
+        for row in notEnded.sorted(by: { first($0, $1, by: \.updatedAt, >) }) {
             if staying.contains(where: { $0.firstDay <= row.lastDay && row.firstDay <= $0.lastDay }) {
                 retired.insert(row.id)
             } else {
