@@ -527,6 +527,7 @@ struct SyncUploadTests {
         await model.syncNow {
             #expect(model.isSyncing)
             await phone.uploader.upload(from: store)
+            return nil
         }
         #expect(!model.isSyncing)
         #expect(model.rowText == "On · today")

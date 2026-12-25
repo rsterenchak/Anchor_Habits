@@ -4,9 +4,10 @@
 //
 //  The Habits screen's "Account" row and the sheet it opens, from
 //  docs/mockups/account-sheet.html: an email field, then the emailed code,
-//  then the signed-in email, the last upload, "Sync now" and "Sign out".
-//  Signing in or out and uploading change no habit, so nothing here reloads
-//  the widget or the reminders.
+//  then the signed-in email, the last upload, what a download would change,
+//  "Sync now" and "Sign out". Signing in or out, uploading and checking the
+//  download change no habit, so nothing here reloads the widget or the
+//  reminders.
 //
 //  The state is in AccountModel, not in the views, and ContentView presents
 //  the sheet: the Habits screen is rebuilt each time the app returns to the
@@ -39,7 +40,10 @@ final class AccountModel {
     private(set) var status = AccountStatus.signedOut
     /// How the uploads have gone.
     private(set) var sync = SyncStatus()
-    /// Whether "Sync now" is waiting for an upload.
+    /// What the last "Sync now" found a download would change. Kept nowhere
+    /// else, and forgotten at sign-out.
+    private(set) var downloadCheck: SyncDownload.Check?
+    /// Whether "Sync now" is waiting for its upload and check.
     private(set) var isSyncing = false
     /// Goes up by one at each sign-in, for ContentView to upload after it.
     private(set) var signIns = 0
@@ -106,6 +110,7 @@ final class AccountModel {
         guard isAvailable else { return }
         status = await client.status()
         sync = syncState.status
+        if case .signedIn = status {} else { downloadCheck = nil }
     }
 
     func openSheet() {
@@ -159,11 +164,11 @@ final class AccountModel {
         await refresh()
     }
 
-    /// Runs `upload`, which "Sync now" waits for.
-    func syncNow(_ upload: () async -> Void) async {
+    /// Runs `sync`, an upload and then a check, which "Sync now" waits for.
+    func syncNow(_ sync: () async -> SyncDownload.Check?) async {
         guard !isWorking, !isSyncing else { return }
         isSyncing = true
-        await upload()
+        downloadCheck = await sync()
         isSyncing = false
         await refresh()
     }
@@ -214,8 +219,9 @@ struct AccountRow: View {
 
 struct AccountSheet: View {
     @Bindable var account: AccountModel
-    /// Uploads the store, for "Sync now".
-    let upload: () async -> Void
+    /// Uploads the store and checks what a download would change, for "Sync
+    /// now".
+    let sync: () async -> SyncDownload.Check?
 
     @Environment(\.dismiss) private var dismiss
     @State private var isConfirmingSignOut = false
@@ -317,10 +323,13 @@ struct AccountSheet: View {
             if let failure = account.sync.failure {
                 line(failure)
             }
+            if let check = account.downloadCheck {
+                ForEach(check.lines, id: \.self) { line($0) }
+            }
         }
         .accessibilityElement(children: .combine)
         mainButton(account.isSyncing ? "Syncing…" : "Sync now", isEnabled: !account.isWorking && !account.isSyncing) {
-            await account.syncNow(upload)
+            await account.syncNow(sync)
         }
         Button { isConfirmingSignOut = true } label: {
             Text("Sign out")
@@ -407,5 +416,5 @@ nonisolated private struct PreviewTransport: AuthTransport {
 
 #Preview {
     Text("Habits")
-        .sheet(isPresented: .constant(true)) { AccountSheet(account: .preview()) {} }
+        .sheet(isPresented: .constant(true)) { AccountSheet(account: .preview()) { nil } }
 }

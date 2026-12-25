@@ -2,9 +2,9 @@
 //  SyncRows.swift
 //  Anchor
 //
-//  The values the app will send to the sync server: one row type per server
-//  table, each built from a record of a `DataExport`, and the request body
-//  for a batch of them. Nothing here talks to a network.
+//  The values the app sends to the sync server and reads back: one row type
+//  per server table, each built from a record of a `DataExport`, and the
+//  request body for a batch of them. Nothing here talks to a network.
 //
 //  The keys must match the server's columns exactly. The tables are created
 //  by SQL run by hand, so a key changed here needs the column changed there
@@ -20,9 +20,13 @@ import Foundation
 /// The synthesized `Encodable` leaves the key of a nil optional out, so a row
 /// with an optional property writes `encode(to:)` by hand, with `encode` for
 /// every key and never `encodeIfPresent`: `encode` writes nil as JSON null.
-nonisolated protocol SyncRow: Encodable, Equatable, Sendable {
+///
+/// Decoding ignores the columns the server adds, such as `synced_at`.
+nonisolated protocol SyncRow: Codable, Equatable, Sendable {
     /// The server table the row belongs to.
     static var table: String { get }
+    /// The account the row belongs to.
+    var ownerID: UUID { get }
 }
 
 nonisolated extension SyncRow {
