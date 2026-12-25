@@ -41,6 +41,15 @@ Personal habit tracker for iPhone: a SwiftUI app plus a WidgetKit home-screen wi
 - The same holds for the App Group's UserDefaults keys (the work days, the day-start time, the owner id, the yesterday card's hidden day, the last export date, the backup folder's bookmark, name, last backup date and last error): do not rename a key or change what is stored under it.
 - Never delete or recreate the store to recover from an error, in the app or in the widget. A store that fails to open stays on disk for a later build to read.
 
+## Sync
+
+- The account sync with Supabase is not built yet. `Anchor/Anchor/SyncRows.swift` holds the rows it will upload, one type per server table, built from a `DataExport`; nothing sends them.
+- The server's tables are created by SQL that Robert runs by hand in Supabase. A run never runs SQL and holds no server credentials.
+- The keys in `SyncRows.swift` must match the server's columns exactly. A task that adds, renames or removes a row key leaves its PR open with "hold for review" and gives in it the SQL Robert must run before the build that sends the key.
+- Every row of one type encodes the same keys, a nil value as JSON null, because the server refuses a batch whose objects differ in their keys. The synthesized `Encodable` drops nil optionals, so a row with one writes `encode(to:)` by hand.
+- Sync code lives in the app target only and never writes to the SwiftData store, until a task held for review changes that.
+- No package is added for Supabase, because the project file is not hand-edited. Requests use `URLSession`.
+
 ## TestFlight
 
 - `.github/workflows/testflight.yml` uploads a build to TestFlight after the Test workflow passes on a push to `main`, on the first of each month, and by hand. A TestFlight build stops opening 90 days after upload, which is what the monthly run is for.
