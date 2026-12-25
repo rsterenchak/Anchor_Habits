@@ -4,8 +4,9 @@
 //
 //  The Habits screen's "Account" row and the sheet it opens, from
 //  docs/mockups/account-sheet.html: an email field, then the emailed code,
-//  then the signed-in email and "Sign out". Signing in or out changes no
-//  habit, so nothing here reloads the widget or the reminders.
+//  then the signed-in email, the last upload, "Sync now" and "Sign out".
+//  Signing in or out and uploading change no habit, so nothing here reloads
+//  the widget or the reminders.
 //
 //  The state is in AccountModel, not in the views, and ContentView presents
 //  the sheet: the Habits screen is rebuilt each time the app returns to the
@@ -32,9 +33,16 @@ final class AccountModel {
     static let resendWait: TimeInterval = 60
 
     private let client: AuthClient
+    private let syncState: SyncState
     private let now: () -> Date
 
     private(set) var status = AccountStatus.signedOut
+    /// How the uploads have gone.
+    private(set) var sync = SyncStatus()
+    /// Whether "Sync now" is waiting for an upload.
+    private(set) var isSyncing = false
+    /// Goes up by one at each sign-in, for ContentView to upload after it.
+    private(set) var signIns = 0
     var isSheetShown = false
     var email = ""
     var code = ""
@@ -46,10 +54,16 @@ final class AccountModel {
     /// Whether a call is in flight; the buttons wait for it.
     private(set) var isWorking = false
 
-    init(client: AuthClient, now: @escaping () -> Date = { .now }) {
+    init(client: AuthClient, syncState: SyncState = .shared, now: @escaping () -> Date = { .now }) {
         self.client = client
+        self.syncState = syncState
         self.now = now
     }
+
+    /// The Account row's value.
+    var rowText: String { SyncStatus.rowText(account: status, sync: sync, now: now()) }
+    /// The signed-in state's line under the email.
+    var syncLine: String { sync.line(now: now()) }
 
     /// Whether the app has an account server. Without one there is no row.
     var isAvailable: Bool { client.config.isConfigured }
@@ -87,10 +101,11 @@ final class AccountModel {
 
     // MARK: Actions
 
-    /// Reads the status again. Makes no request.
+    /// Reads the account and the sync status again. Makes no request.
     func refresh() async {
         guard isAvailable else { return }
         status = await client.status()
+        sync = syncState.status
     }
 
     func openSheet() {
@@ -123,6 +138,7 @@ final class AccountModel {
             try await client.signIn(email: sentTo, code: Self.digits(in: code))
             useDifferentEmail()
             email = ""
+            signIns += 1
         }
         await refresh()
     }
@@ -143,6 +159,15 @@ final class AccountModel {
         await refresh()
     }
 
+    /// Runs `upload`, which "Sync now" waits for.
+    func syncNow(_ upload: () async -> Void) async {
+        guard !isWorking, !isSyncing else { return }
+        isSyncing = true
+        await upload()
+        isSyncing = false
+        await refresh()
+    }
+
     private func run(_ step: AuthError.Step, _ call: () async throws -> Void) async {
         isWorking = true
         failure = nil
@@ -157,7 +182,8 @@ final class AccountModel {
 
 // MARK: Row
 
-/// "Off", "On", or "Sign in again" once the server has ended the session.
+/// "Off", "On" with the last upload, or "Sign in again" once the server has
+/// ended the session.
 struct AccountRow: View {
     let account: AccountModel
 
@@ -167,7 +193,7 @@ struct AccountRow: View {
                 Text("Account")
                     .font(.system(size: 15, weight: .semibold))
                 Spacer()
-                Text(account.status.rowValue)
+                Text(account.rowText)
                     .font(.system(size: 15))
                     .foregroundStyle(AppColor.secondary)
                 Image(systemName: "chevron.right")
@@ -180,7 +206,7 @@ struct AccountRow: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .accessibilityHint("Opens sign-in and sign-out")
+        .accessibilityHint("Opens sign-in, sync and sign-out")
     }
 }
 
@@ -188,6 +214,8 @@ struct AccountRow: View {
 
 struct AccountSheet: View {
     @Bindable var account: AccountModel
+    /// Uploads the store, for "Sync now".
+    let upload: () async -> Void
 
     @Environment(\.dismiss) private var dismiss
     @State private var isConfirmingSignOut = false
@@ -283,6 +311,17 @@ struct AccountSheet: View {
                 .truncationMode(.middle)
         }
         .accessibilityElement(children: .combine)
+        VStack(alignment: .leading, spacing: 2) {
+            Text(verbatim: account.syncLine)
+                .font(.system(size: 15))
+            if let failure = account.sync.failure {
+                line(failure)
+            }
+        }
+        .accessibilityElement(children: .combine)
+        mainButton(account.isSyncing ? "Syncing…" : "Sync now", isEnabled: !account.isWorking && !account.isSyncing) {
+            await account.syncNow(upload)
+        }
         Button { isConfirmingSignOut = true } label: {
             Text("Sign out")
                 .font(.system(size: 16, weight: .bold))
@@ -368,5 +407,5 @@ nonisolated private struct PreviewTransport: AuthTransport {
 
 #Preview {
     Text("Habits")
-        .sheet(isPresented: .constant(true)) { AccountSheet(account: .preview()) }
+        .sheet(isPresented: .constant(true)) { AccountSheet(account: .preview()) {} }
 }

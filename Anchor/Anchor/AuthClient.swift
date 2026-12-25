@@ -40,15 +40,6 @@ nonisolated enum AccountStatus: Equatable, Sendable {
     case signedOut
     case needsSignIn
     case signedIn(email: String)
-
-    /// The Account row's value.
-    var rowValue: String {
-        switch self {
-        case .signedOut: "Off"
-        case .needsSignIn: "Sign in again"
-        case .signedIn: "On"
-        }
-    }
 }
 
 // MARK: Errors
@@ -65,6 +56,20 @@ nonisolated enum AuthError: Error, Equatable {
     case refused(status: Int)
     /// No answer, or one that could not be read.
     case unreachable
+
+    /// The failure of a request that got no answer. Leaves the transport's
+    /// own error out, which can quote the request.
+    init(transportError error: Error) {
+        if let error = error as? URLError, Self.offlineCodes.contains(error.code) {
+            self = .offline
+        } else {
+            self = .unreachable
+        }
+    }
+
+    private static let offlineCodes: Set<URLError.Code> = [
+        .notConnectedToInternet, .networkConnectionLost, .dataNotAllowed, .internationalRoamingOff,
+    ]
 
     /// What the user was doing, which decides what a refusal means.
     enum Step {
@@ -120,7 +125,8 @@ actor AuthClient {
     nonisolated static let shared = AuthClient(
         config: .live,
         transport: URLSessionTransport(),
-        store: KeychainSessionStore()
+        store: KeychainSessionStore(),
+        onSignOut: { SyncState.shared.clear() }
     )
 
     /// A token with this many seconds left, or fewer, is refreshed before use.
@@ -130,6 +136,8 @@ actor AuthClient {
     private let transport: any AuthTransport
     private let store: any SessionStore
     private let now: @Sendable () -> Date
+    /// Forgets what the sync kept for the account.
+    private let onSignOut: @Sendable () -> Void
 
     private var account = StoredAccount()
     /// Whether `account` has been read from the store.
@@ -143,12 +151,14 @@ actor AuthClient {
         config: SupabaseConfig,
         transport: any AuthTransport,
         store: any SessionStore,
-        now: @escaping @Sendable () -> Date = { Date() }
+        now: @escaping @Sendable () -> Date = { Date() },
+        onSignOut: @escaping @Sendable () -> Void = {}
     ) {
         self.config = config
         self.transport = transport
         self.store = store
         self.now = now
+        self.onSignOut = onSignOut
     }
 
     /// Reads as signed out while the store cannot be read. Makes no request.
@@ -157,6 +167,14 @@ actor AuthClient {
         try? load()
         if let session = account.session { return .signedIn(email: session.email) }
         return account.needsSignIn ? .needsSignIn : .signedOut
+    }
+
+    /// The signed-in user's id, or nil whenever `status()` is not signed in.
+    /// Makes no request.
+    func userID() -> UUID? {
+        guard config.isConfigured else { return nil }
+        try? load()
+        return account.session?.userID
     }
 
     /// Asks the server to email a code. An email with no account is refused.
@@ -195,13 +213,33 @@ actor AuthClient {
     /// renew it, which also marks the account as needing sign-in again. Any
     /// other failure keeps the session.
     func accessToken() async throws -> String {
+        let session = try currentSession()
+        if session.expiresAt.timeIntervalSince(now()) > Self.refreshMargin {
+            return session.accessToken
+        }
+        return try await renew(session)
+    }
+
+    /// An access token in place of `refused`, one the server answered with a
+    /// 401 before it ran out. Renews it unless another caller already has.
+    /// Throws as `accessToken()` does.
+    func accessToken(replacing refused: String) async throws -> String {
+        let session = try currentSession()
+        guard session.accessToken == refused else { return try await accessToken() }
+        return try await renew(session)
+    }
+
+    /// The session, once a change the store refused has been saved.
+    private func currentSession() throws -> AuthSession {
         guard config.isConfigured else { throw AuthError.notConfigured }
         try load()
         if isUnsaved { try persist() }
         guard let session = account.session else { throw AuthError.signedOut }
-        if session.expiresAt.timeIntervalSince(now()) > Self.refreshMargin {
-            return session.accessToken
-        }
+        return session
+    }
+
+    /// Joins the refresh in flight, or starts one.
+    private func renew(_ session: AuthSession) async throws -> String {
         if let refreshTask { return try await refreshTask.value }
         // A task of its own, so a caller that is cancelled does not lose the
         // new refresh token for the others.
@@ -211,7 +249,8 @@ actor AuthClient {
     }
 
     /// Ends this phone's session on the server and forgets it, whether or not
-    /// the server could be told. Another phone stays signed in.
+    /// the server could be told. Another phone stays signed in. What the sync
+    /// kept for the account goes with it.
     func signOut() async {
         // The server ignores a sign-out with an expired token, so this
         // renews one that has run out.
@@ -222,6 +261,7 @@ actor AuthClient {
         isLoaded = true
         isUnsaved = true
         try? persist()
+        onSignOut()
     }
 
     private func refresh(_ session: AuthSession) async throws -> String {
@@ -307,18 +347,12 @@ actor AuthClient {
         let answer: (body: Data, status: Int)
         do {
             answer = try await transport.send(request)
-        } catch let error as URLError where Self.offlineCodes.contains(error.code) {
-            throw AuthError.offline
         } catch {
-            throw AuthError.unreachable
+            throw AuthError(transportError: error)
         }
         guard (200..<300).contains(answer.status) else { throw AuthError.refused(status: answer.status) }
         return answer.body
     }
-
-    private static let offlineCodes: Set<URLError.Code> = [
-        .notConnectedToInternet, .networkConnectionLost, .dataNotAllowed, .internationalRoamingOff,
-    ]
 
     /// Replaces the decoder's own error, which can quote the answer.
     private func decode<Answer: Decodable>(_ body: Data) throws -> Answer {
