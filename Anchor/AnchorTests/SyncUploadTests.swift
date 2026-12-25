@@ -9,7 +9,8 @@ import Testing
 @testable import Anchor
 
 /// Answers requests from a list instead of the network, and records them.
-/// Past the list's end it accepts everything.
+/// Past the list's end it accepts everything. The reads of the download before
+/// each upload find an empty account and are not recorded.
 private actor StubTransport: AuthTransport {
     enum Answer {
         case status(Int, String = "")
@@ -31,6 +32,7 @@ private actor StubTransport: AuthTransport {
     }
 
     func send(_ request: URLRequest) async throws -> (body: Data, status: Int) {
+        if request.httpMethod == "GET" { return (Data("[]".utf8), 200) }
         requests.append(request)
         let answer = answers.isEmpty ? .status(201) : answers.removeFirst()
         arrivals.forEach { $0.resume() }
@@ -133,7 +135,10 @@ private final class Phone {
         client = AuthClient(
             config: config, transport: transport, store: sessions, now: { uploadTime }, onSignOut: { state.clear() }
         )
-        uploader = SyncUploader(client: client, config: config, transport: transport, state: state, now: { uploadTime })
+        uploader = SyncUploader(
+            client: client, config: config, transport: transport, state: state, settings: defaults,
+            didApply: { _ in }, now: { uploadTime }
+        )
     }
 
     deinit {
@@ -148,9 +153,9 @@ private final class Phone {
         )
     }
 
-    /// Uploads, and returns the requests that made.
+    /// Syncs, and returns the requests its upload made.
     func upload(_ store: AnchorStore) async -> [URLRequest] {
-        await uploader.upload(from: store)
+        await uploader.sync(from: store)
         return await transport.takeRequests()
     }
 }
@@ -285,14 +290,13 @@ struct SyncUploadTests {
         #expect(first.map(\.table) == ["settings"])
         #expect(await phone.upload(store).isEmpty)
 
-        let later = AnchorStore(
-            container: store.container, ownerID: store.ownerID, calendar: calendar, dayStartMinutes: 240
-        )
-        let requests = await phone.upload(later)
+        // The store still has the day start it was opened with.
+        DayClock.saveDayStart(240, defaults: phone.defaults)
+        let requests = await phone.upload(store)
         #expect(requests.map(\.table) == ["settings"])
         #expect(try requests.first?.rows.first?["day_start_minutes"] as? Int == 240)
         #expect(try requests.first?.rows.first?["updated_at"] as? String == "2026-12-24T13:14:00.000Z")
-        #expect(await phone.upload(later).isEmpty)
+        #expect(await phone.upload(store).isEmpty)
     }
 
     @Test func aDateFinerThanAMillisecondIsNotSentAgain() async throws {
@@ -372,6 +376,8 @@ struct SyncUploadTests {
         #expect(SyncStatus.failureText(for: AuthError.signedOut) == "Sign in again")
         #expect(SyncStatus.failureText(for: AuthError.refused(status: 409)) == "Server error 409")
         #expect(SyncStatus.failureText(for: AuthError.unreachable) == "No answer from the server")
+        #expect(SyncStatus.failureText(for: SyncDownload.UnreadableRows()) == "Could not read the server's rows")
+        #expect(SyncStatus.failureText(for: SyncDownload.NotSaved()) == "Could not save the download on this phone")
         #expect(SyncStatus.failureText(for: CocoaError(.fileReadUnknown)) == "Could not read the data on this phone")
     }
 
@@ -400,14 +406,15 @@ struct SyncUploadTests {
         let sessions = InMemorySessionStore(StoredAccount(session: Phone.session(for: otherUserID)))
         let client = AuthClient(config: config, transport: phone.transport, store: sessions, now: { uploadTime })
         let uploader = SyncUploader(
-            client: client, config: config, transport: phone.transport, state: phone.state, now: { uploadTime }
+            client: client, config: config, transport: phone.transport, state: phone.state, settings: phone.defaults,
+            didApply: { _ in }, now: { uploadTime }
         )
-        await uploader.upload(from: store)
+        await uploader.sync(from: store)
         // The first account's time is not shown for the second.
         #expect(phone.state.status == SyncStatus(lastFinished: nil, failure: "Server error 500"))
         _ = await phone.transport.takeRequests()
 
-        await uploader.upload(from: store)
+        await uploader.sync(from: store)
         let requests = await phone.transport.takeRequests()
         #expect(requests.map(\.table) == tables)
         #expect(try requests.first?.rows.first?["owner_id"] as? String == otherUserID.uuidString)
@@ -433,7 +440,7 @@ struct SyncUploadTests {
     @Test func signingOutDuringAnUploadLeavesNothingBehind() async throws {
         let store = try filledStore()
         let phone = try Phone(isHolding: true)
-        let upload = Task { await phone.uploader.upload(from: store) }
+        let upload = Task { await phone.uploader.sync(from: store) }
         await phone.transport.waitForFirstRequest()
         phone.state.clear()
         await phone.transport.release()
@@ -448,9 +455,9 @@ struct SyncUploadTests {
     @Test func aCallDuringAnUploadSendsNothing() async throws {
         let store = try filledStore()
         let phone = try Phone(isHolding: true)
-        let first = Task { await phone.uploader.upload(from: store) }
+        let first = Task { await phone.uploader.sync(from: store) }
         await phone.transport.waitForFirstRequest()
-        let second = Task { await phone.uploader.upload(from: store) }
+        let second = Task { await phone.uploader.sync(from: store) }
         // Long enough for the second call to reach the uploader.
         try await Task.sleep(for: .milliseconds(200))
         await phone.transport.release()
@@ -464,21 +471,21 @@ struct SyncUploadTests {
         let store = try filledStore()
         let phone = try Phone([.status(201), .hang])
         let started = ContinuousClock.now
-        await phone.uploader.upload(from: store, within: .seconds(1))
+        await phone.uploader.sync(from: store, within: .seconds(1))
         #expect(ContinuousClock.now - started < .seconds(20))
         #expect(await phone.transport.takeRequests().map(\.table) == ["anchors", "habits"])
         #expect(phone.state.status == SyncStatus())
 
         // The first call may only join the stopped upload.
-        await phone.uploader.upload(from: store)
-        await phone.uploader.upload(from: store)
+        await phone.uploader.sync(from: store)
+        await phone.uploader.sync(from: store)
         #expect(await phone.transport.takeRequests().map(\.table) == Array(tables.dropFirst()))
         #expect(phone.state.status == SyncStatus(lastFinished: uploadTime, failure: nil))
     }
 
     @Test func anUploadWithinTheLimitFinishes() async throws {
         let phone = try Phone()
-        await phone.uploader.upload(from: try filledStore(), within: SyncUploader.reminderLimit)
+        await phone.uploader.sync(from: try filledStore(), within: SyncUploader.reminderLimit)
         #expect(await phone.transport.requests.map(\.table) == tables)
         #expect(phone.state.status.lastFinished == uploadTime)
         #expect(SyncUploader.reminderLimit == .seconds(10))
@@ -526,7 +533,7 @@ struct SyncUploadTests {
         let store = try filledStore()
         await model.syncNow {
             #expect(model.isSyncing)
-            await phone.uploader.upload(from: store)
+            await phone.uploader.sync(from: store)
             return nil
         }
         #expect(!model.isSyncing)

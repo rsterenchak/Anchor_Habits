@@ -2,11 +2,11 @@
 //  SyncUpload.swift
 //  Anchor
 //
-//  The one-way upload to the sync server: every record of the store the
-//  server does not have yet, while an account is signed in. The phone stays
-//  the source of truth. The upload reads the store through `dataExport()`,
-//  never writes to it, and downloads nothing. "Sync now" follows it with the
-//  check in SyncDownload.swift, which writes nothing either.
+//  One sync with the server while an account is signed in: a download of what
+//  changed there, then an upload of every record the server does not have yet.
+//  The download comes first, so a phone that has just signed in takes what
+//  the account holds before it sends anything. Reading the rows is in
+//  SyncDownload.swift, and SyncApply.swift alone writes them to the store.
 //
 //  Which records to send comes from a ledger of what was sent, not from the
 //  time of the last upload: a restore adds records with old `updatedAt`
@@ -17,6 +17,7 @@
 
 import Foundation
 import os
+import WidgetKit
 
 // MARK: Ledger
 
@@ -39,6 +40,15 @@ nonisolated struct SyncLedger: Codable, Equatable, Sendable {
     struct Settings: Codable, Equatable, Sendable {
         var workDays: [Int]
         var dayStartMinutes: Int
+
+        init(workDays: [Int], dayStartMinutes: Int) {
+            self.workDays = workDays
+            self.dayStartMinutes = dayStartMinutes
+        }
+
+        init(_ export: DataExport) {
+            self.init(workDays: export.workDays, dayStartMinutes: export.dayStartMinutes ?? 0)
+        }
     }
 
     let userID: UUID
@@ -46,8 +56,12 @@ nonisolated struct SyncLedger: Codable, Equatable, Sendable {
     var settings: Settings?
     /// Per table, each sent record's id and the `updatedAt` it was sent with,
     /// in whole milliseconds since 1970: the precision that is sent, and a
-    /// number a file gives back exactly.
+    /// number a file gives back exactly. A downloaded record counts as sent.
     private var sent: [String: [String: Int64]] = [:]
+    /// Per table, the newest `synced_at` a finished download read, as the
+    /// server wrote it. Optional, so a ledger file from before downloads
+    /// still decodes.
+    var cursors: [String: String]?
 
     init(userID: UUID) {
         self.userID = userID
@@ -64,6 +78,28 @@ nonisolated struct SyncLedger: Codable, Equatable, Sendable {
         }
     }
 
+    /// Records the rows a download read whose record the store, exported as
+    /// `store` after it, holds as it was read, so they are not sent back. A
+    /// record the download retired is left out, so that its deletion is sent.
+    mutating func record(_ rows: SyncDownload.Rows, heldIn store: DataExport, plan: SyncDownload.Plan) {
+        record(rows.anchors, heldIn: store.anchors.map { ($0.id, $0.updatedAt) }, except: plan.anchors.retired)
+        record(rows.habits, heldIn: store.habits.map { ($0.id, $0.updatedAt) }, except: plan.habits.retired)
+        record(rows.completions, heldIn: store.completions.map { ($0.id, $0.updatedAt) }, except: plan.completions.retired)
+        record(rows.dayOverrides, heldIn: store.dayOverrides.map { ($0.id, $0.updatedAt) }, except: plan.dayOverrides.retired)
+        record(rows.pauses, heldIn: store.pauses.map { ($0.id, $0.updatedAt) }, except: plan.pauses.retired)
+        if let row = rows.settings {
+            let account = Settings(workDays: row.workDays, dayStartMinutes: row.dayStartMinutes)
+            if plan.settings == account || account == Settings(store) { settings = account }
+        }
+    }
+
+    private mutating func record<Row: SyncRecordRow>(
+        _ rows: [Row], heldIn records: [(id: UUID, updatedAt: Date)], except retired: Set<UUID>
+    ) {
+        let held = Dictionary(records.map { ($0.id, Self.milliseconds($0.updatedAt)) }, uniquingKeysWith: max)
+        record(rows.filter { !retired.contains($0.id) && held[$0.id] == Self.milliseconds($0.updatedAt) })
+    }
+
     /// The precision in which two times of a record are compared.
     static func milliseconds(_ date: Date) -> Int64 {
         Int64((date.timeIntervalSince1970 * 1000).rounded())
@@ -72,16 +108,18 @@ nonisolated struct SyncLedger: Codable, Equatable, Sendable {
 
 // MARK: Status
 
-/// How the uploads have gone, and how the Account row and sheet say it.
+/// How the syncs have gone, and how the Account row and sheet say it.
 nonisolated struct SyncStatus: Equatable, Sendable {
-    /// When an upload last finished with nothing left to send.
+    /// When a sync last finished, its download and its upload both.
     var lastFinished: Date?
-    /// Why the last upload stopped, or nil when it finished.
+    /// Why the last sync failed, or nil when it finished.
     var failure: String?
 
     /// The failure's text: a status code at most, never what was sent.
     static func failureText(for error: Error) -> String {
-        switch error as? AuthError {
+        if error is SyncDownload.UnreadableRows { return "Could not read the server's rows" }
+        if error is SyncDownload.NotSaved { return "Could not save the download on this phone" }
+        return switch error as? AuthError {
         case .offline: "No connection"
         case .signedOut: "Sign in again"
         case .refused(let status): "Server error \(status)"
@@ -137,8 +175,8 @@ nonisolated struct SyncStatus: Equatable, Sendable {
 
 /// Keeps the ledger, in a file, and the status, in UserDefaults.
 ///
-/// A sign-out clears both, and can come while an upload waits on the network.
-/// So each upload writes under the run number it began with, and a write from
+/// A sign-out clears both, and can come while a sync waits on the network.
+/// So each sync writes under the run number it began with, and a write from
 /// a run older than the last `clear()` is dropped.
 nonisolated final class SyncState: Sendable {
     static let shared = SyncState(
@@ -180,15 +218,6 @@ nonisolated final class SyncState: Sendable {
             if kept.userID == userID { return (run, kept) }
             clearStatus()
             return (run, SyncLedger(userID: userID))
-        }
-    }
-
-    /// What `begin(for:)` returns, for a check, which changes nothing: the
-    /// status that came with another user's ledger stays.
-    func read(for userID: UUID) -> (run: Int, ledger: SyncLedger) {
-        currentRun.withLock { run in
-            let kept = keptLedger().flatMap { $0.userID == userID ? $0 : nil }
-            return (run, kept ?? SyncLedger(userID: userID))
         }
     }
 
@@ -252,17 +281,23 @@ nonisolated final class SyncState: Sendable {
 
 // MARK: Uploader
 
-/// Sends the store's unsent records, and checks what a download would change.
-/// Use `shared` in the app, so only one upload or check runs at a time.
+/// Syncs the store with the account: a download, then an upload. Use `shared`
+/// in the app, so only one sync runs at a time.
 actor SyncUploader {
     nonisolated static let shared = SyncUploader(
         client: .shared,
         config: .live,
         transport: URLSessionTransport(),
-        state: .shared
+        state: .shared,
+        settings: UserDefaults(suiteName: OwnerID.appGroup),
+        didApply: showDownload(in:)
     )
 
-    /// How long an upload may hold up a reminder's button.
+    /// Posted on the main thread when a download has changed the store or the
+    /// settings, for `ContentView` to open the store again.
+    nonisolated static let storeDidChange = Notification.Name("SyncUploader.storeDidChange")
+
+    /// How long a sync may hold up a reminder's button.
     nonisolated static let reminderLimit: Duration = .seconds(10)
     /// The most rows in one request.
     private static let batchSize = 500
@@ -271,121 +306,203 @@ actor SyncUploader {
     private let config: SupabaseConfig
     private let transport: any AuthTransport
     private let state: SyncState
+    /// Where the work days and the day start are kept. UserDefaults is safe to
+    /// use from any thread.
+    private nonisolated(unsafe) let settings: UserDefaults?
+    private let didApply: @MainActor @Sendable (AnchorStore) async -> Void
     private let now: @Sendable () -> Date
 
-    /// The upload in flight.
-    private var running: Task<Void, Never>?
-    /// The check in flight, which an upload waits for.
-    private var checking: Task<SyncDownload.Check?, Never>?
+    /// The sync in flight. Its value is nil when there is nothing to say of
+    /// its download.
+    private var running: Task<SyncDownload.Outcome?, Never>?
 
+    /// `didApply` runs after a download that changed anything, before the
+    /// upload.
     init(
         client: AuthClient,
         config: SupabaseConfig,
         transport: any AuthTransport,
         state: SyncState,
+        settings: UserDefaults?,
+        didApply: @escaping @MainActor @Sendable (AnchorStore) async -> Void,
         now: @escaping @Sendable () -> Date = { Date() }
     ) {
         self.client = client
         self.config = config
         self.transport = transport
         self.state = state
+        self.settings = settings
+        self.didApply = didApply
         self.now = now
     }
 
-    /// Uploads what the server does not have yet, when an account is signed
-    /// in. The outcome is recorded in the state; nothing is thrown.
+    /// Downloads what changed on the account since the last sync and uploads
+    /// what the server does not have yet, when an account is signed in. The
+    /// outcome is recorded in the state; nothing is thrown.
     ///
-    /// During an upload, a second call sends nothing and returns when that
-    /// upload ends.
-    func upload(from store: AnchorStore) async {
-        await (running ?? start(store)).value
+    /// During a sync, a second call starts nothing and returns when that sync
+    /// ends.
+    func sync(from store: AnchorStore) async {
+        _ = await (running ?? start(store)).value
     }
 
-    /// `upload(from:)`, stopped where it is after `limit`. The limit also
-    /// stops an upload that was already running: this is for a caller the
-    /// system suspends the app after, which would cut the upload off anyway.
-    func upload(from store: AnchorStore, within limit: Duration) async {
-        let upload = running ?? start(store)
-        // Not a task group, which would wait for the upload past the limit
-        // while the upload waits on the client's shared token refresh.
+    /// `sync(from:)`, stopped where it is after `limit`. A download is applied
+    /// whole or not at all. The limit also stops a sync that was already
+    /// running: this is for a caller the system suspends the app after, which
+    /// would cut the sync off anyway.
+    func sync(from store: AnchorStore, within limit: Duration) async {
+        let sync = running ?? start(store)
+        // Not a task group, which would wait for the sync past the limit
+        // while the sync waits on the client's shared token refresh.
         let (ended, end) = AsyncStream<Never>.makeStream()
         Task {
-            await upload.value
+            _ = await sync.value
             end.finish()
         }
         let timer = Task {
             try await Task.sleep(for: limit)
-            upload.cancel()
+            sync.cancel()
             end.finish()
         }
         for await _ in ended {}
         timer.cancel()
     }
 
-    /// "Sync now": `upload(from:)`, then a check of what a download would
-    /// change, whether or not the upload went well. The check reads the
-    /// account's rows and writes nothing, here or on the server. Returns nil
-    /// when there is nothing to say: no account is signed in, or it was
-    /// signed out meanwhile.
-    func uploadAndCheck(from store: AnchorStore) async -> SyncDownload.Check? {
-        await upload(from: store)
-        // Another upload can have started since.
-        while let running { await running.value }
-        if let checking { return await checking.value }
-        let task = Task {
-            let check = await check(store)
-            checking = nil
-            return check
-        }
-        checking = task
-        return await task.value
+    /// "Sync now": a sync that reads every row of the account, whatever was
+    /// read before, which puts right a phone that missed something. Returns
+    /// how its download went, or nil when there is nothing to say: no account
+    /// is signed in, it was signed out meanwhile, or the sync was stopped.
+    func syncNow(from store: AnchorStore) async -> SyncDownload.Outcome? {
+        // The sync in flight may read only what changed.
+        while let running { _ = await running.value }
+        return await start(store, readsEverything: true).value
     }
 
     /// A task of its own, so a view that goes away does not stop it.
-    private func start(_ store: AnchorStore) -> Task<Void, Never> {
+    private func start(_ store: AnchorStore, readsEverything: Bool = false) -> Task<SyncDownload.Outcome?, Never> {
         let task = Task {
-            _ = await checking?.value
-            await run(store)
+            let outcome = await run(store, readsEverything: readsEverything)
             running = nil
+            return outcome
         }
         running = task
         return task
     }
 
-    private func run(_ store: AnchorStore) async {
-        guard config.isConfigured, let userID = await client.userID() else { return }
-        var (run, ledger) = state.begin(for: userID)
+    private func run(_ store: AnchorStore, readsEverything: Bool) async -> SyncDownload.Outcome? {
+        guard config.isConfigured, let userID = await client.userID() else { return nil }
+        let (run, kept) = state.begin(for: userID)
+        var ledger = kept
+
+        var applied: Applied?
+        var downloadError: Error?
         do {
-            let export = try await store.dataExport(at: now())
-            // Later tables refer to earlier ones.
-            try await send(export.anchors.map { SyncAnchorRow($0, accountID: userID) }, run: run, ledger: &ledger)
-            try await send(export.habits.map { SyncHabitRow($0, accountID: userID) }, run: run, ledger: &ledger)
-            try await send(export.completions.map { SyncCompletionRow($0, accountID: userID) }, run: run, ledger: &ledger)
-            try await send(export.dayOverrides.map { SyncDayOverrideRow($0, accountID: userID) }, run: run, ledger: &ledger)
-            try await send(export.pauses.map { SyncPauseRow($0, accountID: userID) }, run: run, ledger: &ledger)
-            try await sendSettings(SyncSettingsRow(export, accountID: userID, updatedAt: now()), run: run, ledger: &ledger)
-            state.finish(at: now(), run: run)
+            let reader = SyncDownload.Reader(
+                config: config, userID: userID, cursors: readsEverything ? [:] : ledger.cursors ?? [:]
+            ) { try await self.send($0, run: run) }
+            let result = try await apply(try await reader.read(), to: store, ledger: ledger, run: run)
+            ledger = result.ledger
+            applied = result
+            if result.plan.changesAnything { await didApply(store) }
         } catch {
-            // Stopped by the limit or a sign-out, which is no failure.
-            if Task.isCancelled || error is CancellationError { return }
-            state.fail(SyncStatus.failureText(for: error), run: run)
+            if Self.isStopped(by: error) { return nil }
+            downloadError = error
         }
+
+        // The upload goes ahead without the download: the server keeps the
+        // newest of each record.
+        var uploaded: DataExport?
+        var uploadError: Error?
+        do {
+            // A phone that has not read the account yet must not put its own
+            // settings over the account's.
+            let sendsSettings = downloadError == nil || ledger.settings != nil
+            uploaded = try await upload(store, userID: userID, sendsSettings: sendsSettings, run: run, ledger: &ledger)
+        } catch {
+            if !Self.isStopped(by: error) { uploadError = error }
+        }
+
+        if let error = downloadError ?? uploadError {
+            state.fail(SyncStatus.failureText(for: error), run: run)
+        } else if uploaded != nil {
+            state.finish(at: now(), run: run)
+        }
+        // After a sign-out the outcome is of an account the phone has left.
+        guard state.isCurrent(run) else { return nil }
+        if let downloadError { return .init(error: downloadError) }
+        return applied.map { .init(rows: $0.rows, plan: $0.plan, uploaded: uploaded) }
     }
 
-    private func check(_ store: AnchorStore) async -> SyncDownload.Check? {
-        guard config.isConfigured, let userID = await client.userID() else { return nil }
-        let (run, ledger) = state.read(for: userID)
-        let result: SyncDownload.Check
+    /// Whether `error` comes from the limit or a sign-out, which is no
+    /// failure.
+    private static func isStopped(by error: Error) -> Bool {
+        Task.isCancelled || error is CancellationError
+    }
+
+    // MARK: Download
+
+    /// A download that was applied and saved.
+    private struct Applied: Sendable {
+        var rows: SyncDownload.Rows
+        var plan: SyncDownload.Plan
+        /// With the rows and the cursors of the download in it.
+        var ledger: SyncLedger
+    }
+
+    /// Applies what was read and then moves the cursors, with nothing awaited
+    /// in between, so a sync is never stopped half-way through it.
+    @MainActor
+    private func apply(
+        _ reading: SyncDownload.Reading, to store: AnchorStore, ledger: SyncLedger, run: Int
+    ) throws -> Applied {
+        try Task.checkCancellation()
+        guard state.isCurrent(run) else { throw CancellationError() }
+        let plan: SyncDownload.Plan
         do {
-            let reader = SyncDownload.Reader(config: config, userID: userID) { try await self.send($0, run: run) }
-            let rows = try await reader.rows()
-            let export = try await store.dataExport(at: now())
-            result = .init(rows: rows, plan: SyncDownload.plan(rows, into: export, lastSent: ledger.settings))
+            plan = try store.applyDownload(reading.rows, lastSent: ledger.settings, now: now(), settings: settings)
         } catch {
-            result = .init(error: error)
+            throw SyncDownload.NotSaved()
         }
-        // After a sign-out the result is of an account the phone has left.
-        return state.isCurrent(run) ? result : nil
+        var updated = ledger
+        if !reading.cursors.isEmpty {
+            updated.cursors = (ledger.cursors ?? [:]).merging(reading.cursors) { $1 }
+        }
+        // Without the export the rows are sent back, which changes nothing.
+        if let export = try? store.syncExport(at: now(), settings: settings) {
+            updated.record(reading.rows, heldIn: export, plan: plan)
+        }
+        if updated != ledger { state.save(updated, run: run) }
+        return Applied(rows: reading.rows, plan: plan, ledger: updated)
+    }
+
+    /// Shows a download that changed something: in the widget, in the app's
+    /// tabs and in the reminders. Returns once the reminders are refreshed.
+    @MainActor
+    private static func showDownload(in store: AnchorStore) async {
+        WidgetCenter.shared.reloadAllTimelines()
+        NotificationCenter.default.post(name: storeDidChange, object: nil)
+        // Opened again, for the day start the download may have saved.
+        await ReminderScheduler.refreshAndWait(store: AnchorStore(container: store.container))
+    }
+
+    // MARK: Upload
+
+    /// Sends what the server does not have yet, and returns the export it was
+    /// taken from.
+    private func upload(
+        _ store: AnchorStore, userID: UUID, sendsSettings: Bool, run: Int, ledger: inout SyncLedger
+    ) async throws -> DataExport {
+        let export = try await store.syncExport(at: now(), settings: settings)
+        // Later tables refer to earlier ones.
+        try await send(export.anchors.map { SyncAnchorRow($0, accountID: userID) }, run: run, ledger: &ledger)
+        try await send(export.habits.map { SyncHabitRow($0, accountID: userID) }, run: run, ledger: &ledger)
+        try await send(export.completions.map { SyncCompletionRow($0, accountID: userID) }, run: run, ledger: &ledger)
+        try await send(export.dayOverrides.map { SyncDayOverrideRow($0, accountID: userID) }, run: run, ledger: &ledger)
+        try await send(export.pauses.map { SyncPauseRow($0, accountID: userID) }, run: run, ledger: &ledger)
+        if sendsSettings {
+            try await sendSettings(SyncSettingsRow(export, accountID: userID, updatedAt: now()), run: run, ledger: &ledger)
+        }
+        return export
     }
 
     /// Sends the rows the ledger does not hold, and saves the ledger after
@@ -421,7 +538,7 @@ actor SyncUploader {
         _ = try await send(request, run: run)
     }
 
-    /// Sends one request of an upload or a check and returns the body of a
+    /// Sends one request of a sync and returns the body of a
     /// 200–299 answer. A 401 renews the token and tries once more.
     private func send(_ request: URLRequest, run: Int) async throws -> Data {
         try Task.checkCancellation()

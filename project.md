@@ -32,7 +32,7 @@ This brief covers the first phase only: the iOS app, its widget and its notifica
 - **Stats screen.** The tab the app opens on: today's check-off strip, this week's daily scores, 30-day percentage and streak per habit. As in `docs/mockups/stats-screen.html`. The mockup does not yet draw the day-of-week pattern, the slot hit rate or the daily score history.
 - **Today screen.** Every habit due today in one list, in the routine order, each row with its anchor. As in `docs/mockups/today-screen.html`.
 - **Habits screen.** One card per habit with its schedule, streak and a four-week heatmap. As in `docs/mockups/habits-screen.html`. Rows below the cards set the work days and the day start, export the data, pick a backup folder, restore from a backup file, which shows what it would add and asks before writing anything, and open the account sheet.
-- **Account.** Opened from the "Account" row on the Habits screen. A sheet signs in with a code sent by email, and signs out. Signed in, it says when the phone last uploaded, or why the last upload failed, and "Sync now" uploads at once, then says how many habits and check-offs are on the account and what a download would change on this phone. Signing in or out, uploading and that check change no habit. As in `docs/mockups/account-sheet.html`.
+- **Account.** Opened from the "Account" row on the Habits screen. A sheet signs in with a code sent by email, and signs out. Signed in, it says when the phone last synced, or why the last sync failed, and "Sync now" syncs at once, then says how many habits and check-offs are on the account and what the download changed on this phone. Signing out changes no habit. As in `docs/mockups/account-sheet.html`.
 - **Habit editor.** One scrolling form: name, how often, skip on free days, anchor picked from a reusable list, second chance, reminder level. As in `docs/mockups/habit-editor.html`. The mockup draws only the "Every day" state; "Certain days" and "Times a week" are described in its header comment.
 - **Day-type settings.** Where the work days that make a weekday a routine day are set. No mockup exists yet.
 - **Yesterday card.** The only past-day correction: a closed row at the top of the Today screen that opens to list what yesterday left open, with an "I did it" button for each. Only yesterday can be corrected, in the app and not the widget. As in `docs/mockups/yesterday-card.html`.
@@ -75,7 +75,7 @@ Ruled out:
 
 Later phases, not now. These are decided and wanted, but must not be proposed from this brief; they enter the backlog as task rows once the iOS app works:
 
-- **Supabase sync.** The phone stays local-first and syncs in the background. Phase two. The phone now uploads its records while an account is signed in, and can read the account's rows back and say what a download would change; applying a download and a second phone are still to come.
+- **Supabase sync.** The phone stays local-first and syncs in the background. Phase two. Phones signed in to the same account now both send and take changes, the newest change to a record winning, whenever the app is opened or a reminder's button is used. A phone's widget and reminders learn of the other phone's check-offs only then.
 - **Web app with full parity**: check-off, stats, and creating and editing habits, schedules and reminders. Phase three. It comes last because the widget is what fixes "stopped opening it", and a web page alone would repeat that failure.
 
 Possibly later, undecided:

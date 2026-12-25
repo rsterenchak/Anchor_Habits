@@ -4,10 +4,9 @@
 //
 //  The Habits screen's "Account" row and the sheet it opens, from
 //  docs/mockups/account-sheet.html: an email field, then the emailed code,
-//  then the signed-in email, the last upload, what a download would change,
-//  "Sync now" and "Sign out". Signing in or out, uploading and checking the
-//  download change no habit, so nothing here reloads the widget or the
-//  reminders.
+//  then the signed-in email, the last sync, what its download did, "Sync now"
+//  and "Sign out". Nothing here reloads the widget or the reminders:
+//  `SyncUploader` does, after a download that changed something.
 //
 //  The state is in AccountModel, not in the views, and ContentView presents
 //  the sheet: the Habits screen is rebuilt each time the app returns to the
@@ -38,14 +37,14 @@ final class AccountModel {
     private let now: () -> Date
 
     private(set) var status = AccountStatus.signedOut
-    /// How the uploads have gone.
+    /// How the syncs have gone.
     private(set) var sync = SyncStatus()
-    /// What the last "Sync now" found a download would change. Kept nowhere
-    /// else, and forgotten at sign-out.
-    private(set) var downloadCheck: SyncDownload.Check?
-    /// Whether "Sync now" is waiting for its upload and check.
+    /// What the download of the last "Sync now" did. Kept nowhere else, and
+    /// forgotten at sign-out.
+    private(set) var download: SyncDownload.Outcome?
+    /// Whether "Sync now" is waiting for its sync.
     private(set) var isSyncing = false
-    /// Goes up by one at each sign-in, for ContentView to upload after it.
+    /// Goes up by one at each sign-in, for ContentView to sync after it.
     private(set) var signIns = 0
     var isSheetShown = false
     var email = ""
@@ -110,7 +109,7 @@ final class AccountModel {
         guard isAvailable else { return }
         status = await client.status()
         sync = syncState.status
-        if case .signedIn = status {} else { downloadCheck = nil }
+        if case .signedIn = status {} else { download = nil }
     }
 
     func openSheet() {
@@ -164,11 +163,11 @@ final class AccountModel {
         await refresh()
     }
 
-    /// Runs `sync`, an upload and then a check, which "Sync now" waits for.
-    func syncNow(_ sync: () async -> SyncDownload.Check?) async {
+    /// Runs `sync`, which "Sync now" waits for.
+    func syncNow(_ sync: () async -> SyncDownload.Outcome?) async {
         guard !isWorking, !isSyncing else { return }
         isSyncing = true
-        downloadCheck = await sync()
+        download = await sync()
         isSyncing = false
         await refresh()
     }
@@ -187,7 +186,7 @@ final class AccountModel {
 
 // MARK: Row
 
-/// "Off", "On" with the last upload, or "Sign in again" once the server has
+/// "Off", "On" with the last sync, or "Sign in again" once the server has
 /// ended the session.
 struct AccountRow: View {
     let account: AccountModel
@@ -219,9 +218,8 @@ struct AccountRow: View {
 
 struct AccountSheet: View {
     @Bindable var account: AccountModel
-    /// Uploads the store and checks what a download would change, for "Sync
-    /// now".
-    let sync: () async -> SyncDownload.Check?
+    /// Syncs the store, reading every row of the account, for "Sync now".
+    let sync: () async -> SyncDownload.Outcome?
 
     @Environment(\.dismiss) private var dismiss
     @State private var isConfirmingSignOut = false
@@ -323,8 +321,8 @@ struct AccountSheet: View {
             if let failure = account.sync.failure {
                 line(failure)
             }
-            if let check = account.downloadCheck {
-                ForEach(check.lines, id: \.self) { line($0) }
+            if let download = account.download {
+                ForEach(download.lines, id: \.self) { line($0) }
             }
         }
         .accessibilityElement(children: .combine)
