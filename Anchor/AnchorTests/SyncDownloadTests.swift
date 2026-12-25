@@ -239,7 +239,7 @@ private func rows(_ export: DataExport) -> SyncDownload.Rows {
 
 /// The plan for a server holding `server` and a phone holding `phone`.
 private func plan(_ server: DataExport, into phone: DataExport) -> SyncDownload.Plan {
-    SyncDownload.plan(rows(server), into: phone, lastSent: nil)
+    SyncDownload.plan(rows(server), into: phone, lastSent: nil, calendar: calendar)
 }
 
 @MainActor
@@ -641,6 +641,37 @@ struct SyncDownloadTests {
         ))
         let tie = export(pauses: [pause(9, "2026-12-12", "2026-12-20", updated: date(5))])
         #expect(plan(tie, into: phone).pauses == .init(added: [id(9)], retired: [id(10)]))
+    }
+
+    // The phone's export is made on 2026-12-05.
+
+    @Test func aPauseThatEndedIsNoDuplicateOfTheNextOne() {
+        let ended = pause(10, "2026-12-01", "2026-12-04", updated: date(4))
+        let next = pause(11, "2026-12-04", "2026-12-10", updated: date(5))
+        #expect(plan(export(), into: export(pauses: [ended, next])).pauses == .init())
+        #expect(plan(export(pauses: [next]), into: export(pauses: [ended])).pauses == .init(added: [id(11)]))
+        // Nor does it make the other one go when it is the one updated last.
+        let endedLater = pause(10, "2026-12-01", "2026-12-04", updated: date(6))
+        #expect(plan(export(), into: export(pauses: [endedLater, next])).pauses == .init())
+    }
+
+    @Test func overlappingPausesThatHaveNotEndedLeaveOne() {
+        let newer = pause(11, "2026-12-04", "2026-12-10", updated: date(5))
+        for lastDay in ["2026-12-05", "2026-12-06"] {
+            let older = pause(10, "2026-12-01", lastDay, updated: date(4))
+            #expect(plan(export(), into: export(pauses: [older, newer])).pauses == .init(retired: [id(10)]), "\(lastDay)")
+        }
+    }
+
+    @Test func whetherAPauseHasEndedFollowsTheDayStart() {
+        let older = pause(10, "2026-12-01", "2026-12-04", updated: date(3))
+        let newer = pause(11, "2026-12-04", "2026-12-10", updated: date(4))
+        // At 2 AM on the 5th it is still the 4th until 4 AM.
+        var phone = export(pauses: [older, newer], dayStart: 240)
+        phone.exportedAt = date(5, hour: 2)
+        #expect(plan(export(), into: phone).pauses == .init(retired: [id(10)]))
+        phone.exportedAt = date(5, hour: 4)
+        #expect(plan(export(), into: phone).pauses == .init())
     }
 
     // MARK: Settings

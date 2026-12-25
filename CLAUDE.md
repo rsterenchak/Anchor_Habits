@@ -55,6 +55,7 @@ Personal habit tracker for iPhone: a SwiftUI app plus a WidgetKit home-screen wi
 - The session is one Keychain item of the app's own, with no access group, so the widget cannot read it. Get a token from `AuthClient.shared.accessToken()`, which refreshes it when needed, and make no second client in the app: each refresh token works once.
 - Never print or log a token, a code or the key, and put none in an error message.
 - The server's tables are created by SQL that Robert runs by hand in Supabase. A run never runs SQL and holds no server credentials.
+- The overlapping-pause rule in `SyncDownload.plan` looks only at pauses whose last day is today or later, the ones the store keeps one of. One phone can start a pause on the last day of a pause that has ended, so that pair is no duplicate, and retiring the ended one would turn its other days into missed ones.
 - The keys in `SyncRows.swift` must match the server's columns exactly. A task that adds, renames or removes a row key leaves its PR open with "hold for review" and gives in it the SQL Robert must run before the build that sends the key.
 - Every row of one type encodes the same keys, a nil value as JSON null, because the server refuses a batch whose objects differ in their keys. The synthesized `Encodable` drops nil optionals, so a row with one writes `encode(to:)` by hand.
 - Sync code lives in the app target only and never writes to the SwiftData store, until a task held for review changes that.
