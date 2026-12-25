@@ -8,7 +8,7 @@ import SwiftData
 
 /// Creates the SwiftData container both processes open.
 nonisolated enum AnchorPersistence {
-    static let schema = Schema([Habit.self, HabitAnchor.self, Completion.self, DayOverride.self, HabitPause.self])
+    static let schema = Schema(versionedSchema: AnchorSchemaV1.self)
 
     /// The on-disk store lives in the App Group container, so the app and the
     /// widget read and write the same data. Pass `inMemory: true` in tests.
@@ -19,7 +19,17 @@ nonisolated enum AnchorPersistence {
             isStoredInMemoryOnly: inMemory,
             groupContainer: inMemory ? .none : .identifier(OwnerID.appGroup)
         )
-        return try ModelContainer(for: schema, configurations: [configuration])
+        return try makeContainer(configuration: configuration)
+    }
+
+    /// Opens the store file at `url` instead of the one in the App Group, so
+    /// a test can check a store on disk. The app and the widget never call it.
+    static func makeContainer(storeURL url: URL) throws -> ModelContainer {
+        try makeContainer(configuration: ModelConfiguration("Anchor", schema: schema, url: url))
+    }
+
+    private static func makeContainer(configuration: ModelConfiguration) throws -> ModelContainer {
+        try ModelContainer(for: schema, migrationPlan: AnchorMigrationPlan.self, configurations: [configuration])
     }
 }
 
