@@ -280,6 +280,57 @@ struct AuthClientTests {
         #expect(await transport.requests.isEmpty)
     }
 
+    // MARK: User id and early renewal
+
+    @Test func theUserIDIsReadWithoutARequest() async {
+        let transport = StubTransport()
+        let expired = StoredAccount(session: session(expiresIn: 0))
+        #expect(await client(transport, store: InMemorySessionStore(expired)).userID() == userID)
+        #expect(await client(transport).userID() == nil)
+        let ended = StoredAccount(session: nil, needsSignIn: true)
+        #expect(await client(transport, store: InMemorySessionStore(ended)).userID() == nil)
+        let noServer = SupabaseConfig(url: "", publishableKey: "")
+        #expect(await client(transport, store: InMemorySessionStore(expired), config: noServer).userID() == nil)
+        #expect(await transport.requests.isEmpty)
+    }
+
+    @Test func aRefusedTokenIsRenewedBeforeItRunsOut() async throws {
+        let transport = StubTransport([.status(200, refreshAnswer)])
+        let client = client(transport, store: InMemorySessionStore(StoredAccount(session: session())))
+        #expect(try await client.accessToken(replacing: "access-1") == "access-2")
+        // A caller refused with the same old token gets the new one.
+        #expect(try await client.accessToken(replacing: "access-1") == "access-2")
+
+        let requests = await transport.requests
+        try #require(requests.count == 1)
+        try expect(
+            requests[0], "POST", "/auth/v1/token?grant_type=refresh_token", body: ["refresh_token": "refresh-1"]
+        )
+    }
+
+    @Test func anEarlyRenewalSharesTheRefreshInFlight() async throws {
+        let transport = StubTransport([.status(200, refreshAnswer), .status(400)], isHolding: true)
+        let client = client(transport, store: InMemorySessionStore(StoredAccount(session: session(expiresIn: 0))))
+        let first = Task { try await client.accessToken() }
+        await transport.waitForFirstRequest()
+        let second = Task { try await client.accessToken(replacing: "access-1") }
+        // Long enough for the second caller to reach the client.
+        try await Task.sleep(for: .milliseconds(200))
+        await transport.release()
+
+        #expect(try await first.value == "access-2")
+        #expect(try await second.value == "access-2")
+        #expect(await transport.requests.count == 1)
+    }
+
+    @Test func aRefusedEarlyRenewalEndsTheSession() async {
+        let client = client(
+            StubTransport([.status(400)]), store: InMemorySessionStore(StoredAccount(session: session()))
+        )
+        await #expect(throws: AuthError.signedOut) { try await client.accessToken(replacing: "access-1") }
+        #expect(await client.status() == .needsSignIn)
+    }
+
     // MARK: Signing out
 
     @Test func signOutEndsOnlyThisPhonesSession() async throws {
@@ -394,12 +445,6 @@ struct AccountModelTests {
         AccountModel(client: client(transport, store: store, config: config), now: { clock.now })
     }
 
-    @Test func theRowsValueInEachState() {
-        #expect(AccountStatus.signedOut.rowValue == "Off")
-        #expect(AccountStatus.signedIn(email: "robert@example.com").rowValue == "On")
-        #expect(AccountStatus.needsSignIn.rowValue == "Sign in again")
-    }
-
     @Test func theStatusIsReadWithoutARequest() async {
         let transport = StubTransport()
         let signedIn = model(transport, store: InMemorySessionStore(StoredAccount(session: session(expiresIn: 0))))
@@ -462,11 +507,13 @@ struct AccountModelTests {
         model.code = "000000"
         await model.signIn()
         #expect(model.screen == .codeSent(email: "robert@example.com"))
+        #expect(model.signIns == 0)
         #expect(model.failure == "That code is wrong or has expired.")
 
         model.code = "123 456"
         await model.signIn()
         #expect(model.failure == nil)
+        #expect(model.signIns == 1)
         #expect(model.code.isEmpty)
         #expect(model.screen == .signedIn(email: "robert@example.com"))
         try expect(

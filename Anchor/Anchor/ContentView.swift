@@ -69,11 +69,19 @@ struct ContentView: View {
         // The app is dark graphite whatever the system setting.
         .preferredColorScheme(.dark)
         .sheet(isPresented: $account.isSheetShown) {
-            AccountSheet(account: account)
+            AccountSheet(account: account) { await SyncUploader.shared.upload(from: store) }
         }
         .task {
             ReminderScheduler.refresh(store: store)
             await BackupFolder.backUpIfDue(store: store)
+            await SyncUploader.shared.upload(from: store)
+        }
+        .onChange(of: account.signIns) {
+            Task { await SyncUploader.shared.upload(from: store) }
+        }
+        // The Account row and its sheet both show the model.
+        .onReceive(NotificationCenter.default.publisher(for: SyncState.didChange)) { _ in
+            Task { await account.refresh() }
         }
         .onAppear {
             if ReminderResponder.wantsToday {
@@ -109,16 +117,20 @@ struct ContentView: View {
     /// does for each read, shows what is on disk now. The app can also sit in
     /// memory past midnight, so the day is read again too. The reminders
     /// follow, since the widget's check-offs never reach them on their own,
-    /// and the day's backup is written if it is due.
+    /// the day's backup is written if it is due, and what changed is uploaded
+    /// if an account is signed in.
     private func reloadFromDisk() {
         today = DayClock.current().dayKey(for: .now)
         do {
             store = AnchorStore(container: try AnchorPersistence.makeContainer())
             reloadError = nil
             ReminderScheduler.refresh(store: store)
-            // Only a store that opened is backed up.
+            // Only a store that opened is backed up or uploaded.
             let store = store
-            Task { await BackupFolder.backUpIfDue(store: store) }
+            Task {
+                await BackupFolder.backUpIfDue(store: store)
+                await SyncUploader.shared.upload(from: store)
+            }
         } catch {
             reloadError = "Could not reload habits. \(error.localizedDescription)"
         }
