@@ -299,6 +299,8 @@ actor SyncUploader {
 
     /// How long a sync may hold up a reminder's button.
     nonisolated static let reminderLimit: Duration = .seconds(10)
+    /// How long a sync may run once the app is left.
+    nonisolated static let backgroundLimit: Duration = .seconds(10)
     /// The most rows in one request.
     private static let batchSize = 500
 
@@ -352,6 +354,38 @@ actor SyncUploader {
     /// would cut the sync off anyway.
     func sync(from store: AnchorStore, within limit: Duration) async {
         let sync = running ?? start(store)
+        await wait(for: sync, within: limit) { sync.cancel() }
+    }
+
+    /// A sync that sends a change just made. A sync in flight may have read
+    /// the store before the change, so this waits for it to end and then runs
+    /// one of its own.
+    func syncAfterChange(from store: AnchorStore) async {
+        while let running { _ = await running.value }
+        // The limit ran out during the wait.
+        guard !Task.isCancelled else { return }
+        _ = await start(store).value
+    }
+
+    /// `syncAfterChange(from:)`, stopped where it is after `limit`, which
+    /// covers the wait for the sync in flight too and stops that one the same
+    /// way.
+    func syncAfterChange(from store: AnchorStore, within limit: Duration) async {
+        let sync = Task { await syncAfterChange(from: store) }
+        await wait(for: sync, within: limit) { await self.stop(sync) }
+    }
+
+    /// Stops a sync after a change, whether it runs or still waits for another.
+    private func stop(_ syncAfterChange: Task<Void, Never>) {
+        // First, so that it starts nothing when the running one ends.
+        syncAfterChange.cancel()
+        running?.cancel()
+    }
+
+    /// Returns when `sync` ends, or after `limit`, once `stop` was called.
+    private func wait<Value: Sendable>(
+        for sync: Task<Value, Never>, within limit: Duration, stop: @escaping @Sendable () async -> Void
+    ) async {
         // Not a task group, which would wait for the sync past the limit
         // while the sync waits on the client's shared token refresh.
         let (ended, end) = AsyncStream<Never>.makeStream()
@@ -361,7 +395,7 @@ actor SyncUploader {
         }
         let timer = Task {
             try await Task.sleep(for: limit)
-            sync.cancel()
+            await stop()
             end.finish()
         }
         for await _ in ended {}

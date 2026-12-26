@@ -105,6 +105,7 @@ struct RestoreRow: View {
             let summary = try store.restore(file)
             WidgetCenter.shared.reloadAllTimelines()
             ReminderScheduler.refresh(store: store)
+            AutoSync.shared.changed()
             onRestore()
             if summary.takesSettings {
                 reloadStore()

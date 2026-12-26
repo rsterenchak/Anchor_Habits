@@ -75,7 +75,7 @@ Ruled out:
 
 Later phases, not now. These are decided and wanted, but must not be proposed from this brief; they enter the backlog as task rows once the iOS app works:
 
-- **Supabase sync.** The phone stays local-first and syncs in the background. Phase two. Phones signed in to the same account now both send and take changes, the newest change to a record winning, whenever the app is opened or a reminder's button is used. A phone's widget and reminders learn of the other phone's check-offs only then.
+- **Supabase sync.** The phone stays local-first and syncs in the background. Phase two. Phones signed in to the same account now both send and take changes, the newest change to a record winning, whenever the app is opened or a reminder's button is used. A phone also sends its changes a few seconds after they are made in the app and when the app is left. A phone's widget and reminders learn of the other phone's check-offs only when it syncs.
 - **Web app with full parity**: check-off, stats, and creating and editing habits, schedules and reminders. Phase three. It comes last because the widget is what fixes "stopped opening it", and a web page alone would repeat that failure.
 
 Possibly later, undecided:

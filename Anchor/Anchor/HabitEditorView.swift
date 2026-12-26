@@ -478,6 +478,7 @@ struct HabitEditorView: View {
         guard !name.isEmpty else { return }
         do {
             let anchor = try store.appendAnchor(name: name)
+            AutoSync.shared.changed()
             anchors = try store.anchors()
             draft.anchorID = anchor.id
         } catch {
@@ -547,6 +548,7 @@ struct HabitEditorView: View {
     private func finish() {
         WidgetCenter.shared.reloadAllTimelines()
         ReminderScheduler.refresh(store: store)
+        AutoSync.shared.changed()
         onChange()
         dismiss()
     }
