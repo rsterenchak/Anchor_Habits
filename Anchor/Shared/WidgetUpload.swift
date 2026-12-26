@@ -3,8 +3,8 @@
 //  Shared (Anchor app and AnchorWidgetExtension)
 //
 //  Sends what a tap on the widget changed to the account, from the widget's
-//  process. It takes nothing from the account. Only the widget uses it; it is
-//  in Shared/ so the tests reach it.
+//  process. It takes nothing from the account; `WidgetDownload` does. Only the
+//  widget uses it; it is in Shared/ so the tests reach it.
 //
 //  The app's sync does not depend on it. Its ledger does not know what was
 //  sent here, so it sends the same rows again, which changes nothing on the
@@ -24,7 +24,7 @@ nonisolated struct WidgetUpload: Sendable {
 
     private let client: AuthClient
     private let config: SupabaseConfig
-    private let transport: any AuthTransport
+    private let requests: WidgetRequests
     /// UserDefaults is safe to use from any thread.
     private nonisolated(unsafe) let defaults: UserDefaults
     private let limit: Duration
@@ -39,7 +39,7 @@ nonisolated struct WidgetUpload: Sendable {
     ) {
         self.client = client
         self.config = config
-        self.transport = transport
+        requests = WidgetRequests(client: client, config: config, transport: transport)
         self.defaults = defaults
         self.limit = limit
     }
@@ -95,6 +95,9 @@ nonisolated struct WidgetUpload: Sendable {
 
     // MARK: What is still to be sent
 
+    /// Whether an earlier call could not send its changes.
+    var hasUnsent: Bool { defaults.object(forKey: Self.sinceKey) is Date }
+
     /// Stores the earlier of `date` and the stored date, and returns it.
     private func keep(_ date: Date) -> Date {
         let since = min(date, defaults.object(forKey: Self.sinceKey) as? Date ?? date)
@@ -120,29 +123,38 @@ nonisolated struct WidgetUpload: Sendable {
             request.setValue("application/json", forHTTPHeaderField: "Content-Type")
             request.setValue("resolution=merge-duplicates,return=minimal", forHTTPHeaderField: "Prefer")
             request.httpBody = try Row.requestBody(for: Array(rows[start..<min(start + Self.batchSize, rows.count)]))
-            try await send(request)
+            _ = try await requests.send(request)
         }
     }
+}
 
-    /// Sends one request. A 401 renews the token and tries once more.
-    private func send(_ request: URLRequest) async throws {
+/// The requests of the widget's upload and download, all with the widget's
+/// one client.
+nonisolated struct WidgetRequests: Sendable {
+    let client: AuthClient
+    let config: SupabaseConfig
+    let transport: any AuthTransport
+
+    /// Sends one request and returns the body of a 200–299 answer. A 401
+    /// renews the token and tries once more.
+    func send(_ request: URLRequest) async throws -> Data {
         let token = try await client.accessToken()
-        var status = try await send(request, token: token)
-        if status == 401 {
-            status = try await send(request, token: try await client.accessToken(replacing: token))
+        var answer = try await send(request, token: token)
+        if answer.status == 401 {
+            answer = try await send(request, token: try await client.accessToken(replacing: token))
         }
-        guard (200..<300).contains(status) else { throw AuthError.refused(status: status) }
+        guard (200..<300).contains(answer.status) else { throw AuthError.refused(status: answer.status) }
+        return answer.body
     }
 
-    /// Adds the key and the token, sends the request once and returns the
-    /// answer's status.
-    private func send(_ request: URLRequest, token: String) async throws -> Int {
+    /// Adds the key and the token, and sends the request once.
+    private func send(_ request: URLRequest, token: String) async throws -> (body: Data, status: Int) {
         try Task.checkCancellation()
         var request = request
         request.setValue(config.publishableKey, forHTTPHeaderField: "apikey")
         request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
         do {
-            return try await transport.send(request).status
+            return try await transport.send(request)
         } catch {
             throw AuthError(transportError: error)
         }

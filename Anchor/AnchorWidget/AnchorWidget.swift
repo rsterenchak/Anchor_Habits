@@ -32,32 +32,59 @@ struct Provider: TimelineProvider {
 
     func getSnapshot(in context: Context, completion: @escaping @Sendable (StatusEntry) -> Void) {
         Task { @MainActor in
-            completion(Self.currentEntry())
+            completion(Self.entry())
         }
     }
 
     func getTimeline(in context: Context, completion: @escaping @Sendable (Timeline<StatusEntry>) -> Void) {
         Task { @MainActor in
-            let entry = Self.currentEntry()
-            // "Today" changes when the next day starts, so read again then.
+            await Self.syncWithAccount()
+            let isSignedIn = await WidgetDownload.shared.isSignedIn()
+            let entry = Self.entry()
             // The timeline also reloads after each button tap and each write
             // in the app.
-            let dayEnd = entry.clock.endOfDay(for: entry.date)
-            let reload = dayEnd > entry.date ? dayEnd : entry.date.addingTimeInterval(3600)
-            completion(Timeline(entries: [entry], policy: .after(reload)))
+            let reload = WidgetReload(
+                after: entry.date, dayEnd: entry.clock.endOfDay(for: entry.date), isSignedIn: isSignedIn
+            )
+            var entries = [entry]
+            if reload.isDayEnd { entries.append(Self.entry(at: reload.date)) }
+            completion(Timeline(entries: entries, policy: .after(reload.date)))
         }
     }
 
-    /// Reads today's status from the App Group store.
+    /// Takes what changed on the account into the store, and sends what a tap
+    /// could not. Does nothing while the reads are held off, so the reload
+    /// that shows a tap never waits on the network; that tap's own intent
+    /// sends what is left.
+    @MainActor
+    private static func syncWithAccount() async {
+        guard !WidgetDownload.shared.isHeldOff,
+              let store = try? AnchorStore(container: AnchorPersistence.makeContainer())
+        else { return }
+        let start = Date.now
+        if await WidgetDownload.shared.run(in: store) {
+            await ReminderScheduler.refreshAndWait(store: store, askPermission: false)
+            // For the other faces. They find the reads held off.
+            WidgetCenter.shared.reloadAllTimelines()
+            // A duplicate the download retired is soft-deleted, which the
+            // account does not know yet.
+            await WidgetUpload.shared.send(from: store, changedSince: start)
+        } else if WidgetUpload.shared.hasUnsent {
+            await WidgetUpload.shared.send(from: store, changedSince: start)
+        }
+    }
+
+    /// Reads the status at `date`, now or the coming day's start, from the
+    /// App Group store.
     ///
     /// Opens a new container for each read, so a widget process that stays
     /// alive between reloads never answers from objects it cached earlier.
     @MainActor
-    private static func currentEntry(now: Date = .now) -> StatusEntry {
+    private static func entry(at date: Date = .now) -> StatusEntry {
         let clock = DayClock.current()
         let status = try? AnchorStore(container: AnchorPersistence.makeContainer(), dayStartMinutes: clock.dayStartMinutes)
-            .todayStatus(at: now)
-        return StatusEntry(date: now, status: status, clock: clock)
+            .todayStatus(at: date)
+        return StatusEntry(date: date, status: status, clock: clock)
     }
 }
 

@@ -22,15 +22,26 @@ private final class Harness {
     /// The waits that have begun and not been ended.
     private var waits: [CheckedContinuation<Void, Never>] = []
     private(set) var autoSync: AutoSync!
+    let settings: UserDefaults
+    /// The time `autoSync` goes by.
+    var now = Date(timeIntervalSince1970: 1_798_000_000)
+    private let suiteName = "AutoSyncTests-\(UUID().uuidString)"
 
     init(store: AnchorStore?) {
+        settings = UserDefaults(suiteName: suiteName)!
         autoSync = AutoSync(
             wait: { [unowned self] in await withCheckedContinuation { self.waits.append($0) } },
             syncAfterChange: { [unowned self] in self.record(.afterChange, $0) },
             leaveAfterChange: { [unowned self] in self.record(.leavingAfterChange, $0) },
-            leave: { [unowned self] in self.record(.leaving, $0) }
+            leave: { [unowned self] in self.record(.leaving, $0) },
+            settings: settings,
+            now: { [unowned self] in self.now }
         )
         autoSync.store = store
+    }
+
+    deinit {
+        settings.removePersistentDomain(forName: suiteName)
     }
 
     private func record(_ call: Call, _ store: AnchorStore) {
@@ -134,5 +145,20 @@ struct AutoSyncTests {
         await harness.autoSync.appLeft()
         await harness.endWaits()
         #expect(harness.calls.isEmpty)
+    }
+
+    @Test func aChangeHoldsOffTheWidgetsReadForFiveMinutesAndNeverBack() async throws {
+        let harness = Harness(store: try makeStore())
+        var notBefore: Date? { harness.settings.object(forKey: "widgetDownloadNotBefore") as? Date }
+        let start = harness.now
+        await harness.change()
+        #expect(notBefore == start.addingTimeInterval(300))
+        harness.now = start.addingTimeInterval(60)
+        await harness.change()
+        #expect(notBefore == start.addingTimeInterval(360))
+        harness.now = start
+        await harness.change()
+        #expect(notBefore == start.addingTimeInterval(360))
+        await harness.endWaits()
     }
 }

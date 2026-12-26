@@ -10,7 +10,8 @@ import Testing
 
 /// Answers requests from a list instead of the network, and records them.
 /// Past the list's end it accepts everything. The reads of the download before
-/// each upload find an empty account and are not recorded.
+/// each upload find an empty account, unless the test stores a table's rows,
+/// and are not recorded.
 private actor StubTransport: AuthTransport {
     enum Answer {
         case status(Int, String = "")
@@ -25,6 +26,12 @@ private actor StubTransport: AuthTransport {
     private var isHolding: Bool
     private var held: [CheckedContinuation<Void, Never>] = []
     private var arrivals: [CheckedContinuation<Void, Never>] = []
+    /// What every read of a table finds, by the table, and their status.
+    private var stored: [String: Data] = [:]
+    private var readStatus = 200
+
+    func setStored(_ body: Data, in table: String) { stored[table] = body }
+    func setReadStatus(_ status: Int) { readStatus = status }
 
     init(_ answers: [Answer] = [], isHolding: Bool = false) {
         self.answers = answers
@@ -32,7 +39,7 @@ private actor StubTransport: AuthTransport {
     }
 
     func send(_ request: URLRequest) async throws -> (body: Data, status: Int) {
-        if request.httpMethod == "GET" { return (Data("[]".utf8), 200) }
+        if request.httpMethod == "GET" { return (stored[request.table] ?? Data("[]".utf8), readStatus) }
         requests.append(request)
         let answer = answers.isEmpty ? .status(201) : answers.removeFirst()
         arrivals.forEach { $0.resume() }
@@ -565,6 +572,38 @@ struct SyncUploadTests {
         await phone.uploader.syncAfterChange(from: store, within: SyncUploader.backgroundLimit)
         #expect(await phone.transport.requests.isEmpty)
         #expect(phone.state.status == SyncStatus())
+    }
+
+    // MARK: The widget
+
+    @Test func anAppliedDownloadLeavesItsCursorsForTheWidget() async throws {
+        let store = try makeStore()
+        let phone = try Phone()
+        let row = SyncAnchorRow(
+            DataExport.AnchorRecord(
+                id: UUID(), ownerID: UUID(), createdAt: date(1), updatedAt: date(1), deletedAt: nil,
+                name: "Before shower", sortOrder: 0
+            ),
+            accountID: userID
+        )
+        let syncedAt = "2026-12-20T09:26:12.5+00:00"
+        var body = String(decoding: try SyncAnchorRow.requestBody(for: [row]), as: UTF8.self)
+        body = body.replacingOccurrences(of: "}]", with: #","synced_at":"\#(syncedAt)"}]"#)
+        await phone.transport.setStored(Data(body.utf8), in: "anchors")
+
+        await phone.transport.setReadStatus(503)
+        _ = await phone.upload(store)
+        #expect(phone.state.status.failure == "Server error 503")
+        #expect(phone.defaults.object(forKey: "widgetDownloadCursors") == nil)
+        #expect(phone.defaults.object(forKey: "widgetDownloadNotBefore") == nil)
+
+        await phone.transport.setReadStatus(200)
+        _ = await phone.upload(store)
+        #expect(try store.anchors().map(\.name) == ["Before shower"])
+        let kept = phone.defaults.dictionary(forKey: "widgetDownloadCursors")
+        #expect(kept?["userID"] as? String == userID.uuidString)
+        #expect(kept?["cursors"] as? [String: String] == ["anchors": syncedAt])
+        #expect(phone.defaults.object(forKey: "widgetDownloadNotBefore") as? Date == uploadTime.addingTimeInterval(300))
     }
 
     // MARK: Wording

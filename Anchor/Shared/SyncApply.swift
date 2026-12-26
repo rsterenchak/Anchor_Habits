@@ -1,9 +1,10 @@
 //
 //  SyncApply.swift
-//  Anchor
+//  Shared (Anchor app and AnchorWidgetExtension)
 //
-//  Carries a download out: the only sync code that writes to the store. The
-//  rules for what to add, change and retire are in `SyncDownload.plan`.
+//  Carries a download out: the only sync code that writes to the store, in
+//  the app's process and in the widget's. The rules for what to add, change
+//  and retire are in `SyncDownload.plan`.
 //
 
 import Foundation

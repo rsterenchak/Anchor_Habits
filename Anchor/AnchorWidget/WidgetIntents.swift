@@ -9,10 +9,13 @@
 //  tapped, but not other Anchor widgets on the home screen. Each intent
 //  therefore reloads all timelines itself.
 //
-//  Each intent then brings the pending reminders in line with what it wrote,
-//  through the same store, before it returns. It never asks for notification
-//  permission, so the widget never shows the prompt, and the refresh does
-//  nothing when notifications are not authorized.
+//  Before anything else, each intent has the reloads leave the account unread
+//  for a moment, so the one that shows the tap does not wait on the network.
+//
+//  After its write, each intent brings the pending reminders in line with what
+//  it wrote, through the same store, before it returns. It never asks for
+//  notification permission, so the widget never shows the prompt, and the
+//  refresh does nothing when notifications are not authorized.
 //
 //  Last, each intent sends what it changed to the account, if the phone is
 //  signed in to one. It comes last because it waits on the network.
@@ -22,16 +25,31 @@ import AppIntents
 import Foundation
 import WidgetKit
 
+extension AuthClient {
+    /// The widget's one client. Make no other in the widget: its callers share
+    /// one refresh. The app ends sessions; this client never does.
+    static let widget = AuthClient(
+        config: .live,
+        transport: URLSessionTransport(),
+        store: KeychainSessionStore(),
+        endsSessions: false
+    )
+}
+
 extension WidgetUpload {
-    /// The widget's one upload, with the widget's one client. The app ends
-    /// sessions; this client never does.
+    /// The widget's one upload.
     static let shared = WidgetUpload(
-        client: AuthClient(
-            config: .live,
-            transport: URLSessionTransport(),
-            store: KeychainSessionStore(),
-            endsSessions: false
-        ),
+        client: .widget,
+        config: .live,
+        transport: URLSessionTransport(),
+        defaults: UserDefaults(suiteName: OwnerID.appGroup) ?? .standard
+    )
+}
+
+extension WidgetDownload {
+    /// The widget's one download.
+    static let shared = WidgetDownload(
+        client: .widget,
         config: .live,
         transport: URLSessionTransport(),
         defaults: UserDefaults(suiteName: OwnerID.appGroup) ?? .standard
@@ -55,6 +73,7 @@ struct CheckOffIntent: AppIntent {
 
     @MainActor
     func perform() async throws -> some IntentResult {
+        WidgetDownload.shared.holdOffForTap()
         guard let id = UUID(uuidString: habitID) else { return .result() }
         let store = AnchorStore(container: try AnchorPersistence.makeContainer())
         let now = Date.now
@@ -74,6 +93,7 @@ struct UndoCheckOffIntent: AppIntent {
 
     @MainActor
     func perform() async throws -> some IntentResult {
+        WidgetDownload.shared.holdOffForTap()
         let store = AnchorStore(container: try AnchorPersistence.makeContainer())
         let now = Date.now
         try store.undoMostRecent(on: store.dayKey(for: now), now: now)
@@ -101,6 +121,7 @@ struct ToggleCheckOffIntent: AppIntent {
 
     @MainActor
     func perform() async throws -> some IntentResult {
+        WidgetDownload.shared.holdOffForTap()
         guard let id = UUID(uuidString: habitID) else { return .result() }
         let store = AnchorStore(container: try AnchorPersistence.makeContainer())
         let now = Date.now
@@ -136,6 +157,7 @@ struct SetDayTypeIntent: AppIntent {
 
     @MainActor
     func perform() async throws -> some IntentResult {
+        WidgetDownload.shared.holdOffForTap()
         guard let dayType = DayType(rawValue: dayType) else { return .result() }
         let store = AnchorStore(container: try AnchorPersistence.makeContainer())
         let now = Date.now
@@ -155,6 +177,7 @@ struct EndPauseIntent: AppIntent {
 
     @MainActor
     func perform() async throws -> some IntentResult {
+        WidgetDownload.shared.holdOffForTap()
         let store = AnchorStore(container: try AnchorPersistence.makeContainer())
         let now = Date.now
         try store.endPause(now: now)
