@@ -87,9 +87,10 @@ private func session(expiresIn seconds: TimeInterval = 3600) -> AuthSession {
 private func client(
     _ transport: StubTransport,
     store: any SessionStore = InMemorySessionStore(),
-    config: SupabaseConfig = config
+    config: SupabaseConfig = config,
+    endsSessions: Bool = true
 ) -> AuthClient {
-    AuthClient(config: config, transport: transport, store: store, now: { start })
+    AuthClient(config: config, transport: transport, store: store, endsSessions: endsSessions, now: { start })
 }
 
 private let verifyAnswer = """
@@ -329,6 +330,125 @@ struct AuthClientTests {
         )
         await #expect(throws: AuthError.signedOut) { try await client.accessToken(replacing: "access-1") }
         #expect(await client.status() == .needsSignIn)
+    }
+
+    // MARK: Two clients on one stored session, as in the app and the widget
+
+    /// The session the other client has put in place of `session()`.
+    var newerSession: AuthSession {
+        var newer = session()
+        newer.accessToken = "access-2"
+        newer.refreshToken = "refresh-2"
+        return newer
+    }
+
+    @Test func aTokenOneClientRenewedIsTheOneTheOtherReturns() async throws {
+        let store = InMemorySessionStore(StoredAccount(session: session(expiresIn: 0)))
+        let app = client(StubTransport([.status(200, refreshAnswer)]), store: store)
+        let widgetTransport = StubTransport()
+        let widget = client(widgetTransport, store: store, endsSessions: false)
+        // Both have read the old session.
+        #expect(await app.userID() == userID)
+        #expect(await widget.userID() == userID)
+
+        #expect(try await app.accessToken() == "access-2")
+        #expect(try await widget.accessToken() == "access-2")
+        #expect(try await widget.accessToken(replacing: "access-1") == "access-2")
+        #expect(await widgetTransport.requests.isEmpty)
+    }
+
+    @Test func aSignOutThroughOneClientSignsTheOtherOut() async {
+        let store = InMemorySessionStore(StoredAccount(session: session()))
+        let app = client(StubTransport([.status(204, "")]), store: store)
+        let widget = client(StubTransport(), store: store, endsSessions: false)
+        #expect(await widget.status() == .signedIn(email: "robert@example.com"))
+
+        await app.signOut()
+        #expect(await widget.status() == .signedOut)
+        #expect(await widget.userID() == nil)
+        await #expect(throws: AuthError.signedOut) { try await widget.accessToken() }
+    }
+
+    @Test(arguments: [true, false])
+    func aRefusalUsesTheSessionTheOtherClientStored(endsSessions: Bool) async throws {
+        let transport = StubTransport([.status(400)], isHolding: true)
+        let store = InMemorySessionStore(StoredAccount(session: session(expiresIn: 0)))
+        let client = client(transport, store: store, endsSessions: endsSessions)
+        let token = Task { try await client.accessToken() }
+        await transport.waitForFirstRequest()
+        store.save(StoredAccount(session: newerSession))
+        await transport.release()
+
+        #expect(try await token.value == "access-2")
+        #expect(store.load() == StoredAccount(session: newerSession))
+        #expect(await client.status() == .signedIn(email: "robert@example.com"))
+        #expect(await transport.requests.count == 1)
+    }
+
+    @Test func aRefusalInTheWidgetLeavesTheSessionForTheAppToEnd() async {
+        let kept = StoredAccount(session: session(expiresIn: 0))
+        let store = InMemorySessionStore(kept)
+        let widget = client(StubTransport([.status(400)]), store: store, endsSessions: false)
+        await #expect(throws: AuthError.signedOut) { try await widget.accessToken() }
+        #expect(store.load() == kept)
+        #expect(await widget.status() == .signedIn(email: "robert@example.com"))
+
+        let app = client(StubTransport([.status(400)]), store: store)
+        await #expect(throws: AuthError.signedOut) { try await app.accessToken() }
+        #expect(store.load() == StoredAccount(session: nil, needsSignIn: true))
+        #expect(await widget.status() == .needsSignIn)
+    }
+
+    @Test func aRefreshAnsweredAfterTheOtherClientSignedOutIsNotSaved() async throws {
+        let transport = StubTransport([.status(200, refreshAnswer)], isHolding: true)
+        let store = InMemorySessionStore(StoredAccount(session: session()))
+        let widget = client(transport, store: store, endsSessions: false)
+        let token = Task { try await widget.accessToken(replacing: "access-1") }
+        await transport.waitForFirstRequest()
+        await client(StubTransport([.status(204, "")]), store: store).signOut()
+        await transport.release()
+
+        await #expect(throws: AuthError.signedOut) { try await token.value }
+        #expect(store.load() == nil)
+        #expect(await widget.status() == .signedOut)
+    }
+
+    @Test func aRefreshTheStoreRefusedIsDroppedOnceTheOtherClientSignedOut() async {
+        let store = FailingStore(StoredAccount(session: session(expiresIn: 0)))
+        let widget = client(StubTransport([.status(200, refreshAnswer)]), store: store, endsSessions: false)
+        await #expect(throws: FailingStore.Failure.self) { try await widget.accessToken() }
+
+        store.kept.delete()
+        store.fails.withLock { $0 = false }
+        await #expect(throws: AuthError.signedOut) { try await widget.accessToken() }
+        #expect(store.kept.load() == nil)
+    }
+
+    @Test func aSignOutTheStoreRefusedIsNotUndoneByARefresh() async throws {
+        let transport = StubTransport([.status(200, refreshAnswer), .status(204, "")], isHolding: true)
+        let store = FailingStore(StoredAccount(session: session()))
+        let client = client(transport, store: store)
+        let token = Task { try await client.accessToken(replacing: "access-1") }
+        await transport.waitForFirstRequest()
+        let signOut = Task { await client.signOut() }
+        // Long enough for the sign-out to reach the server call.
+        try await Task.sleep(for: .milliseconds(200))
+        await transport.release()
+        await signOut.value
+        _ = try? await token.value
+
+        store.fails.withLock { $0 = false }
+        await #expect(throws: AuthError.signedOut) { try await client.accessToken() }
+        #expect(store.kept.load() == nil)
+    }
+
+    @Test func signingOutThroughTheWidgetsClientDoesNothing() async {
+        let kept = StoredAccount(session: session())
+        let store = InMemorySessionStore(kept)
+        let transport = StubTransport()
+        await client(transport, store: store, endsSessions: false).signOut()
+        #expect(store.load() == kept)
+        #expect(await transport.requests.isEmpty)
     }
 
     // MARK: Signing out
