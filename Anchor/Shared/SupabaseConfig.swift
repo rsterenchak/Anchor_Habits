@@ -1,8 +1,8 @@
 //
 //  SupabaseConfig.swift
-//  Anchor
+//  Shared (Anchor app and AnchorWidgetExtension)
 //
-//  Where the account server is, and the key the app sends to it.
+//  Where the account server is, and the key the app and the widget send to it.
 //
 
 import Foundation

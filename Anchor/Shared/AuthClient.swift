@@ -1,10 +1,14 @@
 //
 //  AuthClient.swift
-//  Anchor
+//  Shared (Anchor app and AnchorWidgetExtension)
 //
 //  Sign-in with a code Supabase emails: the calls to its auth server, the
 //  session they give, and where the session is kept. The screens are in
 //  AccountSheet.swift.
+//
+//  The app and the widget each hold a client on the same stored session, and
+//  a refresh token works once. So a client reads the session again before
+//  each use, and never writes over a change the other process made.
 //
 //  Never print or log a token, a code or the key, and put none in an error.
 //
@@ -119,15 +123,15 @@ nonisolated struct URLSessionTransport: AuthTransport {
 ///
 /// An actor still lets a second caller in while the first one waits on the
 /// network, so callers share the one refresh in `refreshTask`. Use `shared` in
-/// the app: a second client on the same Keychain item could spend a refresh
-/// token this one is about to use.
+/// the app, so that this holds for all of it. The widget has one client of its
+/// own.
 actor AuthClient {
-    nonisolated static let shared = AuthClient(
-        config: .live,
-        transport: URLSessionTransport(),
-        store: KeychainSessionStore(),
-        onSignOut: { SyncState.shared.clear() }
-    )
+    /// A change to the account that the store has not taken yet.
+    private enum Unsaved {
+        case signOut
+        /// Saved only while the store still holds this session.
+        case replacing(AuthSession)
+    }
 
     /// A token with this many seconds left, or fewer, is refreshed before use.
     private static let refreshMargin: TimeInterval = 60
@@ -135,15 +139,16 @@ actor AuthClient {
     nonisolated let config: SupabaseConfig
     private let transport: any AuthTransport
     private let store: any SessionStore
+    /// False for the widget's client, which leaves a session the server
+    /// refused for the app to end.
+    private let endsSessions: Bool
     private let now: @Sendable () -> Date
     /// Forgets what the sync kept for the account.
     private let onSignOut: @Sendable () -> Void
 
+    /// As last read from the store, or with the change in `unsaved`.
     private var account = StoredAccount()
-    /// Whether `account` has been read from the store.
-    private var isLoaded = false
-    /// Whether `account` has a change the store refused, to be saved again.
-    private var isUnsaved = false
+    private var unsaved: Unsaved?
     /// The refresh in flight, which every caller that needs one waits on.
     private var refreshTask: Task<String, Error>?
 
@@ -151,17 +156,20 @@ actor AuthClient {
         config: SupabaseConfig,
         transport: any AuthTransport,
         store: any SessionStore,
+        endsSessions: Bool = true,
         now: @escaping @Sendable () -> Date = { Date() },
         onSignOut: @escaping @Sendable () -> Void = {}
     ) {
         self.config = config
         self.transport = transport
         self.store = store
+        self.endsSessions = endsSessions
         self.now = now
         self.onSignOut = onSignOut
     }
 
-    /// Reads as signed out while the store cannot be read. Makes no request.
+    /// Reads as signed out until the store could be read once. Makes no
+    /// request.
     func status() -> AccountStatus {
         guard config.isConfigured else { return .signedOut }
         try? load()
@@ -202,22 +210,18 @@ actor AuthClient {
         ))
         try store.save(signedIn)
         account = signedIn
-        isLoaded = true
-        isUnsaved = false
+        unsaved = nil
     }
 
     /// An access token that is good for at least another minute, refreshed
     /// first when it has to be.
     ///
     /// Throws `signedOut` when there is no session or the server refused to
-    /// renew it, which also marks the account as needing sign-in again. Any
-    /// other failure keeps the session.
+    /// renew it, which also marks the account as needing sign-in again, unless
+    /// this is the widget's client. Any other failure keeps the session.
     func accessToken() async throws -> String {
         let session = try currentSession()
-        if session.expiresAt.timeIntervalSince(now()) > Self.refreshMargin {
-            return session.accessToken
-        }
-        return try await renew(session)
+        return isGood(session) ? session.accessToken : try await renew(session)
     }
 
     /// An access token in place of `refused`, one the server answered with a
@@ -233,9 +237,13 @@ actor AuthClient {
     private func currentSession() throws -> AuthSession {
         guard config.isConfigured else { throw AuthError.notConfigured }
         try load()
-        if isUnsaved { try persist() }
+        try saveChange()
         guard let session = account.session else { throw AuthError.signedOut }
         return session
+    }
+
+    private func isGood(_ session: AuthSession) -> Bool {
+        session.expiresAt.timeIntervalSince(now()) > Self.refreshMargin
     }
 
     /// Joins the refresh in flight, or starts one.
@@ -243,56 +251,81 @@ actor AuthClient {
         if let refreshTask { return try await refreshTask.value }
         // A task of its own, so a caller that is cancelled does not lose the
         // new refresh token for the others.
-        let task = Task { try await refresh(session) }
+        let task = Task {
+            defer { refreshTask = nil }
+            return try await refresh(session)
+        }
         refreshTask = task
         return try await task.value
     }
 
     /// Ends this phone's session on the server and forgets it, whether or not
     /// the server could be told. Another phone stays signed in. What the sync
-    /// kept for the account goes with it.
+    /// kept for the account goes with it. Does nothing in the widget's client.
     func signOut() async {
+        guard endsSessions else { return }
         // The server ignores a sign-out with an expired token, so this
         // renews one that has run out.
         if let token = try? await accessToken() {
             _ = try? await send("POST", "/auth/v1/logout?scope=local", token: token)
         }
         account = StoredAccount()
-        isLoaded = true
-        isUnsaved = true
-        try? persist()
+        unsaved = .signOut
+        try? saveChange()
         onSignOut()
     }
 
     private func refresh(_ session: AuthSession) async throws -> String {
-        defer { refreshTask = nil }
+        // The other process may have renewed it since it was read.
+        try load()
+        let stored = try currentSession(ofUserOf: session)
+        if stored != session, isGood(stored) { return stored.accessToken }
+
         let answer: TokenAnswer
         do {
             answer = try decode(
                 try await send(
                     "POST",
                     "/auth/v1/token?grant_type=refresh_token",
-                    body: ["refresh_token": session.refreshToken]
+                    body: ["refresh_token": stored.refreshToken]
                 )
             )
         } catch AuthError.refused(let status) where [400, 401, 403].contains(status) {
-            if account.session == session {
-                account = StoredAccount(session: nil, needsSignIn: true)
-                isUnsaved = true
-                try? persist()
-            }
-            throw AuthError.signedOut
+            return try tokenAfterRefusal(of: stored)
         }
-        // Signed out, or in again, while the request was in flight.
-        guard account.session == session else { throw AuthError.signedOut }
-        account.session?.accessToken = answer.accessToken
-        account.session?.refreshToken = answer.refreshToken
-        account.session?.expiresAt = now().addingTimeInterval(answer.expiresIn)
+        // A sign-out during the request that the store has not taken yet.
+        guard unsaved == nil else { throw AuthError.signedOut }
+        var renewed = stored
+        renewed.accessToken = answer.accessToken
+        renewed.refreshToken = answer.refreshToken
+        renewed.expiresAt = now().addingTimeInterval(answer.expiresIn)
         // The old refresh token is spent. If the save fails the new one stays
         // in memory, and the next caller saves it before getting a token.
-        isUnsaved = true
-        try persist()
-        return answer.accessToken
+        account = StoredAccount(session: renewed)
+        unsaved = .replacing(stored)
+        try saveChange()
+        return try currentSession(ofUserOf: stored).accessToken
+    }
+
+    /// The token to use once the server refused to renew `refused`: that of
+    /// the session the other process has put in its place, if it has. If not,
+    /// the session is over.
+    private func tokenAfterRefusal(of refused: AuthSession) throws -> String {
+        try load()
+        guard account.session == refused else { return try currentSession(ofUserOf: refused).accessToken }
+        if endsSessions {
+            account = StoredAccount(session: nil, needsSignIn: true)
+            unsaved = .replacing(refused)
+            try? saveChange()
+        }
+        throw AuthError.signedOut
+    }
+
+    /// The session as last read. Throws `signedOut` when there is none, or
+    /// when another user has signed in since `session` was read.
+    private func currentSession(ofUserOf session: AuthSession) throws -> AuthSession {
+        guard let current = account.session, current.userID == session.userID else { throw AuthError.signedOut }
+        return current
     }
 
     /// The user behind a token, for a verify answer that names none.
@@ -307,21 +340,31 @@ actor AuthClient {
 
     // MARK: Store
 
-    /// Reads the store once. A read that fails, as before the phone's first
-    /// unlock, is tried again on the next call.
+    /// Reads the account again, for what the other process changed, unless a
+    /// change of this client's own is still to be saved.
     private func load() throws {
-        guard !isLoaded else { return }
+        guard unsaved == nil else { return }
         account = try store.load() ?? StoredAccount()
-        isLoaded = true
     }
 
-    private func persist() throws {
+    /// Saves the change the store has not taken yet, if there is one. A change
+    /// to a session the store no longer holds is dropped for what it holds.
+    private func saveChange() throws {
+        guard let change = unsaved else { return }
+        if case .replacing(let replaced) = change {
+            let stored = try store.load()
+            guard stored?.session == replaced else {
+                account = stored ?? StoredAccount()
+                unsaved = nil
+                return
+            }
+        }
         if account == StoredAccount() {
             try store.delete()
         } else {
             try store.save(account)
         }
-        isUnsaved = false
+        unsaved = nil
     }
 
     // MARK: Requests
@@ -395,32 +438,40 @@ nonisolated protocol SessionStore: Sendable {
     func delete() throws
 }
 
-/// One Keychain item of the app's own. It names no access group, so the
-/// widget cannot read it. Has no automated test.
+/// One Keychain item in the App Group's access group, which the app and the
+/// widget both read. An App Group's name is an access group without any
+/// further entitlement. Has no automated test.
+///
+/// Builds from before the widget could sign in kept the item in the app's own
+/// access group. The first load in the app moves it; the widget cannot see it.
 nonisolated struct KeychainSessionStore: SessionStore {
     struct KeychainError: Error {
         let status: OSStatus
     }
 
-    private var item: [CFString: Any] {
-        [
-            kSecClass: kSecClassGenericPassword,
-            kSecAttrService: "com.rsterenchak.Anchor.account",
-            kSecAttrAccount: "session",
-        ]
+    /// The item in whichever access group it is.
+    private static let anyItem: [CFString: Any] = [
+        kSecClass: kSecClassGenericPassword,
+        kSecAttrService: "com.rsterenchak.Anchor.account",
+        kSecAttrAccount: "session",
+    ]
+
+    private static func item(in group: String) -> [CFString: Any] {
+        anyItem.merging([kSecAttrAccessGroup: group]) { $1 }
     }
 
+    private var item: [CFString: Any] { Self.item(in: OwnerID.appGroup) }
+
     func load() throws -> StoredAccount? {
-        var query = item
-        query[kSecReturnData] = true
-        query[kSecMatchLimit] = kSecMatchLimitOne
-        var result: CFTypeRef?
-        let status = SecItemCopyMatching(query as CFDictionary, &result)
-        if status == errSecItemNotFound { return nil }
-        guard status == errSecSuccess, let data = result as? Data else { throw KeychainError(status: status) }
         // An item this build cannot read reads as signed out; the next
         // sign-in replaces it.
-        return try? JSONDecoder().decode(StoredAccount.self, from: data)
+        if let kept = try read(item) { return Self.account(in: kept.data) }
+        guard let old = try oldItem(), let account = Self.account(in: old.data) else { return nil }
+        // If the save fails the old item stays, and is used. If only the
+        // deletion fails, the old item is not read again while there is a new
+        // one, and `delete()` removes it too.
+        if (try? save(account)) != nil { try? delete(Self.item(in: old.group)) }
+        return account
     }
 
     func save(_ account: StoredAccount) throws {
@@ -435,9 +486,44 @@ nonisolated struct KeychainSessionStore: SessionStore {
         guard status == errSecSuccess else { throw KeychainError(status: status) }
     }
 
+    /// An old item that could not be moved goes too, or the next load would
+    /// sign the phone in again.
     func delete() throws {
-        let status = SecItemDelete(item as CFDictionary)
+        try delete(item)
+        if let old = try oldItem() { try delete(Self.item(in: old.group)) }
+    }
+
+    /// The item an earlier build kept. Call it only when there is none in the
+    /// App Group's access group, since the query names no group.
+    private func oldItem() throws -> (data: Data, group: String)? {
+        guard let old = try read(Self.anyItem), old.group != OwnerID.appGroup else { return nil }
+        return old
+    }
+
+    /// The item the query matches, with the access group it is in.
+    private func read(_ query: [CFString: Any]) throws -> (data: Data, group: String)? {
+        var query = query
+        query[kSecReturnData] = true
+        query[kSecReturnAttributes] = true
+        query[kSecMatchLimit] = kSecMatchLimitOne
+        var result: CFTypeRef?
+        let status = SecItemCopyMatching(query as CFDictionary, &result)
+        if status == errSecItemNotFound { return nil }
+        guard status == errSecSuccess,
+              let found = result as? [CFString: Any],
+              let data = found[kSecValueData] as? Data,
+              let group = found[kSecAttrAccessGroup] as? String
+        else { throw KeychainError(status: status) }
+        return (data, group)
+    }
+
+    private func delete(_ query: [CFString: Any]) throws {
+        let status = SecItemDelete(query as CFDictionary)
         guard status == errSecSuccess || status == errSecItemNotFound else { throw KeychainError(status: status) }
+    }
+
+    private static func account(in data: Data) -> StoredAccount? {
+        try? JSONDecoder().decode(StoredAccount.self, from: data)
     }
 }
 

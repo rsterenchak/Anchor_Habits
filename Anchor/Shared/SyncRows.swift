@@ -1,8 +1,8 @@
 //
 //  SyncRows.swift
-//  Anchor
+//  Shared (Anchor app and AnchorWidgetExtension)
 //
-//  The values the app sends to the sync server and reads back: one row type
+//  The values sent to the sync server and read back: one row type
 //  per server table, each built from a record of a `DataExport`, and the
 //  request body for a batch of them. Nothing here talks to a network.
 //

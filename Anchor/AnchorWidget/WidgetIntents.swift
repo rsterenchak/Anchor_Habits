@@ -14,10 +14,29 @@
 //  permission, so the widget never shows the prompt, and the refresh does
 //  nothing when notifications are not authorized.
 //
+//  Last, each intent sends what it changed to the account, if the phone is
+//  signed in to one. It comes last because it waits on the network.
+//
 
 import AppIntents
 import Foundation
 import WidgetKit
+
+extension WidgetUpload {
+    /// The widget's one upload, with the widget's one client. The app ends
+    /// sessions; this client never does.
+    static let shared = WidgetUpload(
+        client: AuthClient(
+            config: .live,
+            transport: URLSessionTransport(),
+            store: KeychainSessionStore(),
+            endsSessions: false
+        ),
+        config: .live,
+        transport: URLSessionTransport(),
+        defaults: UserDefaults(suiteName: OwnerID.appGroup) ?? .standard
+    )
+}
 
 /// The Done button: checks off one habit for today.
 struct CheckOffIntent: AppIntent {
@@ -43,6 +62,7 @@ struct CheckOffIntent: AppIntent {
         WidgetCenter.shared.reloadAllTimelines()
         await ReminderScheduler.clearDelivered(habitID: id, day: store.dayKey(for: now))
         await ReminderScheduler.refreshAndWait(store: store, askPermission: false)
+        await WidgetUpload.shared.send(from: store, changedSince: now)
         return .result()
     }
 }
@@ -55,9 +75,11 @@ struct UndoCheckOffIntent: AppIntent {
     @MainActor
     func perform() async throws -> some IntentResult {
         let store = AnchorStore(container: try AnchorPersistence.makeContainer())
-        try store.undoMostRecent(on: store.dayKey(for: .now))
+        let now = Date.now
+        try store.undoMostRecent(on: store.dayKey(for: now), now: now)
         WidgetCenter.shared.reloadAllTimelines()
         await ReminderScheduler.refreshAndWait(store: store, askPermission: false)
+        await WidgetUpload.shared.send(from: store, changedSince: now)
         return .result()
     }
 }
@@ -91,6 +113,7 @@ struct ToggleCheckOffIntent: AppIntent {
         }
         WidgetCenter.shared.reloadAllTimelines()
         await ReminderScheduler.refreshAndWait(store: store, askPermission: false)
+        await WidgetUpload.shared.send(from: store, changedSince: now)
         return .result()
     }
 }
@@ -115,9 +138,11 @@ struct SetDayTypeIntent: AppIntent {
     func perform() async throws -> some IntentResult {
         guard let dayType = DayType(rawValue: dayType) else { return .result() }
         let store = AnchorStore(container: try AnchorPersistence.makeContainer())
-        try store.setDayType(dayType, for: store.dayKey(for: .now))
+        let now = Date.now
+        try store.setDayType(dayType, for: store.dayKey(for: now), now: now)
         WidgetCenter.shared.reloadAllTimelines()
         await ReminderScheduler.refreshAndWait(store: store, askPermission: false)
+        await WidgetUpload.shared.send(from: store, changedSince: now)
         return .result()
     }
 }
@@ -131,9 +156,11 @@ struct EndPauseIntent: AppIntent {
     @MainActor
     func perform() async throws -> some IntentResult {
         let store = AnchorStore(container: try AnchorPersistence.makeContainer())
-        try store.endPause(now: .now)
+        let now = Date.now
+        try store.endPause(now: now)
         WidgetCenter.shared.reloadAllTimelines()
         await ReminderScheduler.refreshAndWait(store: store, askPermission: false)
+        await WidgetUpload.shared.send(from: store, changedSince: now)
         return .result()
     }
 }
