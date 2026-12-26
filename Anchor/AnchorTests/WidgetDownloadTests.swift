@@ -537,23 +537,23 @@ struct WidgetDownloadTests {
 
     // MARK: The next reload
 
-    @Test func signedInItReloadsAfterTwentyMinutes() {
+    @Test func signedInItReloadsAfterTwentyMinutesAndCarriesTheDayEnd() {
         let reload = WidgetReload(after: date(24, hour: 8), dayEnd: date(25, hour: 0), isSignedIn: true)
         #expect(reload.date == date(24, hour: 8, minute: 20))
-        #expect(!reload.isDayEnd)
+        #expect(reload.nextDayEntryDate == date(25, hour: 0))
     }
 
     @Test(arguments: [40, 59])
     func signedInItReloadsAtANearerDayEnd(minute: Int) {
         let reload = WidgetReload(after: date(24, hour: 23, minute: minute), dayEnd: date(25, hour: 0), isSignedIn: true)
         #expect(reload.date == date(25, hour: 0))
-        #expect(reload.isDayEnd)
+        #expect(reload.nextDayEntryDate == date(25, hour: 0))
     }
 
     @Test func signedOutItReloadsAtTheDayEnd() {
         let reload = WidgetReload(after: date(24, hour: 8), dayEnd: date(25, hour: 0), isSignedIn: false)
         #expect(reload.date == date(25, hour: 0))
-        #expect(reload.isDayEnd)
+        #expect(reload.nextDayEntryDate == date(25, hour: 0))
     }
 
     @Test(arguments: [true, false])
@@ -561,7 +561,7 @@ struct WidgetDownloadTests {
         for dayEnd in [date(24, hour: 8), date(24, hour: 7)] {
             let reload = WidgetReload(after: date(24, hour: 8), dayEnd: dayEnd, isSignedIn: isSignedIn)
             #expect(reload.date == date(24, hour: 9))
-            #expect(!reload.isDayEnd)
+            #expect(reload.nextDayEntryDate == nil)
         }
     }
 
