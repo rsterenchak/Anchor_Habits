@@ -163,15 +163,18 @@ nonisolated struct WidgetDownload: Sendable {
     }
 }
 
-/// When the widget's timeline asks for its next reload.
+/// When the widget's timeline asks for its next reload, and the coming day's
+/// entry it carries.
 nonisolated struct WidgetReload: Equatable, Sendable {
     /// How long after an entry a signed-in widget looks at the account again.
     static let accountInterval: TimeInterval = 20 * 60
 
     let date: Date
-    /// Whether `date` is the day's end. The timeline then carries an entry for
-    /// it, so the widget turns to the new day even when the reload is late.
-    let isDayEnd: Bool
+    /// The date of the timeline's second entry, the day's end, or nil when that
+    /// is not ahead. It does not depend on `date`: iOS may give no reload near
+    /// the day's end, and with this entry the widget turns to the new day
+    /// without one.
+    let nextDayEntryDate: Date?
 
     /// `entryDate` is the date of the timeline's first entry, and `dayEnd` the
     /// end of the day it falls in.
@@ -179,13 +182,10 @@ nonisolated struct WidgetReload: Equatable, Sendable {
         let nextLook = entryDate.addingTimeInterval(Self.accountInterval)
         if dayEnd <= entryDate {
             date = entryDate.addingTimeInterval(3600)
-            isDayEnd = false
-        } else if isSignedIn, nextLook < dayEnd {
-            date = nextLook
-            isDayEnd = false
+            nextDayEntryDate = nil
         } else {
-            date = dayEnd
-            isDayEnd = true
+            date = isSignedIn ? min(nextLook, dayEnd) : dayEnd
+            nextDayEntryDate = dayEnd
         }
     }
 }

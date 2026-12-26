@@ -47,7 +47,7 @@ struct Provider: TimelineProvider {
                 after: entry.date, dayEnd: entry.clock.endOfDay(for: entry.date), isSignedIn: isSignedIn
             )
             var entries = [entry]
-            if reload.isDayEnd { entries.append(Self.entry(at: reload.date)) }
+            if let nextDay = reload.nextDayEntryDate { entries.append(Self.entry(at: nextDay)) }
             completion(Timeline(entries: entries, policy: .after(reload.date)))
         }
     }
