@@ -491,6 +491,82 @@ struct SyncUploadTests {
         #expect(SyncUploader.reminderLimit == .seconds(10))
     }
 
+    // MARK: After a change
+
+    @Test func aChangeDuringAnUploadIsSentAfterIt() async throws {
+        let store = try filledStore()
+        let phone = try Phone(isHolding: true)
+        let first = Task { await phone.uploader.sync(from: store) }
+        await phone.transport.waitForFirstRequest()
+        // The upload has taken its export already.
+        let added = try store.createHabit(name: "Walk", now: date(20))
+        let second = Task { await phone.uploader.syncAfterChange(from: store) }
+        // Long enough for the second call to reach the uploader.
+        try await Task.sleep(for: .milliseconds(200))
+        #expect(await phone.transport.requests.map(\.table) == ["anchors"])
+        await phone.transport.release()
+        await first.value
+        await second.value
+
+        let requests = await phone.transport.requests
+        #expect(requests.map(\.table) == tables + ["habits"])
+        #expect(try requests.last?.ids == [added.id.uuidString])
+        #expect(try requests.first { $0.table == "habits" }?.ids.contains(added.id.uuidString) == false)
+    }
+
+    @Test func aSyncAfterAChangeSendsNoRowWhenNothingChanged() async throws {
+        let store = try filledStore()
+        let phone = try Phone()
+        _ = await phone.upload(store)
+        await phone.uploader.syncAfterChange(from: store)
+        await phone.uploader.syncAfterChange(from: store, within: SyncUploader.backgroundLimit)
+        #expect(await phone.transport.requests.isEmpty)
+        #expect(phone.state.status == SyncStatus(lastFinished: uploadTime, failure: nil))
+        #expect(SyncUploader.backgroundLimit == .seconds(10))
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func theLimitStopsASyncAfterAChange() async throws {
+        let store = try filledStore()
+        let phone = try Phone([.status(201), .hang])
+        let started = ContinuousClock.now
+        await phone.uploader.syncAfterChange(from: store, within: .seconds(1))
+        #expect(ContinuousClock.now - started < .seconds(20))
+        #expect(await phone.transport.takeRequests().map(\.table) == ["anchors", "habits"])
+        #expect(phone.state.status == SyncStatus())
+
+        await phone.uploader.syncAfterChange(from: store)
+        #expect(await phone.transport.takeRequests().map(\.table) == Array(tables.dropFirst()))
+        #expect(phone.state.status == SyncStatus(lastFinished: uploadTime, failure: nil))
+    }
+
+    /// The limit covers the wait for the sync in flight, and the sync that
+    /// waited is not started later.
+    @Test(.timeLimit(.minutes(1)))
+    func theLimitStopsTheSyncAChangeWaitsFor() async throws {
+        let store = try filledStore()
+        let phone = try Phone([.hang])
+        let first = Task { await phone.uploader.sync(from: store) }
+        await phone.transport.waitForFirstRequest()
+        let started = ContinuousClock.now
+        await phone.uploader.syncAfterChange(from: store, within: .seconds(1))
+        await first.value
+        #expect(ContinuousClock.now - started < .seconds(20))
+        // Long enough for a sync to start.
+        try await Task.sleep(for: .milliseconds(200))
+        #expect(await phone.transport.requests.map(\.table) == ["anchors"])
+        #expect(phone.state.status == SyncStatus())
+    }
+
+    @Test func aChangeSendsNothingWhenSignedOut() async throws {
+        let store = try filledStore()
+        let phone = try Phone(signedInAs: nil)
+        await phone.uploader.syncAfterChange(from: store)
+        await phone.uploader.syncAfterChange(from: store, within: SyncUploader.backgroundLimit)
+        #expect(await phone.transport.requests.isEmpty)
+        #expect(phone.state.status == SyncStatus())
+    }
+
     // MARK: Wording
 
     func line(_ last: Date?, failure: String? = nil, now: Date) -> String {

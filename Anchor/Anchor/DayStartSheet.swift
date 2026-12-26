@@ -93,6 +93,7 @@ struct DayStartSheet: View {
     private func save() {
         DayClock.saveDayStart(minutes)
         WidgetCenter.shared.reloadAllTimelines()
+        AutoSync.shared.changed()
         dismiss()
         onSave()
     }

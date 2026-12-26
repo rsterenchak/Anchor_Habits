@@ -482,6 +482,7 @@ struct HabitsView: View {
             errorMessage = nil
             WidgetCenter.shared.reloadAllTimelines()
             ReminderScheduler.refresh(store: store)
+            AutoSync.shared.changed()
         } catch {
             errorMessage = error.localizedDescription
         }

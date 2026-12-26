@@ -262,6 +262,7 @@ struct PauseSheet: View {
         }
         WidgetCenter.shared.reloadAllTimelines()
         ReminderScheduler.refresh(store: store)
+        AutoSync.shared.changed()
         onSave()
         dismiss()
     }

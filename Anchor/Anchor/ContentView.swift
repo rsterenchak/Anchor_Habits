@@ -9,6 +9,7 @@
 
 import SwiftUI
 import SwiftData
+import UIKit
 
 /// The app's tabs.
 private enum AppTab: Hashable {
@@ -84,6 +85,7 @@ struct ContentView: View {
             Task { await account.refresh() }
         }
         .onAppear {
+            AutoSync.shared.store = store
             if ReminderResponder.wantsToday {
                 ReminderResponder.wantsToday = false
                 tab = .today
@@ -110,6 +112,19 @@ struct ContentView: View {
                 hasLeftForeground = false
                 reloadFromDisk()
             }
+            if new == .background {
+                syncOnLeaving()
+            }
+        }
+    }
+
+    /// Syncs what was changed just before the app was left. The system
+    /// suspends the app within seconds unless a background task is open.
+    private func syncOnLeaving() {
+        let background = BackgroundTask(name: "Sync on leaving")
+        Task {
+            await AutoSync.shared.appLeft()
+            background.end()
         }
     }
 
@@ -132,6 +147,7 @@ struct ContentView: View {
             ReminderScheduler.refresh(store: store)
             // Only a store that opened is backed up or synced.
             let store = store
+            AutoSync.shared.store = store
             Task {
                 await BackupFolder.backUpIfDue(store: store)
                 if syncs { await SyncUploader.shared.sync(from: store) }
@@ -139,6 +155,25 @@ struct ContentView: View {
         } catch {
             reloadError = "Could not reload habits. \(error.localizedDescription)"
         }
+    }
+}
+
+/// Time the system gives the app after it is left. One object per leaving, so
+/// that leaving again before the first has ended ends both.
+@MainActor
+private final class BackgroundTask {
+    private var id = UIBackgroundTaskIdentifier.invalid
+
+    init(name: String) {
+        // The system stops an app whose task is still open when the time
+        // runs out.
+        id = UIApplication.shared.beginBackgroundTask(withName: name) { self.end() }
+    }
+
+    func end() {
+        guard id != .invalid else { return }
+        UIApplication.shared.endBackgroundTask(id)
+        id = .invalid
     }
 }
 
