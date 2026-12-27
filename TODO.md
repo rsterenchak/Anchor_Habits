@@ -375,3 +375,31 @@
   - File: `Anchor/Shared/HabitStats.swift`, `Anchor/AnchorTests/HabitStatsTests.swift`
   - Unattended: yes
   <!-- id: 78638e62-52de-4020-ac50-f55665511ff1 -->
+
+- [ ] **[MEDIUM]** Fix last calls arriving after the day has ended, when Done no longer counts
+  - Type: bug
+  - Description: A persistent habit with no "Open until" time gets its last call three hours after its reminder, even when the day is over by then. With days starting at 7:30 PM, a habit reminded at 5:00 PM gets its last call at 8:00 PM, half an hour into the next day. The streak is already settled, and the reminder's Done button does nothing: `ReminderActions.response` checks a habit off only while its day is still running. Follow-ups do the same for a habit reminded in the day's last hour. A last call should come while there is still time to act on it. The cause is in `ReminderPlan.reminders` in `ReminderPlan.swift`, which adds 60 and 180 minutes to the reminder time and never looks at the end of the day.
+  - Behavior:
+    1. For a persistent habit with no window, the last call comes three hours after the nudge or 30 minutes before the day ends, whichever is earlier.
+    2. The rules a window has today then apply to it too: a last call that is not after the nudge is left out, and so is a follow-up that is not before the last call. So with days starting at 7:30 PM, a 5:00 PM habit gets 5:00, 6:00 and 7:00 PM, a 6:00 PM habit gets 6:00 and 7:00 PM, and a 7:00 PM habit gets only its nudge.
+    3. A habit whose last call falls 30 minutes or more before the day's end keeps the times it has today. Windows, second chances, gentle habits, free days and the pause reminder do not change.
+    4. Update the comments in `ReminderPlan.swift` on the last call, the follow-up and reminders that run past the day's end, which describe the old rule.
+  - Tests: in `ReminderPlanTests.swift`, with days starting at midnight: a persistent 10:00 PM habit gets 10:00, 11:00 and 11:30 PM, and an 11:30 PM one gets only its nudge. In `DayClockTests.swift`, with the 7:30 PM start: the three habits in point 2, each time on the right date. These must fail before the fix. `aLastCallPastMidnightFallsOnTheNextDaysClock` checks the old rule: change it to expect, for the 11:00 PM habit on March 13, the nudge at 11:00 PM and the last call at 11:30 PM, and give it a name that says so. Every other existing test must pass unchanged.
+  - Out of scope: `ReminderScheduler.swift`, what the Done and Snooze buttons do, the wording of reminders, any view or the widget, and anything stored.
+  - File: `Anchor/Shared/ReminderPlan.swift`, `Anchor/AnchorTests/ReminderPlanTests.swift`, `Anchor/AnchorTests/DayClockTests.swift`
+  - Unattended: yes
+  <!-- id: 17d32312-5922-405a-83e6-72839888679c -->
+
+- [ ] **[MEDIUM]** Fix a habit open until the end of the day getting none of its timed reminders
+  - Type: bug
+  - Description: Setting "Open until" to the time the day ends silences the habit. With days starting at 7:30 PM, a habit reminded at 8:00 AM and open until 7:30 PM gets no nudge, no follow-up and no last call, on any day, and nothing in the app says so. With days starting at midnight, "Open until 12:00 AM" does the same. The cause is in `ReminderPlan.reminders` in `ReminderPlan.swift`: it turns the window's end into minutes since the day's start, and the moment a day ends is the same clock time as the moment it starts, so the end comes out as 0 and every reminder counts as after the window has closed.
+  - Behavior:
+    1. In `ReminderPlan`, a window whose end is the clock time the day starts at closes at the end of that day, 24 hours after its start, and not at its first minute.
+    2. The rest follows the rules a window has today. With days starting at 7:30 PM, a persistent habit reminded at 8:00 AM and open until 7:30 PM gets a nudge at 8:00 AM, a follow-up at 9:00 AM and its last call at 7:00 PM. A gentle one gets its nudge.
+    3. A window that ends at any other time keeps the reminders it has today, a window that closes after midnight included.
+    4. Say in the comment on `ReminderPlan.reminders` that such a window lasts until the day ends.
+  - Tests: in `DayClockTests.swift`, with the 7:30 PM start, the persistent and the gentle habit from point 2, with each time on the right date. In `ReminderPlanTests.swift`, with days starting at midnight, a persistent habit reminded at 8:00 AM and open until 12:00 AM gets 8:00 AM, 9:00 AM and 11:30 PM. These must fail before the fix. The existing tests must pass unchanged.
+  - Out of scope: `DayClock.swift`, the slot a check-off lands in, the "Open until" line on the Today screen, the habit editor, any view or the widget, and anything stored.
+  - File: `Anchor/Shared/ReminderPlan.swift`, `Anchor/AnchorTests/ReminderPlanTests.swift`, `Anchor/AnchorTests/DayClockTests.swift`
+  - Unattended: yes
+  <!-- id: bbfd2adf-2868-4b74-a46f-69abc218a207 -->
