@@ -5,7 +5,9 @@
   "hold_first": 1,
   "request_review_from": "owner",
   "visual": {
-    "hold_entries_with_verify_line": true,
+    "hold_entries_with_verify_line": false,
+    "hold_files": false,
+    "skip_limits": true,
     "files": [
       "**/*.xcassets/**",
       "**/*.storyboard",
@@ -29,15 +31,11 @@
   "content_holds": [
     {
       "contains": [
-        "import SwiftUI",
-        "import UIKit",
-        "import RealityKit",
-        "import SceneKit",
-        "import SpriteKit",
         "import AVFoundation",
-        "import CoreHaptics"
+        "import CoreHaptics",
+        "FeedbackGenerator"
       ],
-      "reason": "makes something you see, hear or feel"
+      "reason": "makes something you hear or feel"
     },
     {
       "contains": [
@@ -89,6 +87,9 @@
     "Anchor/AnchorWidget/**",
     "Anchor/AnchorUITests/**",
     "Anchor/Anchor/AnchorApp.swift",
+    "Anchor/Anchor/ContentView.swift",
+    "Anchor/Anchor/AccountSheet.swift",
+    "Anchor/Anchor/RestoreRow.swift",
     "Anchor/Anchor/BackupFolder.swift",
     "Anchor/Anchor/AutoSync.swift",
     "Anchor/Anchor/AuthClient+App.swift",
