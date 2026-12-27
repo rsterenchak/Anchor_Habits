@@ -390,7 +390,7 @@
   - Unattended: yes
   <!-- id: 17d32312-5922-405a-83e6-72839888679c -->
 
-- [ ] **[MEDIUM]** Fix a habit open until the end of the day getting none of its timed reminders
+- [x] **[MEDIUM]** Fix a habit open until the end of the day getting none of its timed reminders — Completed: 2026-12-27
   - Type: bug
   - Description: Setting "Open until" to the time the day ends silences the habit. With days starting at 7:30 PM, a habit reminded at 8:00 AM and open until 7:30 PM gets no nudge, no follow-up and no last call, on any day, and nothing in the app says so. With days starting at midnight, "Open until 12:00 AM" does the same. The cause is in `ReminderPlan.reminders` in `ReminderPlan.swift`: it turns the window's end into minutes since the day's start, and the moment a day ends is the same clock time as the moment it starts, so the end comes out as 0 and every reminder counts as after the window has closed.
   - Behavior:
