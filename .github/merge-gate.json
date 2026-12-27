@@ -2,7 +2,7 @@
   "backlog": "TODO.md",
   "branch_prefix": "claude/",
   "label": "merge-gate",
-  "hold_first": 5,
+  "hold_first": 1,
   "request_review_from": "owner",
   "visual": {
     "hold_entries_with_verify_line": true,
