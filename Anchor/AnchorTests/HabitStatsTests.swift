@@ -212,6 +212,47 @@ struct HabitStatsTests {
         #expect(stats.bankedFreezes == 0)
     }
 
+    /// Reading is due every day and never done; Fiber is done every day from
+    /// Dec 1 and first missed on Dec 17.
+    @Test(arguments: [true, false])
+    func aHabitWithNoStreakSpendsNoFreeze(skippedComesFirst: Bool) throws {
+        let store = try makeStore()
+        let reading = try store.createHabit(name: "Reading", now: date(1))
+        let fiber = try store.createHabit(name: "Fiber", now: date(1))
+        try store.setRoutineOrder(skippedComesFirst ? [reading.id, fiber.id] : [fiber.id, reading.id])
+
+        // The freeze Fiber's seventh check-off banks is still there the next morning.
+        var done = try checkOff(store, fiber, 1...7)
+        let eighth = try stats(store, done, at: date(8))
+        #expect(eighth.bankedFreezes == 1)
+        #expect(eighth.streak(for: fiber) == 7)
+        #expect(eighth.streak(for: reading) == 0)
+
+        done += try checkOff(store, fiber, 8...16)
+        #expect(try stats(store, done, at: date(17)).bankedFreezes == 2)
+
+        // Both missed Dec 17: only Fiber has a streak to hold.
+        let afterMiss = try stats(store, done, at: date(18))
+        #expect(afterMiss.streak(for: fiber) == 16)
+        #expect(afterMiss.streak(for: reading) == 0)
+        #expect(afterMiss.bankedFreezes == 1)
+    }
+
+    @Test func aStreakOfOneStillSpendsAFreeze() throws {
+        let store = try makeStore()
+        let fiber = try store.createHabit(name: "Fiber", now: date(1))
+        let reading = try store.createHabit(name: "Reading", now: date(7))
+        // Fiber banks a freeze on Dec 7, Reading's first day. Reading is missed Dec 8.
+        let done = try checkOff(store, fiber, 1...8) + checkOff(store, reading, [7])
+
+        #expect(try stats(store, done, at: date(8)).bankedFreezes == 1)
+
+        let stats = try stats(store, done, at: date(9))
+        #expect(stats.streak(for: reading) == 1)
+        #expect(stats.streak(for: fiber) == 8)
+        #expect(stats.bankedFreezes == 0)
+    }
+
     @Test func timesPerWeekHabitsNeitherEarnNorUseFreezes() throws {
         let store = try makeStore()
         // Every day for three weeks, Nov 15 to Dec 5.

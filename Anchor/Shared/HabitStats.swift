@@ -59,9 +59,11 @@ nonisolated enum DayMark: Equatable, Sendable {
 /// - A habit whose streak reaches a multiple of 7 adds a freeze, up to
 ///   `maxFreezes`.
 /// - When a day ends with such a habit due and not done, a banked freeze is
-///   spent on it and its streak holds without growing. The habits missed that
-///   day draw on the pool in `DaySchedule.dueHabits` order, after that day's
-///   check-offs have added theirs. With the pool empty the streak breaks.
+///   spent on it and its streak holds without growing, but only when there is
+///   a streak to hold: a habit whose streak is 0 spends none. The habits
+///   missed that day draw on the pool in `DaySchedule.dueHabits` order, after
+///   that day's check-offs have added theirs. With the pool empty the streak
+///   breaks.
 /// - Times-per-week habits neither earn nor use freezes.
 ///
 /// A frozen day still counts as missed in the 30-day percentage.
@@ -441,7 +443,7 @@ nonisolated struct HabitStats {
                     missed.append(habit)
                 }
             }
-            for habit in missed {
+            for habit in missed where result.streaks[habit.id, default: 0] > 0 {
                 if result.banked > 0 {
                     result.banked -= 1
                 } else {
