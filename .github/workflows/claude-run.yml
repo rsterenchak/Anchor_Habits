@@ -26,16 +26,109 @@ on:
         description: "'false' = open the PR but do not merge it (third-party proving gate); anything else = merge as always"
         type: string
         default: "true"
+      gate:
+        description: "'report' or 'merge' = the run leaves its PR open and the merge gate judges it (report never merges); 'off' = no gate"
+        type: string
+        default: "off"
 permissions:
   contents: write
   pull-requests: write
   id-token: write   # required: the action authenticates via OIDC
 concurrency:
-  # one run at a time; a second dispatch queues rather than overlapping
+  # One run at a time, and every later dispatch waits its turn. Without
+  # `queue: max` GitHub keeps a single waiting run in a group and cancels it
+  # when another arrives, so a third dispatch would drop the second.
   group: claude-run
   cancel-in-progress: false
+  queue: max
 jobs:
+  # Holds the run until the repo's other workflows have finished: the deploy,
+  # test or upload a merge set off, most often the one before this run. A run
+  # that starts while they are going can merge under them (on an iOS repo a
+  # newer merge cancels the Test still running, so the earlier merge gets no
+  # build of its own). It waits on a Linux runner whatever CI_RUNNER is, so a
+  # Mac is never held just to wait. It never fails the run: when the wait cap
+  # is reached, or GitHub cannot be asked, it says so and lets the run go.
+  wait:
+    runs-on: ubuntu-latest
+    timeout-minutes: 50
+    permissions:
+      actions: read
+    steps:
+      - name: Wait for the repo's other workflows
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.run_id }}
+          # Longest wait, in minutes, before the run goes ahead anyway.
+          CAP_MINUTES: "40"
+          POLL_SECONDS: "30"
+        run: |
+          set -uo pipefail
+          deadline=$(( $(date +%s) + CAP_MINUTES * 60 ))
+          quiet=0
+          errors=0
+          seen=""
+          waited=""
+          say() { echo "$1"; echo "$1" >> "$GITHUB_STEP_SUMMARY"; }
+          warn() { echo "::warning::$1"; echo "$1" >> "$GITHUB_STEP_SUMMARY"; }
+          while :; do
+            if list=$(gh api "repos/$REPO/actions/runs?per_page=100" 2>/tmp/wait-error); then
+              errors=0
+              # Every unfinished run but this one, another Claude run (it is
+              # behind this one in the claude-run group, so waiting on it would
+              # never end) and the Run trigger (it is what started this run).
+              candidates=$(jq -r --argjson me "$RUN_ID" '
+                .workflow_runs[]
+                | select(.status != "completed" and .id != $me)
+                | select((.path // "") | test("(^|/)claude-run(-trigger)?\\.yml(@|$)") | not)
+                | "\(.id)\t\(.name // "unnamed")"' <<<"$list")
+              # The list can go on calling a run unfinished for minutes after it
+              # ended, so each one is asked itself before it counts.
+              busy=""
+              while IFS=$'\t' read -r id name; do
+                [ -n "$id" ] || continue
+                status=$(gh api "repos/$REPO/actions/runs/$id" --jq .status 2>/dev/null || echo unknown)
+                [ "$status" = "completed" ] || busy="${busy}${name}, "
+              done <<<"$candidates"
+              if [ -z "$busy" ]; then
+                # Twice in a row: a workflow that another one starts (the upload
+                # after Test, the Pages publish after Deploy) shows up a few
+                # seconds after the first one ends.
+                quiet=$((quiet + 1))
+                if [ "$quiet" -ge 2 ]; then
+                  if [ -n "$waited" ]; then say "The repo is quiet. Waited for: ${waited%, }."; else say "Nothing else was running. No wait."; fi
+                  exit 0
+                fi
+              else
+                quiet=0
+                seen="$busy"
+                echo "Waiting for: ${busy%, }"
+                # Every name once, for the closing line.
+                while IFS= read -r name; do
+                  [ -n "$name" ] || continue
+                  case ", $waited" in *", $name, "*) ;; *) waited="${waited}${name}, " ;; esac
+                done <<<"${busy//, /$'\n'}"
+              fi
+            else
+              errors=$((errors + 1))
+              echo "Could not list the repo's runs: $(head -c 300 /tmp/wait-error)"
+              if [ "$errors" -ge 3 ]; then
+                warn "Could not ask GitHub what else is running, three times in a row. Starting without waiting."
+                exit 0
+              fi
+            fi
+            if [ "$(date +%s)" -ge "$deadline" ]; then
+              warn "Still running after ${CAP_MINUTES} minutes: ${seen%, }. Starting anyway."
+              exit 0
+            fi
+            # The second look of a quiet pair comes sooner.
+            if [ "$quiet" -ge 1 ]; then sleep 15; else sleep "$POLL_SECONDS"; fi
+          done
   run:
+    needs: wait
+    # A wait job that broke must not cost the run. Cancelling still stops both.
+    if: ${{ !cancelled() }}
     # The repository variable CI_RUNNER picks the runner. Onboarding sets it on a
     # shape that cannot build on Linux (ios needs a Mac with Xcode); every other
     # repo has no such variable and runs on ubuntu-latest.
@@ -124,6 +217,11 @@ jobs:
           # Authenticates the gh CLI for the routine's PR-create / auto-merge.
           GH_TOKEN: ${{ github.token }}
         with:
+          # A workflow that dispatches this one with its own token (the Run
+          # trigger) makes github-actions[bot] the actor, and the action refuses
+          # a run started by any bot that is not listed here. Only that one bot
+          # is allowed, never '*'.
+          allowed_bots: 'github-actions[bot]'
           # Subscription auth (Pro/Max) — NOT anthropic_api_key. If an
           # ANTHROPIC_API_KEY is also present in the env it wins and bills API.
           claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
@@ -140,7 +238,7 @@ jobs:
             You are running an automated code-development routine for this repository.
             Run mode: ${{ inputs.mode }}
             Target entry id (entry mode only): ${{ inputs.entry_id }}
-            Auto-merge mode: ${{ inputs.auto_merge }} — if this is exactly 'false',
+            Auto-merge mode: ${{ (inputs.gate == 'report' || inputs.gate == 'merge') && 'false' || inputs.auto_merge }} — if this is exactly 'false',
             open the PR as the routine specifies but do NOT merge it and do NOT
             enable auto-merge; a human merges it manually. Every other routine
             step (marker reproduction, gh pr view readback, summary) is unchanged.
@@ -305,7 +403,9 @@ jobs:
             && echo "Worker: $(cat /tmp/verify-reply.json)" \
             || echo "verify_result POST failed (non-fatal) — shots are in the bucket and the artifact."
       - name: Enforce manual-merge gate
-        if: inputs.auto_merge == 'false'
+        # A gated run counts as one: the routine was told not to merge, and the
+        # gate job below is the only thing that may.
+        if: inputs.auto_merge == 'false' || inputs.gate == 'report' || inputs.gate == 'merge'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -351,3 +451,51 @@ jobs:
             else "SCAN NOT PERSISTED: \(.persist_error // .error // "unknown")"
             end
           ' /tmp/scan.json || { echo "Could not read scan response:"; cat /tmp/scan.json; }
+  # The merge gate: merging moved out of the routine into a step that judges
+  # the pull request first. A run started with gate 'report' or 'merge' leaves
+  # its pull request open (the prompt above reads auto-merge as 'false'), and
+  # this job holds that pull request against the written rules in
+  # .github/merge-gate.json: which files may change without a person, how many,
+  # and that its checks are green. It always writes its verdict on the pull
+  # request. Only in 'merge' mode, only past the first runs the rules file
+  # holds back, only on a run not started held, and only when every rule
+  # passes, it merges, deletes the branch and starts the workflows named in the
+  # rules file (a merge made with this token starts none by itself). Otherwise
+  # the pull request stays open and waits for a person.
+  #
+  # Its own job, so the token that may merge and start workflows is never the
+  # routine's. It checks out the commit the run was started on, so the rules,
+  # the entry's File list and the script are the ones on the default branch,
+  # never the run's branch. On a Linux runner whatever CI_RUNNER is.
+  #
+  # continue-on-error: a gate that broke must not turn a finished run red. The
+  # pull request is then simply still open, which is the safe side.
+  gate:
+    needs: run
+    if: ${{ !cancelled() && needs.run.result == 'success' && (inputs.gate == 'report' || inputs.gate == 'merge') }}
+    runs-on: ubuntu-latest
+    # Longer than any wait a rules file asks for: an iOS repo's gate starts its
+    # tests itself and waits for a Mac to run them (checks.wait_minutes, 50).
+    timeout-minutes: 70
+    continue-on-error: true
+    permissions:
+      contents: write        # merge the pull request and delete its branch
+      pull-requests: write   # write the verdict, label it, ask for a review
+      checks: read           # read the pull request's checks
+      actions: write         # start a check or an after-merge workflow; read this run's start time
+    steps:
+      - uses: actions/checkout@v4
+      - name: Judge the run's pull request
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ENTRY_ID: ${{ inputs.entry_id }}
+          GATE: ${{ inputs.gate }}
+          AUTO_MERGE: ${{ inputs.auto_merge }}
+          RUN_ID: ${{ github.run_id }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          if [ ! -f .github/scripts/merge-gate.cjs ] || [ ! -f .github/merge-gate.json ]; then
+            echo "This repo has no merge gate (its script or its rules file is missing). The pull request stays open." | tee -a "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          node .github/scripts/merge-gate.cjs
