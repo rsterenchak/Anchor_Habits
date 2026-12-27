@@ -376,7 +376,7 @@
   - Unattended: yes
   <!-- id: 78638e62-52de-4020-ac50-f55665511ff1 -->
 
-- [ ] **[MEDIUM]** Fix last calls arriving after the day has ended, when Done no longer counts
+- [x] **[MEDIUM]** Fix last calls arriving after the day has ended, when Done no longer counts — Completed: 2026-12-27
   - Type: bug
   - Description: A persistent habit with no "Open until" time gets its last call three hours after its reminder, even when the day is over by then. With days starting at 7:30 PM, a habit reminded at 5:00 PM gets its last call at 8:00 PM, half an hour into the next day. The streak is already settled, and the reminder's Done button does nothing: `ReminderActions.response` checks a habit off only while its day is still running. Follow-ups do the same for a habit reminded in the day's last hour. A last call should come while there is still time to act on it. The cause is in `ReminderPlan.reminders` in `ReminderPlan.swift`, which adds 60 and 180 minutes to the reminder time and never looks at the end of the day.
   - Behavior:
