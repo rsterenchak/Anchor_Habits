@@ -148,6 +148,26 @@ struct ReminderPlanTests {
         #expect(try plan(store, now: date(10)).isEmpty)
     }
 
+    @Test func aLastCallComesNoLaterThan30MinutesBeforeTheDayEnds() throws {
+        let store = try makeStore()
+        // Three hours after the nudge would be 1:00 AM.
+        _ = try store.createHabit(name: "Vitamins", reminderMinutes: 22 * 60, reminderLevel: .persistent, now: date(1))
+
+        let reminders = try plan(store, now: date(10))
+        #expect(reminders.map(\.kind) == [.nudge, .followUp, .lastCall])
+        #expect(reminders.map(\.date) == [date(10, 22), date(10, 23), date(10, 23, 30)])
+    }
+
+    @Test func aPersistentHabitInTheDaysLastHalfHourGetsOnlyItsNudge() throws {
+        let store = try makeStore()
+        // The last call would be 11:30 PM, the same minute as the nudge.
+        _ = try store.createHabit(name: "Vitamins", reminderMinutes: 23 * 60 + 30, reminderLevel: .persistent, now: date(1))
+
+        let reminders = try plan(store, now: date(10))
+        #expect(reminders.map(\.kind) == [.nudge])
+        #expect(reminders.map(\.date) == [date(10, 23, 30)])
+    }
+
     @Test func aWindowedSecondChanceIsKept() throws {
         let store = try makeStore()
         // The second chance is after the window closes and stays.
@@ -369,17 +389,15 @@ struct ReminderPlanTests {
         #expect(reminders.map(\.date) == [utc("2026-11-01T05:30:00Z")])
     }
 
-    @Test func aLastCallPastMidnightFallsOnTheNextDaysClock() throws {
+    @Test func aLateLastCallComes30MinutesBeforeTheSpringChangeoverDay() throws {
         let store = try makeStore()
         _ = try store.createHabit(name: "Vitamins", reminderMinutes: 23 * 60, reminderLevel: .persistent, now: clock(2027, 3, 1))
 
-        // March 13 at 11:00 PM EST; the last call is 2:00 AM on the 14th,
-        // inside the skipped hour, so 3:00 EDT.
+        // March 13 at 11:00 and 11:30 PM EST. Three hours after the nudge
+        // would be in the skipped hour on the 14th.
         let reminders = try plan(store, now: clock(2027, 3, 13))
-        #expect(reminders.map(\.kind) == [.nudge, .followUp, .lastCall])
-        #expect(reminders.map(\.date) == [
-            utc("2027-03-14T04:00:00Z"), utc("2027-03-14T05:00:00Z"), utc("2027-03-14T07:00:00Z"),
-        ])
+        #expect(reminders.map(\.kind) == [.nudge, .lastCall])
+        #expect(reminders.map(\.date) == [utc("2027-03-14T04:00:00Z"), utc("2027-03-14T04:30:00Z")])
     }
 
     // MARK: Pause ending
