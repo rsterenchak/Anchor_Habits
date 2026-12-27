@@ -367,6 +367,34 @@ struct DayClockTests {
         #expect(reminders.map(\.date) == [date(9, 22), date(9, 23), date(10, 1, 30)])
     }
 
+    @Test func aLastCallComesBeforeAnEveningDayEnd() throws {
+        // Thursday's day ends on Thursday at 7:30 PM.
+        let expected: [(reminder: Int, kinds: [PlannedReminder.Kind], dates: [Date])] = [
+            (17 * 60, [.nudge, .followUp, .lastCall], [date(10, 17), date(10, 18), date(10, 19)]),
+            (18 * 60, [.nudge, .lastCall], [date(10, 18), date(10, 19)]),
+            (19 * 60, [.nudge], [date(10, 19)]),
+        ]
+        for (reminder, kinds, dates) in expected {
+            let store = try makeStore(dayStart: nightStart)
+            _ = try store.createHabit(
+                name: "Stretch", reminderMinutes: reminder, reminderLevel: .persistent, now: date(1)
+            )
+
+            let reminders = ReminderPlan.reminders(
+                habits: try store.habits(),
+                completions: [],
+                pauses: [],
+                dayType: { _ in .routine },
+                now: date(9, 19, 45),
+                days: 1,
+                clock: store.dayClock
+            )
+            #expect(reminders.map(\.kind) == kinds)
+            #expect(reminders.map(\.date) == dates)
+            #expect(reminders.allSatisfy { $0.day == "2026-12-10" })
+        }
+    }
+
     @Test func aDoneButtonChecksOffOnlyWithinTheRemindersDay() {
         let info = [ReminderRequest.habitIDKey: UUID().uuidString, ReminderRequest.dayKey: "2026-12-10"]
         let late = ReminderActions.response(

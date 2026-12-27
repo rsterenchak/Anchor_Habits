@@ -10,10 +10,12 @@ nonisolated struct PlannedReminder: Equatable, Sendable {
     nonisolated enum Kind: String, CaseIterable, Sendable {
         /// A habit's reminder time on a routine day.
         case nudge
-        /// A persistent habit, one hour after its nudge.
+        /// A persistent habit, one hour after its nudge, when that is
+        /// before its last call.
         case followUp
-        /// A persistent habit, three hours after its nudge, or 30 minutes
-        /// before its window closes when it has one.
+        /// A persistent habit, 30 minutes before its window closes, or with
+        /// no window three hours after its nudge and at the latest 30
+        /// minutes before the day ends.
         case lastCall
         /// A habit's second-chance time on a routine day.
         case secondChance
@@ -72,18 +74,19 @@ nonisolated enum ReminderPlan {
     /// are left out.
     ///
     /// Each time is a clock time within its day, from `clock`. Within a
-    /// day, times are compared by how long after the day's start they come,
-    /// and a follow-up or last call that runs past the day's end falls on
-    /// the next calendar date.
+    /// day, times are compared by how long after the day's start they come.
+    /// No follow-up or last call is planned past the day's end, when Done no
+    /// longer checks the habit off.
     ///
     /// On a routine day, for each habit due and not done:
     /// - a gentle or persistent habit with a reminder time gets a nudge then;
     /// - a persistent one also gets a follow-up an hour later and a last
-    ///   call three hours after the nudge, or 30 minutes before its window
-    ///   closes when it has one;
-    /// - with a window, a nudge or follow-up at or after the window's end
-    ///   is left out, as is a last call not after the nudge and a follow-up
-    ///   not before the last call;
+    ///   call: 30 minutes before its window closes when it has one, and
+    ///   otherwise three hours after the nudge or 30 minutes before the day
+    ///   ends, whichever is earlier;
+    /// - a last call not after the nudge is left out, as is a follow-up not
+    ///   before the last call and, with a window, a nudge at or after the
+    ///   window's end;
     /// - a gentle or persistent habit with a second-chance time gets a
     ///   nudge then.
     /// Log-only habits get none.
@@ -164,18 +167,15 @@ nonisolated enum ReminderPlan {
                         }
                         if habit.reminderLevel == .persistent {
                             let followUp = reminder + 60
-                            if let windowEnd {
-                                let lastCall = windowEnd - 30
-                                // Before the last call is also before the window's end.
-                                if followUp < lastCall {
-                                    times.append((.followUp, followUp))
-                                }
-                                if lastCall > reminder {
-                                    times.append((.lastCall, lastCall))
-                                }
-                            } else {
+                            let lastCall = windowEnd.map { $0 - 30 }
+                                ?? min(reminder + 180, DayClock.minutesPerDay - 30)
+                            // Before the last call is also before the end of
+                            // the window or the day.
+                            if followUp < lastCall {
                                 times.append((.followUp, followUp))
-                                times.append((.lastCall, reminder + 180))
+                            }
+                            if lastCall > reminder {
+                                times.append((.lastCall, lastCall))
                             }
                         }
                     }
