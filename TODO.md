@@ -349,7 +349,7 @@
   - File: `Anchor/Shared/WidgetDownload.swift`, `Anchor/AnchorWidget/AnchorWidget.swift`, `Anchor/AnchorTests/WidgetDownloadTests.swift`, `CLAUDE.md`
   <!-- id: 48d40840-0099-4002-8d8b-f5a4888c5c9f -->
 
-- [ ] **[MEDIUM]** Fix the 30-day percentage of a times-a-week habit dropping while today is still open
+- [x] **[MEDIUM]** Fix the 30-day percentage of a times-a-week habit dropping while today is still open — Completed: 2026-12-27
   - Type: bug
   - Description: A times-a-week habit can lose points in "Last 30 days" on a day it has not been checked off yet, even when no week was missed. A workout set to 4 times a week and done every Monday, Tuesday, Thursday and Friday since Monday December 7 reads 88% on the morning of December 14 and 100% after that day's check-off. A times-a-week habit added today reads 0% at once, while a new daily habit reads "–". The cause is in `HabitStats.thirtyDayPercentage(for:)`: its times-a-week branch counts today in the span the target is spread over, although the function's own comment says that an open today does not pull the percentage down, and the branch for the other schedules leaves an open today out.
   - Behavior:
