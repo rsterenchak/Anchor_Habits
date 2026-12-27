@@ -1,0 +1,140 @@
+{
+  "backlog": "TODO.md",
+  "branch_prefix": "claude/",
+  "label": "merge-gate",
+  "hold_first": 5,
+  "request_review_from": "owner",
+  "visual": {
+    "hold_entries_with_verify_line": true,
+    "files": [
+      "**/*.xcassets/**",
+      "**/*.storyboard",
+      "**/*.xib",
+      "**/*.strings",
+      "**/*.xcstrings",
+      "**/*View.swift",
+      "**/*.svg",
+      "**/*.png",
+      "**/*.html",
+      "**/*Sheet.swift",
+      "**/*Banner.swift",
+      "**/*Card.swift",
+      "**/*Row.swift",
+      "Anchor/Shared/LockFace.swift",
+      "Anchor/Shared/PauseSummary.swift",
+      "docs/mockups/**",
+      "docs/icon/**"
+    ]
+  },
+  "content_holds": [
+    {
+      "contains": [
+        "import SwiftUI",
+        "import UIKit",
+        "import RealityKit",
+        "import SceneKit",
+        "import SpriteKit",
+        "import AVFoundation",
+        "import CoreHaptics"
+      ],
+      "reason": "makes something you see, hear or feel"
+    },
+    {
+      "contains": [
+        "@Model",
+        "ModelContainer",
+        "import CoreData",
+        "UserDefaults",
+        "@AppStorage",
+        "FileManager",
+        "SecItem"
+      ],
+      "reason": "reads or writes what is stored on the phone"
+    },
+    {
+      "contains": [
+        "URLSession",
+        "import AuthenticationServices",
+        "import StoreKit"
+      ],
+      "reason": "talks to a server, signs in or sells"
+    }
+  ],
+  "allowed_roots": [
+    "Anchor/Anchor/",
+    "Anchor/Shared/"
+  ],
+  "tests": [
+    "Anchor/AnchorTests/**"
+  ],
+  "bookkeeping": [],
+  "never": [
+    ".github/**",
+    ".claude/**",
+    "scripts/**",
+    "CLAUDE.md",
+    "project.md",
+    "**/*.xcodeproj/**",
+    "**/*.xcworkspace/**",
+    "**/*.xctestplan",
+    "**/*.entitlements",
+    "**/*.plist",
+    "**/*.xcprivacy",
+    "**/*.xcconfig",
+    "**/*.xcdatamodeld/**",
+    "**/Package.swift",
+    "**/Package.resolved",
+    "**/Podfile",
+    "**/Podfile.lock",
+    "Anchor/AnchorWidget/**",
+    "Anchor/AnchorUITests/**",
+    "Anchor/Anchor/AnchorApp.swift",
+    "Anchor/Anchor/BackupFolder.swift",
+    "Anchor/Anchor/AutoSync.swift",
+    "Anchor/Anchor/AuthClient+App.swift",
+    "Anchor/Anchor/SyncUpload.swift",
+    "Anchor/Anchor/SyncOutcome.swift",
+    "Anchor/Anchor/SampleHabits.swift",
+    "Anchor/Shared/AnchorSchema.swift",
+    "Anchor/Shared/AnchorStore.swift",
+    "Anchor/Shared/ModelTypes.swift",
+    "Anchor/Shared/Habit.swift",
+    "Anchor/Shared/HabitAnchor.swift",
+    "Anchor/Shared/HabitPause.swift",
+    "Anchor/Shared/Completion.swift",
+    "Anchor/Shared/DayOverride.swift",
+    "Anchor/Shared/OwnerID.swift",
+    "Anchor/Shared/AuthClient.swift",
+    "Anchor/Shared/SupabaseConfig.swift",
+    "Anchor/Shared/SyncApply.swift",
+    "Anchor/Shared/SyncDownload.swift",
+    "Anchor/Shared/SyncLedger.swift",
+    "Anchor/Shared/SyncRows.swift",
+    "Anchor/Shared/WidgetDownload.swift",
+    "Anchor/Shared/WidgetUpload.swift",
+    "Anchor/Shared/DataExport.swift",
+    "Anchor/Shared/DataRestore.swift",
+    "Anchor/Shared/DayKey.swift",
+    "Anchor/Shared/ReminderScheduler.swift"
+  ],
+  "limits": {
+    "source_files": 6,
+    "changed_lines": 300
+  },
+  "checks": {
+    "required": [
+      "test"
+    ],
+    "start": "test.yml",
+    "wait_minutes": 50,
+    "main_may_change": [
+      "**.md",
+      "docs/**",
+      ".claude/**",
+      ".github/scripts/**",
+      ".github/workflows/claude-*.yml",
+      ".github/merge-gate.json"
+    ]
+  },
+  "after_merge_workflows": []
+}
