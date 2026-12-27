@@ -367,6 +367,34 @@ struct DayClockTests {
         #expect(reminders.map(\.date) == [date(9, 22), date(9, 23), date(10, 1, 30)])
     }
 
+    @Test func aWindowThatClosesWhenTheDayEndsKeepsItsReminders() throws {
+        // 8:00 AM, open until 7:30 PM, when Thursday's day ends.
+        let expected: [(level: ReminderLevel, kinds: [PlannedReminder.Kind], dates: [Date])] = [
+            (.persistent, [.nudge, .followUp, .lastCall], [date(10, 8), date(10, 9), date(10, 19)]),
+            (.gentle, [.nudge], [date(10, 8)]),
+        ]
+        for (level, kinds, dates) in expected {
+            let store = try makeStore(dayStart: nightStart)
+            _ = try store.createHabit(
+                name: "Stretch", reminderMinutes: 8 * 60, windowEndMinutes: nightStart,
+                reminderLevel: level, now: date(1)
+            )
+
+            let reminders = ReminderPlan.reminders(
+                habits: try store.habits(),
+                completions: [],
+                pauses: [],
+                dayType: { _ in .routine },
+                now: date(9, 19, 45),
+                days: 1,
+                clock: store.dayClock
+            )
+            #expect(reminders.map(\.kind) == kinds)
+            #expect(reminders.map(\.date) == dates)
+            #expect(reminders.allSatisfy { $0.day == "2026-12-10" })
+        }
+    }
+
     @Test func aLastCallComesBeforeAnEveningDayEnd() throws {
         // Thursday's day ends on Thursday at 7:30 PM.
         let expected: [(reminder: Int, kinds: [PlannedReminder.Kind], dates: [Date])] = [

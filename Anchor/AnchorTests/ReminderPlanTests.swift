@@ -148,6 +148,18 @@ struct ReminderPlanTests {
         #expect(try plan(store, now: date(10)).isEmpty)
     }
 
+    @Test func aWindowThatClosesAtMidnightLastsUntilTheDayEnds() throws {
+        let store = try makeStore()
+        _ = try store.createHabit(
+            name: "Vitamins", reminderMinutes: 8 * 60, windowEndMinutes: 0,
+            reminderLevel: .persistent, now: date(1)
+        )
+
+        let reminders = try plan(store, now: date(10))
+        #expect(reminders.map(\.kind) == [.nudge, .followUp, .lastCall])
+        #expect(reminders.map(\.date) == [date(10, 8), date(10, 9), date(10, 23, 30)])
+    }
+
     @Test func aLastCallComesNoLaterThan30MinutesBeforeTheDayEnds() throws {
         let store = try makeStore()
         // Three hours after the nudge would be 1:00 AM.

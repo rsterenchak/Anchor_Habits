@@ -76,7 +76,8 @@ nonisolated enum ReminderPlan {
     /// Each time is a clock time within its day, from `clock`. Within a
     /// day, times are compared by how long after the day's start they come.
     /// No follow-up or last call is planned past the day's end, when Done no
-    /// longer checks the habit off.
+    /// longer checks the habit off. A window whose end is the clock time the
+    /// day starts at lasts until the day ends.
     ///
     /// On a routine day, for each habit due and not done:
     /// - a gentle or persistent habit with a reminder time gets a nudge then;
@@ -145,6 +146,14 @@ nonisolated enum ReminderPlan {
                 clock.minutesSinceStart(ofClockTime: minutes)
             }
 
+            /// A window's end as minutes after the day's start. The clock
+            /// time the day starts at is also when it ends, so there it is
+            /// the day's end.
+            func windowEndSinceStart(_ minutes: Int) -> Int {
+                let end = sinceStart(minutes)
+                return end == 0 ? DayClock.minutesPerDay : end
+            }
+
             switch type {
             case .free:
                 guard !open.isEmpty else { continue }
@@ -161,7 +170,7 @@ nonisolated enum ReminderPlan {
                 for habit in open where habit.reminderLevel != .logOnly {
                     var times: [(PlannedReminder.Kind, Int)] = []
                     if let reminder = habit.reminderMinutes.map(sinceStart) {
-                        let windowEnd = habit.windowEndMinutes.map(sinceStart)
+                        let windowEnd = habit.windowEndMinutes.map(windowEndSinceStart)
                         if windowEnd.map({ reminder < $0 }) ?? true {
                             times.append((.nudge, reminder))
                         }
