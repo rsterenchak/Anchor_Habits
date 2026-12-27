@@ -173,13 +173,14 @@ struct HabitPauseTests {
         let gym = try store.createHabit(name: "Gym", schedule: .timesPerWeek(3), now: date(1))
         try checkOff(store, gym, [5])
 
-        // Dec 1 to 7: 3 expected over 7 days, 1 done.
-        #expect(try store.habitStats(at: date(7), workDays: everyDay).thirtyDayPercentage(for: gym) == 1.0 / 3.0)
+        // Dec 1 to 6, with an open today left out: 3 × 6 / 7 expected, 1 done.
+        let unpaused = try #require(try store.habitStats(at: date(7), workDays: everyDay).thirtyDayPercentage(for: gym))
+        #expect(abs(unpaused - 7.0 / 18.0) < 1e-9)
 
-        // With Dec 1 to 3 paused the span is 4 days, so 3 × 4 / 7 are expected.
+        // With Dec 1 to 3 paused the span is 3 days, so 3 × 3 / 7 are expected.
         try store.setPause(firstDay: key(1), lastDay: key(3), coversAllHabits: true, now: date(1))
         let percentage = try #require(try store.habitStats(at: date(7), workDays: everyDay).thirtyDayPercentage(for: gym))
-        #expect(abs(percentage - 7.0 / 12.0) < 1e-9)
+        #expect(abs(percentage - 7.0 / 9.0) < 1e-9)
     }
 
     // MARK: Reminders

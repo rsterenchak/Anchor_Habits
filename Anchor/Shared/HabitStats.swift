@@ -204,12 +204,13 @@ nonisolated struct HabitStats {
     /// were checked off, from 0 to 1. Nil when no day in that span was due.
     ///
     /// Today counts only once it is done, so an open today does not pull the
-    /// percentage down. Days before the habit's history starts are left out.
+    /// percentage down, for a times-per-week habit too. Days before the
+    /// habit's history starts are left out.
     ///
     /// A times-per-week habit has no fixed due days. Its percentage is the
     /// days done in the span over the target spread across the span
     /// (target × days / 7), capped at 1. Paused days not checked off are
-    /// left out of the span.
+    /// left out of the span, as an open today is.
     func thirtyDayPercentage(for habit: Habit) -> Double? {
         let today = clock.startOfDay(for: date)
         let start = startDay(of: habit)
@@ -218,7 +219,7 @@ nonisolated struct HabitStats {
             .filter { $0 >= start }
 
         if case .timesPerWeek(let target) = habit.schedule {
-            let days = days.filter { isDone(habit, on: $0) || !isPaused(habit, on: $0) }
+            let days = days.filter { isDone(habit, on: $0) || ($0 != today && !isPaused(habit, on: $0)) }
             let expected = Double(target) * Double(days.count) / 7
             guard expected > 0 else { return nil }
             let done = days.filter { isDone(habit, on: $0) }.count

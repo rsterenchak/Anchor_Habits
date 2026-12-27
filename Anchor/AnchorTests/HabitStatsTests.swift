@@ -277,14 +277,37 @@ struct HabitStatsTests {
     @Test func timesPerWeekPercentageIsDaysDoneOverTheSpreadTarget() throws {
         let store = try makeStore()
         let workout = try store.createHabit(name: "Workout", schedule: .timesPerWeek(3), now: date(1, month: 10))
-        // Nine days in the 30 days from Nov 11 to Dec 10, against 3 × 30 / 7.
+        // Nine days in the 29 days from Nov 11 to Dec 9, against 3 × 29 / 7.
+        // An open today, Dec 10, is left out.
         let some = try checkOff(store, workout, [12, 14, 17, 20, 24, 27], month: 11) + checkOff(store, workout, [2, 5, 9])
         let percentage = try #require(try stats(store, some, at: date(10)).thirtyDayPercentage(for: workout))
-        #expect(abs(percentage - 0.7) < 1e-9)
+        #expect(abs(percentage - 21.0 / 29.0) < 1e-9)
 
         // Doing more than the target caps at 100%.
         let more = try some + checkOff(store, workout, [1, 3, 4, 6, 7, 8])
         #expect(try stats(store, more, at: date(10)).thirtyDayPercentage(for: workout) == 1)
+    }
+
+    @Test func anOpenTodayDoesNotPullATimesPerWeekPercentageDown() throws {
+        let store = try makeStore()
+        let workout = try store.createHabit(name: "Workout", schedule: .timesPerWeek(4), now: date(7))
+        // Monday, Tuesday, Thursday and Friday of the first week, from Dec 7.
+        var done = try checkOff(store, workout, [7, 8, 10, 11])
+
+        // Monday Dec 14, before and after its check-off.
+        #expect(try stats(store, done, at: date(14)).thirtyDayPercentage(for: workout) == 1)
+
+        done += try checkOff(store, workout, [14])
+        #expect(try stats(store, done, at: date(14)).thirtyDayPercentage(for: workout) == 1)
+    }
+
+    @Test func aTimesPerWeekHabitAddedTodayHasNoPercentageUntilItsFirstCheckOff() throws {
+        let store = try makeStore()
+        let workout = try store.createHabit(name: "Workout", schedule: .timesPerWeek(4), now: date(10, hour: 8))
+        #expect(try stats(store, [], at: date(10)).thirtyDayPercentage(for: workout) == nil)
+
+        let done = try checkOff(store, workout, [10])
+        #expect(try stats(store, done, at: date(10)).thirtyDayPercentage(for: workout) == 1)
     }
 
     // MARK: Daily score
