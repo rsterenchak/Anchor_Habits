@@ -362,7 +362,7 @@
   - Unattended: yes
   <!-- id: 639313a7-02a0-4966-a265-735f609d17dc -->
 
-- [ ] **[MEDIUM]** Fix freezes being spent on a habit that has no streak to protect
+- [x] **[MEDIUM]** Fix freezes being spent on a habit that has no streak to protect — Completed: 2026-12-27
   - Type: bug
   - Description: A banked freeze can disappear overnight although no streak needed it. When a day ends, every every-day or certain-days habit that was due and not done takes a freeze from the shared pool, even one whose streak is already 0, where a freeze protects nothing. So one habit that is being skipped empties the pool night after night, and the next real miss breaks a long streak. Example: Reading is due every day and never done, and Fiber is done every day from December 1. Fiber's seventh check-off on December 7 banks a freeze, and it is gone the next morning. When Fiber is missed on December 17, its 16-day streak drops to 0. The cause is in `replayFreezes()` in `HabitStats.swift`: its loop over the day's missed habits spends a freeze without looking at the habit's streak.
   - Behavior:
