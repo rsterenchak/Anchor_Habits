@@ -361,3 +361,17 @@
   - File: `Anchor/Shared/HabitStats.swift`, `Anchor/AnchorTests/HabitStatsTests.swift`, `Anchor/AnchorTests/HabitPauseTests.swift`
   - Unattended: yes
   <!-- id: 639313a7-02a0-4966-a265-735f609d17dc -->
+
+- [ ] **[MEDIUM]** Fix freezes being spent on a habit that has no streak to protect
+  - Type: bug
+  - Description: A banked freeze can disappear overnight although no streak needed it. When a day ends, every every-day or certain-days habit that was due and not done takes a freeze from the shared pool, even one whose streak is already 0, where a freeze protects nothing. So one habit that is being skipped empties the pool night after night, and the next real miss breaks a long streak. Example: Reading is due every day and never done, and Fiber is done every day from December 1. Fiber's seventh check-off on December 7 banks a freeze, and it is gone the next morning. When Fiber is missed on December 17, its 16-day streak drops to 0. The cause is in `replayFreezes()` in `HabitStats.swift`: its loop over the day's missed habits spends a freeze without looking at the habit's streak.
+  - Behavior:
+    1. A missed habit whose streak is 0 at the end of that day spends no freeze and stays at 0. In the example, December 8 starts with 1 freeze banked, and after the miss on December 17 Fiber still shows 16 with 1 of its 2 freezes left.
+    2. A missed habit with a streak of 1 or more spends a freeze as it does now, in the same order, and its streak breaks when the pool is empty.
+    3. Earning a freeze at each multiple of 7, the limit of 3, paused days, an open today and times-a-week habits stay as they are.
+    4. Say in the comment on `HabitStats` that a miss spends a freeze only when there is a streak to hold.
+  - Tests: in `HabitStatsTests.swift`, with both habits created on December 1, add the example: 1 freeze banked and a streak of 7 on December 8, 2 freezes banked on December 17 before that day's check-off, and a streak of 16 with 1 freeze banked on December 18 after the miss. Add one where the skipped habit comes first in the routine order and one where it comes last, with the same numbers. These must fail before the fix. Add one where a habit with a streak of 1 is missed and still spends the freeze. The existing tests must pass unchanged.
+  - Out of scope: how freezes are earned, the 30-day percentage, the heatmap, any view or the widget, and anything stored. Leave `project.md` alone; its line on freezes is updated apart from this entry.
+  - File: `Anchor/Shared/HabitStats.swift`, `Anchor/AnchorTests/HabitStatsTests.swift`
+  - Unattended: yes
+  <!-- id: 78638e62-52de-4020-ac50-f55665511ff1 -->
