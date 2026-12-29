@@ -404,7 +404,7 @@
   - Unattended: yes
   <!-- id: bbfd2adf-2868-4b74-a46f-69abc218a207 -->
 
-- [ ] **[MEDIUM]** Add a skip button to the widget's routine face, hold for review
+- [x] **[MEDIUM]** Add a skip button to the widget's routine face, hold for review — Completed: 2026-12-29
   - Type: feature
   - Description: Hold for review: this adds a new kind of stored record, so leave the PR open whatever the tests say. On a routine day the widget shows the first due habit that is not done, `TodayStatus.next`, so a habit Robert missed stays on it until the day ends and hides every habit after it. Add a skip button beside the check that moves the widget on to the next habit for the rest of the day. A skip is not a check-off: the habit still counts as missed, so its streak breaks or a banked freeze covers it, as for any miss. This task keeps a skip on the phone it was made on; sending it to the account is a later entry.
   - Behavior:
