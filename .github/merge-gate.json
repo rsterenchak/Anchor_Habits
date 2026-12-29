@@ -60,12 +60,15 @@
   ],
   "allowed_roots": [
     "Anchor/Anchor/",
-    "Anchor/Shared/"
+    "Anchor/Shared/",
+    "Anchor/AnchorWidget/Assets.xcassets/"
   ],
   "tests": [
     "Anchor/AnchorTests/**"
   ],
-  "bookkeeping": [],
+  "bookkeeping": [
+    "docs/mockups/**"
+  ],
   "never": [
     ".github/**",
     ".claude/**",
@@ -84,7 +87,9 @@
     "**/Package.resolved",
     "**/Podfile",
     "**/Podfile.lock",
-    "Anchor/AnchorWidget/**",
+    "Anchor/AnchorWidget/AnchorWidget.swift",
+    "Anchor/AnchorWidget/AnchorWidgetBundle.swift",
+    "Anchor/AnchorWidget/WidgetIntents.swift",
     "Anchor/AnchorUITests/**",
     "Anchor/Anchor/AnchorApp.swift",
     "Anchor/Anchor/ContentView.swift",
