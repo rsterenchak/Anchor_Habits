@@ -14,7 +14,7 @@ nonisolated enum AnchorSchemaV1: VersionedSchema {
     static var versionIdentifier: Schema.Version { Schema.Version(1, 0, 0) }
 
     static var models: [any PersistentModel.Type] {
-        [Habit.self, HabitAnchor.self, Completion.self, DayOverride.self, HabitPause.self]
+        [Habit.self, HabitAnchor.self, Completion.self, DayOverride.self, HabitPause.self, HabitSkip.self]
     }
 }
 

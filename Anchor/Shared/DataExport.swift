@@ -32,6 +32,8 @@ nonisolated struct DataExport: Codable, Equatable, Sendable {
     var completions: [CompletionRecord]
     var dayOverrides: [DayOverrideRecord]
     var pauses: [PauseRecord]
+    /// Files written before the skip button existed have no value here.
+    var skips: [SkipRecord]? = nil
 
     struct HabitRecord: Codable, Equatable, Sendable {
         var id: UUID
@@ -99,6 +101,17 @@ nonisolated struct DataExport: Codable, Equatable, Sendable {
         var reasonRaw: String?
         var coversAllHabits: Bool
         var habitIDs: [UUID]
+    }
+
+    struct SkipRecord: Codable, Equatable, Sendable {
+        var id: UUID
+        var ownerID: UUID
+        var createdAt: Date
+        var updatedAt: Date
+        var deletedAt: Date?
+        var habitID: UUID
+        var day: String
+        var skippedAt: Date
     }
 
     // MARK: Encoding
@@ -250,6 +263,18 @@ extension AnchorStore {
                     reasonRaw: $0.reasonRaw,
                     coversAllHabits: $0.coversAllHabits,
                     habitIDs: $0.habitIDs
+                )
+            },
+            skips: try allRecords(HabitSkip.self).map {
+                DataExport.SkipRecord(
+                    id: $0.id,
+                    ownerID: $0.ownerID,
+                    createdAt: $0.createdAt,
+                    updatedAt: $0.updatedAt,
+                    deletedAt: $0.deletedAt,
+                    habitID: $0.habitID,
+                    day: $0.day,
+                    skippedAt: $0.skippedAt
                 )
             }
         )

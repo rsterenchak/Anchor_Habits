@@ -20,7 +20,9 @@ import SwiftData
 /// - a completion whose habit is neither in the file nor in the store,
 /// - a live completion for a habit and day that already has a live one,
 /// - a live day override for a day that already has a live one,
-/// - a live pause whose days overlap a live pause.
+/// - a live pause whose days overlap a live pause,
+/// - a skip whose habit is neither in the file nor in the store,
+/// - a live skip for a habit and day that already has a live one.
 /// The rules compare with the records the store held before the restore.
 nonisolated enum DataRestore {
     /// One model's records in the file, by what a restore does with them.
@@ -38,6 +40,7 @@ nonisolated enum DataRestore {
         var completions = Counts()
         var dayOverrides = Counts()
         var pauses = Counts()
+        var skips = Counts()
         /// Whether the store held no records of any model, so the restore
         /// also takes the file's work days and day start.
         var takesSettings = false
@@ -49,16 +52,18 @@ nonisolated enum DataRestore {
         /// How many records the restore adds, over every model.
         var totalAdded: Int {
             anchors.added + habits.added + completions.added + dayOverrides.added + pauses.added
+                + skips.added
         }
 
         /// How many of the file's records the store already holds.
         var totalHeld: Int {
-            anchors.held + habits.held + completions.held + dayOverrides.held + pauses.held
+            anchors.held + habits.held + completions.held + dayOverrides.held + pauses.held + skips.held
         }
 
         /// How many of the file's records a skip rule turns away.
         var totalSkipped: Int {
             anchors.skipped + habits.skipped + completions.skipped + dayOverrides.skipped + pauses.skipped
+                + skips.skipped
         }
     }
 
@@ -173,6 +178,7 @@ nonisolated enum DataRestore {
         var completionIDs: Set<UUID> = []
         var dayOverrideIDs: Set<UUID> = []
         var pauseIDs: Set<UUID> = []
+        var skipIDs: Set<UUID> = []
     }
 
     /// What restoring `file` into a store holding `store`'s records would
@@ -188,6 +194,7 @@ nonisolated enum DataRestore {
         var plan = Plan()
         plan.summary.takesSettings = store.anchors.isEmpty && store.habits.isEmpty
             && store.completions.isEmpty && store.dayOverrides.isEmpty && store.pauses.isEmpty
+            && (store.skips ?? []).isEmpty
 
         // Anchors and habits have no skip rule.
         let heldAnchors = Set(store.anchors.map(\.id))
@@ -252,6 +259,21 @@ nonisolated enum DataRestore {
                 plan.summary.pauses.added += 1
             } else {
                 plan.summary.pauses.skipped += 1
+            }
+        }
+
+        let storeSkips = store.skips ?? []
+        let heldSkips = Set(storeSkips.map(\.id))
+        let liveSkips = Set(storeSkips.filter { $0.deletedAt == nil }.map { HabitDay(habitID: $0.habitID, day: $0.day) })
+        for record in file.skips ?? [] {
+            if heldSkips.contains(record.id) || plan.skipIDs.contains(record.id) {
+                plan.summary.skips.held += 1
+            } else if knownHabits.contains(record.habitID),
+                      record.deletedAt != nil || !liveSkips.contains(HabitDay(habitID: record.habitID, day: record.day)) {
+                plan.skipIDs.insert(record.id)
+                plan.summary.skips.added += 1
+            } else {
+                plan.summary.skips.skipped += 1
             }
         }
         return plan
@@ -385,6 +407,20 @@ extension AnchorStore {
             pause.createdAt = record.createdAt
             pause.updatedAt = record.updatedAt
             pause.deletedAt = record.deletedAt
+        }
+
+        for record in file.skips ?? [] where pending.skipIDs.remove(record.id) != nil {
+            let skip = HabitSkip(
+                habitID: record.habitID,
+                day: record.day,
+                skippedAt: record.skippedAt,
+                ownerID: ownerID,
+                id: record.id
+            )
+            context.insert(skip)
+            skip.createdAt = record.createdAt
+            skip.updatedAt = record.updatedAt
+            skip.deletedAt = record.deletedAt
         }
     }
 }

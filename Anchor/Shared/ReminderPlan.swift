@@ -90,7 +90,8 @@ nonisolated enum ReminderPlan {
     ///   window's end;
     /// - a gentle or persistent habit with a second-chance time gets a
     ///   nudge then.
-    /// Log-only habits get none.
+    /// Log-only habits get none, and neither does a habit with a live skip
+    /// in `skips` for that day. A free day ignores skips.
     ///
     /// On a free day there are no per-habit reminders, only a nudge at 12:00
     /// and a sweep at 5:00 PM, each only when a due habit is still open.
@@ -106,6 +107,7 @@ nonisolated enum ReminderPlan {
         habits: [Habit],
         completions: [Completion],
         pauses: [HabitPause],
+        skips: [HabitSkip] = [],
         dayType: (Date) -> DayType,
         now: Date,
         days: Int,
@@ -117,6 +119,10 @@ nonisolated enum ReminderPlan {
         for completion in live {
             guard let id = completion.habit?.id else { continue }
             doneOn[completion.day, default: []].insert(id)
+        }
+        var skippedOn: [String: Set<UUID>] = [:]
+        for skip in skips where skip.deletedAt == nil {
+            skippedOn[skip.day, default: []].insert(skip.habitID)
         }
 
         var plan: [PlannedReminder] = []
@@ -167,7 +173,8 @@ nonisolated enum ReminderPlan {
                     }
                 }
             case .routine:
-                for habit in open where habit.reminderLevel != .logOnly {
+                let skipped = skippedOn[day, default: []]
+                for habit in open where habit.reminderLevel != .logOnly && !skipped.contains(habit.id) {
                     var times: [(PlannedReminder.Kind, Int)] = []
                     if let reminder = habit.reminderMinutes.map(sinceStart) {
                         let windowEnd = habit.windowEndMinutes.map(windowEndSinceStart)
@@ -223,12 +230,13 @@ nonisolated enum ReminderPlan {
             .map { $0 }
     }
 
-    /// `reminders(habits:completions:pauses:dayType:now:days:clock:)` with
-    /// days starting at midnight.
+    /// `reminders(habits:completions:pauses:skips:dayType:now:days:clock:)`
+    /// with days starting at midnight.
     static func reminders(
         habits: [Habit],
         completions: [Completion],
         pauses: [HabitPause],
+        skips: [HabitSkip] = [],
         dayType: (Date) -> DayType,
         now: Date,
         days: Int,
@@ -238,6 +246,7 @@ nonisolated enum ReminderPlan {
             habits: habits,
             completions: completions,
             pauses: pauses,
+            skips: skips,
             dayType: dayType,
             now: now,
             days: days,

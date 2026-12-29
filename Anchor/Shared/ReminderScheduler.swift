@@ -322,12 +322,13 @@ enum ReminderScheduler {
     // MARK: From the store
 
     /// The plan for the next `days` days starting with `now`'s day, from the
-    /// live habits, completions and pauses and each day's type.
+    /// live habits, completions, pauses and skips and each day's type.
     static func plan(store: AnchorStore, now: Date = .now, workDays: Set<Int> = WorkDays.current()) throws -> [PlannedReminder] {
         ReminderPlan.reminders(
             habits: try store.habits(),
             completions: try store.liveCompletions(),
             pauses: try store.pauses(),
+            skips: try store.liveSkips(),
             dayType: try store.dayTypeLookup(workDays: workDays),
             now: now,
             days: days,
@@ -439,12 +440,13 @@ enum ReminderScheduler {
               let habits = try? store.habits(),
               let completions = try? store.liveCompletions(),
               let pauses = try? store.pauses(),
+              let skips = try? store.liveSkips(),
               let dayType = try? store.dayTypeLookup(workDays: WorkDays.current()) else { return }
         let pending = await center.pendingNotificationRequests().map { ReminderRequest($0) }
         let clock = store.dayClock
         let changes = changes(planned: planned, pending: pending) { request in
             ReminderActions.keepsSnooze(
-                request, habits: habits, completions: completions, pauses: pauses,
+                request, habits: habits, completions: completions, pauses: pauses, skips: skips,
                 dayType: dayType, clock: clock
             )
         }
@@ -618,12 +620,15 @@ nonisolated enum ReminderActions {
 
     /// Whether a refresh keeps a pending request the plan does not contain:
     /// only a snooze whose habit is live, due on the snooze's day and not
-    /// done that day. A habit paused that day is not due.
+    /// done that day. A habit paused that day is not due. On a routine day a
+    /// habit with a live skip that day does not keep its snooze either; a
+    /// free day ignores skips.
     static func keepsSnooze(
         _ request: ReminderRequest,
         habits: [Habit],
         completions: [Completion],
         pauses: [HabitPause],
+        skips: [HabitSkip] = [],
         dayType: (Date) -> DayType,
         clock: DayClock
     ) -> Bool {
@@ -632,10 +637,15 @@ nonisolated enum ReminderActions {
               let date = clock.start(ofDay: request.day) else { return false }
         let live = completions.filter { $0.deletedAt == nil }
         if live.contains(where: { $0.day == request.day && $0.habit?.id == habitID }) { return false }
+        let type = dayType(date)
+        if type == .routine,
+           skips.contains(where: { $0.deletedAt == nil && $0.day == request.day && $0.habitID == habitID }) {
+            return false
+        }
         let due = DaySchedule.dueHabits(
             habits.filter { $0.deletedAt == nil },
             on: date,
-            dayType: dayType(date),
+            dayType: type,
             weekCompletions: live,
             pauses: pauses,
             clock: clock
@@ -643,18 +653,19 @@ nonisolated enum ReminderActions {
         return due.contains { $0.id == habitID }
     }
 
-    /// `keepsSnooze(_:habits:completions:pauses:dayType:clock:)` with days
-    /// starting at midnight.
+    /// `keepsSnooze(_:habits:completions:pauses:skips:dayType:clock:)` with
+    /// days starting at midnight.
     static func keepsSnooze(
         _ request: ReminderRequest,
         habits: [Habit],
         completions: [Completion],
         pauses: [HabitPause],
+        skips: [HabitSkip] = [],
         dayType: (Date) -> DayType,
         calendar: Calendar = .current
     ) -> Bool {
         keepsSnooze(
-            request, habits: habits, completions: completions, pauses: pauses,
+            request, habits: habits, completions: completions, pauses: pauses, skips: skips,
             dayType: dayType, clock: DayClock(calendar: calendar)
         )
     }

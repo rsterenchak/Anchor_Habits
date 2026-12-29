@@ -266,6 +266,70 @@ struct DataRestoreTests {
         #expect(try store.pauses().map(\.firstDay) == ["2026-12-01", "2026-12-10", "2026-12-13"])
     }
 
+    // MARK: Skips
+
+    func skipRecord(_ habitID: UUID, _ day: String, deleted: Bool = false) -> DataExport.SkipRecord {
+        DataExport.SkipRecord(
+            id: UUID(), ownerID: UUID(), createdAt: date(8, hour: 8), updatedAt: date(8, hour: 9),
+            deletedAt: deleted ? date(8, hour: 9) : nil, habitID: habitID, day: day, skippedAt: date(8, hour: 7)
+        )
+    }
+
+    @Test func skipsRestoreIntoAnEmptyStoreAndOnlyOnce() throws {
+        let source = try filledStore()
+        let stretch = try #require(try source.habits().first)
+        try source.skip(habitID: stretch.id, at: date(4, hour: 8))
+        let original = try file(of: source)
+        let record = try #require(original.skips?.first)
+
+        let target = try makeStore()
+        let summary = try target.restore(original, settings: try makeDefaults())
+        #expect(summary.skips == DataRestore.Counts(added: 1))
+        #expect(summary.totalAdded == 10)
+        #expect(summary.takesSettings)
+        let restored = try #require(try target.skips(on: "2026-12-04").first)
+        #expect(restored.id == record.id)
+        #expect(restored.habitID == stretch.id)
+        #expect(restored.skippedAt == record.skippedAt)
+        #expect(restored.createdAt == record.createdAt)
+        #expect(restored.updatedAt == record.updatedAt)
+        #expect(restored.ownerID == target.ownerID)
+
+        let again = try target.restore(original, settings: try makeDefaults())
+        #expect(again.skips == DataRestore.Counts(held: 1))
+        #expect(again.totalAdded == 0)
+    }
+
+    @Test func aSkipIsAddedOnlyForAKnownHabitWithNoLiveSkipThatDay() throws {
+        let store = try filledStore()
+        let stretch = try #require(try store.habits().first)
+        let held = try #require(try store.skip(habitID: stretch.id, at: date(4, hour: 8)))
+        var file = try file(of: store)
+        let duplicate = skipRecord(stretch.id, "2026-12-04")
+        let undoneDuplicate = skipRecord(stretch.id, "2026-12-04", deleted: true)
+        let otherDay = skipRecord(stretch.id, "2026-12-08")
+        let orphan = skipRecord(UUID(), "2026-12-08")
+        file.skips = [duplicate, undoneDuplicate, otherDay, orphan]
+
+        let summary = try store.restore(file, settings: try makeDefaults())
+        #expect(summary.skips == DataRestore.Counts(added: 2, skipped: 2))
+        #expect(try store.skips(on: "2026-12-04").map(\.id) == [held.id])
+        #expect(try store.skips(on: "2026-12-08").map(\.id) == [otherDay.id])
+        #expect(Set(try store.allRecords(HabitSkip.self).map(\.id)) == [held.id, undoneDuplicate.id, otherDay.id])
+    }
+
+    @Test func aFileWithNoSkipsRestoresAndLeavesTheStoresSkips() throws {
+        let store = try filledStore()
+        let stretch = try #require(try store.habits().first)
+        try store.skip(habitID: stretch.id, at: date(4, hour: 8))
+        var old = try file(of: store)
+        old.skips = nil
+        let summary = try store.restore(old, settings: try makeDefaults())
+        #expect(summary.skips == DataRestore.Counts())
+        #expect(summary.totalAdded == 0)
+        #expect(try store.skips(on: "2026-12-04").count == 1)
+    }
+
     // MARK: Failure
 
     struct Boom: Error {}

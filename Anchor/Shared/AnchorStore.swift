@@ -33,6 +33,12 @@ nonisolated enum AnchorPersistence {
     }
 }
 
+/// Something done today that the widget's Undo chip can take back.
+nonisolated enum TodayAct {
+    case checkOff(Completion)
+    case skip(HabitSkip, habitName: String)
+}
+
 /// Reads and writes Anchor's records. Every write stamps `ownerID` and
 /// `updatedAt`, and every read leaves out soft-deleted records.
 @MainActor
@@ -333,6 +339,85 @@ final class AnchorStore {
             if minutes > halfway { return .secondChance }
         }
         return .primary
+    }
+
+    // MARK: Skips
+
+    /// Skips the live habit with this ID for the day `now` falls in, as the
+    /// widget's skip button does, and returns the new skip. Returns nil,
+    /// writing nothing, if there is no such habit, if it is done that day or
+    /// if it is already skipped that day.
+    @discardableResult
+    func skip(habitID: UUID, at now: Date = .now) throws -> HabitSkip? {
+        let day = dayClock.dayKey(for: now)
+        guard let habit = try habits().first(where: { $0.id == habitID }),
+              try liveCompletion(of: habit, on: day) == nil,
+              try !skips(on: day).contains(where: { $0.habitID == habitID }) else { return nil }
+        let skip = HabitSkip(habitID: habitID, day: day, skippedAt: now, ownerID: ownerID, now: now)
+        context.insert(skip)
+        try context.save()
+        return skip
+    }
+
+    /// Takes one skip back by soft-deleting it.
+    func unskip(_ skip: HabitSkip, now: Date = .now) throws {
+        guard skip.deletedAt == nil else { return }
+        skip.deletedAt = now
+        skip.updatedAt = now
+        try context.save()
+    }
+
+    /// The live skips for a day, oldest first, whether or not the habit was
+    /// checked off afterwards. Skips of a deleted habit are left out.
+    func skips(on day: String) throws -> [HabitSkip] {
+        let descriptor = FetchDescriptor<HabitSkip>(
+            predicate: #Predicate { $0.day == day && $0.deletedAt == nil },
+            sortBy: [SortDescriptor(\.skippedAt), SortDescriptor(\.createdAt)]
+        )
+        let skips = try context.fetch(descriptor)
+        guard !skips.isEmpty else { return [] }
+        let live = Set(try habits().map(\.id))
+        return skips.filter { live.contains($0.habitID) }
+    }
+
+    /// Every live skip, for the reminders.
+    func liveSkips() throws -> [HabitSkip] {
+        try context.fetch(FetchDescriptor<HabitSkip>(predicate: #Predicate { $0.deletedAt == nil }))
+    }
+
+    /// What the widget's Undo chip takes back, for the day `date` falls in,
+    /// or nil when there is nothing. `todayStatus` words the chip from it
+    /// and `undoLatestAct` carries it out, so the tap does what the chip
+    /// says.
+    ///
+    /// On a routine day it is the later of the last check-off and the last
+    /// skip, the check-off when they are equally late. The skip of a habit
+    /// that is done is left out. On a free day it is the last check-off.
+    func latestAct(at date: Date = .now, workDays: Set<Int> = WorkDays.current()) throws -> TodayAct? {
+        let day = dayClock.dayKey(for: date)
+        let completions = try completions(on: day)
+        let checkOff = completions.last.map { TodayAct.checkOff($0) }
+        guard try dayType(on: date, workDays: workDays) == .routine else { return checkOff }
+
+        let done = Set(completions.compactMap { $0.habit?.id })
+        guard let skip = try skips(on: day).last(where: { !done.contains($0.habitID) }),
+              let habit = try habits().first(where: { $0.id == skip.habitID }) else { return checkOff }
+        if let last = completions.last, last.completedAt >= skip.skippedAt { return checkOff }
+        return .skip(skip, habitName: habit.name)
+    }
+
+    /// Takes back the latest act of the day `now` falls in, from
+    /// `latestAct(at:workDays:)`, and returns it, or nil if there was none.
+    /// Calling it repeatedly steps back through the day.
+    @discardableResult
+    func undoLatestAct(at now: Date = .now, workDays: Set<Int> = WorkDays.current()) throws -> TodayAct? {
+        let act = try latestAct(at: now, workDays: workDays)
+        switch act {
+        case .checkOff(let completion): try undo(completion, now: now)
+        case .skip(let skip, _): try unskip(skip, now: now)
+        case nil: break
+        }
+        return act
     }
 
     // MARK: Day overrides
