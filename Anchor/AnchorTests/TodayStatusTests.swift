@@ -147,14 +147,15 @@ struct TodayStatusTests {
         let open = try habit(store.todayStatus(at: date(10), workDays: WorkDays.standard), "Fiber")
         #expect(open.streak == 3)
         #expect(open.thirtyDayPercentage == 0.75)
-        #expect(open.streakLine == "3-day streak · 75% of last 30 days")
+        #expect(open.streakLine == "3-day streak · 75%")
+        #expect(open.spokenStreakLine == "3-day streak · 75% of last 30 days")
         #expect(open.shortStreak == "3d")
 
         try store.checkOff(habitID: fiber.id, at: date(10, 9), workDays: WorkDays.standard)
         let done = try habit(store.todayStatus(at: date(10, 10), workDays: WorkDays.standard), "Fiber")
         #expect(done.streak == 4)
         #expect(done.thirtyDayPercentage == 0.8)
-        #expect(done.streakLine == "4-day streak · 80% of last 30 days")
+        #expect(done.streakLine == "4-day streak · 80%")
         #expect(done.shortStreak == "4d")
     }
 
@@ -166,6 +167,7 @@ struct TodayStatusTests {
         #expect(vitamins.streak == 0)
         #expect(vitamins.thirtyDayPercentage == nil)
         #expect(vitamins.streakLine == "No streak yet")
+        #expect(vitamins.spokenStreakLine == "No streak yet")
         #expect(vitamins.shortStreak == nil)
     }
 
@@ -178,7 +180,7 @@ struct TodayStatusTests {
         let status = try habit(store.todayStatus(at: date(10), workDays: WorkDays.standard), "Fiber")
         #expect(status.streak == 0)
         #expect(status.thirtyDayPercentage == 0.5)
-        #expect(status.streakLine == "No streak yet · 50% of last 30 days")
+        #expect(status.streakLine == "No streak yet · 50%")
         #expect(status.shortStreak == nil)
     }
 
@@ -194,7 +196,7 @@ struct TodayStatusTests {
         #expect(status.streak == 1)
         #expect(status.week == WeekCount(done: 1, target: 2))
         #expect(status.thirtyDayPercentage == 1)
-        #expect(status.streakLine == "1-week streak · 100% of last 30 days")
+        #expect(status.streakLine == "1-week streak · 100%")
         // The free-day row keeps the week count rather than the streak.
         #expect(status.shortStreak == "1/2 wk")
     }
@@ -226,6 +228,29 @@ struct TodayStatusTests {
         #expect(try line("Fiber") == "With coffee · again before sleep")
         #expect(try line("LeetCode") == "During work hours · Open until 17:00")
         #expect(try line("Workout") == nil)
+    }
+
+    @Test func aSkippedRowSaysSoFirstAndKeepsItsPlace() throws {
+        let store = try makeStore()
+        try store.addSampleHabits(now: date(6, 6))
+        let before = try store.todayStatus(at: date(10, 8), workDays: WorkDays.standard)
+        let rotations = try habit(before, "External rotations")
+        let workout = try habit(before, "Workout")
+        try store.skip(habitID: rotations.id, at: date(10, 8))
+        try store.skip(habitID: workout.id, at: date(10, 8, 1))
+
+        let status = try store.todayStatus(at: date(10, 9), workDays: WorkDays.standard)
+        #expect(status.habits.map(\.id) == before.habits.map(\.id))
+        #expect(try habit(status, "External rotations").anchorLine() == "Skipped · Before shower")
+        #expect(try !habit(status, "External rotations").isDone)
+        // A habit with no anchor has only the word.
+        #expect(try habit(status, "Workout").anchorLine() == "Skipped")
+
+        // Tapping the row checks it off, and the word goes.
+        try store.checkOff(habitID: rotations.id, at: date(10, 10), workDays: WorkDays.standard)
+        let done = try store.todayStatus(at: date(10, 11), workDays: WorkDays.standard)
+        #expect(try habit(done, "External rotations").isDone)
+        #expect(try habit(done, "External rotations").anchorLine() == "Before shower")
     }
 
     @Test func todayStreakShowsDaysOrTheWeekCount() throws {
@@ -332,6 +357,43 @@ struct TodayStatusTests {
         let status = try store.todayStatus(at: date(10))
         #expect(status.pause == nil)
         #expect(status.habits.map(\.name) == ["Fiber"])
+    }
+
+    // MARK: Progress bars and the empty face
+
+    /// A routine day with these habits, `done` and `skipped` by position.
+    func routineDay(count: Int, done: Set<Int> = [], skipped: Set<Int> = []) -> TodayStatus {
+        let habits = (0..<count).map { index in
+            TodayHabit(
+                id: UUID(), name: "Habit \(index)", anchorName: nil, isDone: done.contains(index), week: nil,
+                streak: 0, thirtyDayPercentage: nil, isSkipped: skipped.contains(index)
+            )
+        }
+        return TodayStatus(dayType: .routine, habits: habits, undoName: nil)
+    }
+
+    @Test func progressBarsShowTheDoneThenTheSkippedThenTheOpen() {
+        let status = routineDay(count: 4, done: [2], skipped: [0])
+        #expect(status.progressBars == [.done, .skipped, .open, .open])
+        #expect(status.doneCount == 1)
+        #expect(status.next?.name == "Habit 1")
+        #expect(routineDay(count: 2).progressBars == [.open, .open])
+        #expect(routineDay(count: 0).progressBars.isEmpty)
+    }
+
+    @Test func theEmptyFaceSaysWhetherAnythingWasSkipped() {
+        #expect(routineDay(count: 0).nothingNextTitle == "Nothing due today")
+        #expect(routineDay(count: 4, done: [0, 1, 2, 3]).nothingNextTitle == "All done")
+        let skippedLast = routineDay(count: 4, done: [0, 1, 2], skipped: [3])
+        #expect(skippedLast.next == nil)
+        #expect(skippedLast.nothingNextTitle == "Nothing left today")
+        #expect(skippedLast.progressBars == [.done, .done, .done, .skipped])
+    }
+
+    @Test func theUndoChipNamesWhatItTakesBack() {
+        #expect(TodayStatus(dayType: .routine, habits: [], undoName: nil).undoLabel == nil)
+        #expect(TodayStatus(dayType: .routine, habits: [], undoName: "Fiber").undoLabel == "Undo Fiber")
+        #expect(TodayStatus(dayType: .routine, habits: [], undoName: "Vitamins", undoesSkip: true).undoLabel == "Unskip Vitamins")
     }
 
     // MARK: Free-day grid

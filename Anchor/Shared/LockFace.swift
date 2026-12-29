@@ -94,6 +94,10 @@ nonisolated struct LockFace: Equatable, Sendable {
             )
             dial = .progress(done: done, total: total)
             line = "\(done) of \(total) · \(next.name)"
+        } else if status.skippedCount > 0 {
+            wide = .message(mark: .dash, title: status.nothingNextTitle, detail: "\(done) of \(total) done")
+            dial = .progress(done: done, total: total)
+            line = "\(done) of \(total) done today"
         } else {
             wide = .message(mark: .check, title: "All done", detail: "\(done) of \(total) today")
             dial = .mark(.check)

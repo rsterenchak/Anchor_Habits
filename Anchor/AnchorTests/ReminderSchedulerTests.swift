@@ -709,6 +709,51 @@ struct ReminderSchedulerTests {
         ))
     }
 
+    @Test func skippingAHabitDropsItsRemindersAndItsSnooze() throws {
+        let store = try makeStore()
+        let fiber = try store.createHabit(name: "Fiber", reminderMinutes: 9 * 60, now: date(1, 1))
+        let vitamins = try store.createHabit(name: "Vitamins", reminderMinutes: 10 * 60, now: date(1, 2))
+        let snooze = ReminderActions.snoozeRequest(habit: fiber, day: "2026-12-10", snoozedKind: .nudge, at: date(10, 9, 30), calendar: calendar)
+        func keeps() throws -> Bool {
+            ReminderActions.keepsSnooze(
+                snooze, habits: try store.habits(), completions: try store.liveCompletions(), pauses: [],
+                skips: try store.liveSkips(), dayType: try store.dayTypeLookup(workDays: workDays), calendar: calendar
+            )
+        }
+        func remindedToday() throws -> [UUID?] {
+            try ReminderScheduler.requests(store: store, now: date(10, 8), workDays: workDays)
+                .filter { $0.day == "2026-12-10" }
+                .map(\.habitID)
+        }
+        #expect(try keeps())
+        #expect(try remindedToday() == [fiber.id, vitamins.id])
+
+        let skip = try #require(try store.skip(habitID: fiber.id, at: date(10, 8)))
+        #expect(!(try keeps()))
+        #expect(try remindedToday() == [vitamins.id])
+
+        // A free day ignores the skip.
+        try store.setDayType(.free, for: "2026-12-10")
+        #expect(try keeps())
+        try store.setDayType(.routine, for: "2026-12-10")
+        #expect(!(try keeps()))
+
+        try store.unskip(skip)
+        #expect(try keeps())
+        #expect(try remindedToday() == [fiber.id, vitamins.id])
+    }
+
+    @Test func aSkipOnAnotherDayKeepsTheSnooze() throws {
+        let store = try makeStore()
+        let fiber = try store.createHabit(name: "Fiber", reminderMinutes: 7 * 60, now: date(1))
+        try store.skip(habitID: fiber.id, at: date(9, 8))
+        let snooze = ReminderActions.snoozeRequest(habit: fiber, day: "2026-12-10", snoozedKind: .nudge, at: date(10, 7, 30), calendar: calendar)
+        #expect(ReminderActions.keepsSnooze(
+            snooze, habits: try store.habits(), completions: [], pauses: [], skips: try store.liveSkips(),
+            dayType: try store.dayTypeLookup(workDays: workDays), calendar: calendar
+        ))
+    }
+
     @Test func onlyASnoozeIsKeptOutsideThePlan() throws {
         let store = try makeStore()
         let fiber = try store.createHabit(name: "Fiber", reminderMinutes: 7 * 60, now: date(1))

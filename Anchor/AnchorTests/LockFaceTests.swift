@@ -101,6 +101,32 @@ struct LockFaceTests {
         #expect(face.line == "All 5 done today")
     }
 
+    // MARK: Skipped habits
+
+    func skipped(_ name: String) -> TodayHabit {
+        var habit = habit(name)
+        habit.isSkipped = true
+        return habit
+    }
+
+    @Test func aSkippedHabitIsPassedOver() {
+        let habits = [habit("Fiber", done: true), skipped("Vitamins"), habit("LeetCode"), habit("Workout")]
+        let face = face(status(.routine, habits))
+        #expect(face.wide == .next(habitID: habits[2].id, name: "LeetCode", detail: "1 of 4 done"))
+        #expect(face.dial == .progress(done: 1, total: 4))
+        #expect(face.line == "1 of 4 · LeetCode")
+    }
+
+    @Test func nothingLeftWithASkipKeepsTheCount() {
+        let habits = [habit("Fiber", done: true), skipped("Vitamins"), habit("LeetCode", done: true), habit("Workout", done: true)]
+        let face = face(status(.routine, habits))
+        #expect(face.wide == .message(mark: .dash, title: "Nothing left today", detail: "3 of 4 done"))
+        #expect(face.dial == .progress(done: 3, total: 4))
+        #expect(face.dial.ringShare == 0.75)
+        #expect(face.dialLabel == "3 of 4 habits done")
+        #expect(face.line == "3 of 4 done today")
+    }
+
     // MARK: One habit due
 
     @Test func oneHabitDueAndOpen() {

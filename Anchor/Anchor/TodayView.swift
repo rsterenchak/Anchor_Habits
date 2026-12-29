@@ -231,7 +231,8 @@ struct TodayView: View {
     }
 }
 
-/// "N of M done today", the banked freezes and one segment per due habit.
+/// "N of M done today", the banked freezes and one segment per due habit, a
+/// skipped one drawn as an empty dashed outline.
 private struct ScoreCard: View {
     let status: TodayStatus
 
@@ -252,9 +253,8 @@ private struct ScoreCard: View {
                     .foregroundStyle(AppColor.secondary)
             }
             HStack(spacing: 4) {
-                ForEach(Array(status.habits.enumerated()), id: \.offset) { index, _ in
-                    Capsule()
-                        .fill(index < status.doneCount ? AppColor.accent : AppColor.border)
+                ForEach(Array(status.progressBars.enumerated()), id: \.offset) { _, bar in
+                    segment(bar)
                         .frame(height: 6)
                 }
             }
@@ -263,6 +263,15 @@ private struct ScoreCard: View {
         .padding(.horizontal, 16)
         .padding(.vertical, 14)
         .background(AppColor.card, in: RoundedRectangle(cornerRadius: 18))
+    }
+
+    @ViewBuilder
+    private func segment(_ bar: ProgressBar) -> some View {
+        switch bar {
+        case .done: Capsule().fill(AppColor.accent)
+        case .skipped: Capsule().strokeBorder(AppColor.secondary, style: StrokeStyle(lineWidth: 1, dash: [3, 2]))
+        case .open: Capsule().fill(AppColor.border)
+        }
     }
 }
 

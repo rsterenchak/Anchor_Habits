@@ -28,12 +28,21 @@ nonisolated struct TodayHabit: Equatable, Sendable {
     /// When the habit's window closes, as minutes after local midnight, or
     /// nil when it has no window.
     var windowEndMinutes: Int? = nil
+    /// Whether the habit was skipped today and is not done. Always false on
+    /// a free day, which ignores skips.
+    var isSkipped = false
 
     /// The streak and 30-day percentage under the habit's name on the routine
-    /// medium face: "3-day streak · 60% of last 30 days", "3-week streak"
-    /// for a times-per-week habit, or "No streak yet". The percentage is left
-    /// off when there is no history.
-    var streakLine: String {
+    /// medium face: "3-day streak · 60%", "3-week streak" for a
+    /// times-per-week habit, or "No streak yet". The percentage is left off
+    /// when there is no history.
+    var streakLine: String { streakLine(percentageSuffix: "") }
+
+    /// `streakLine` as VoiceOver reads it, saying what the percentage is of:
+    /// "3-day streak · 60% of last 30 days".
+    var spokenStreakLine: String { streakLine(percentageSuffix: " of last 30 days") }
+
+    private func streakLine(percentageSuffix: String) -> String {
         let streakText: String
         if streak == 0 {
             streakText = "No streak yet"
@@ -41,7 +50,7 @@ nonisolated struct TodayHabit: Equatable, Sendable {
             streakText = "\(streak)-\(week == nil ? "day" : "week") streak"
         }
         guard let thirtyDayPercentage else { return streakText }
-        return "\(streakText) · \(Int((thirtyDayPercentage * 100).rounded()))% of last 30 days"
+        return "\(streakText) · \(Int((thirtyDayPercentage * 100).rounded()))%\(percentageSuffix)"
     }
 
     /// The short streak at the right of a free-day row, such as "3d". A
@@ -60,12 +69,14 @@ nonisolated struct TodayHabit: Equatable, Sendable {
         return streak == 0 ? nil : "\(streak)d"
     }
 
-    /// The line under the name on a Today screen row: the anchor, then
-    /// "again <second-chance anchor>" and "Open until <time>" where they
-    /// apply, joined by " · ". `formatTime` turns minutes after midnight
-    /// into a clock time. Nil when there is nothing to show.
+    /// The line under the name on a Today screen row: "Skipped" for a
+    /// skipped habit, the anchor, then "again <second-chance anchor>" and
+    /// "Open until <time>" where they apply, joined by " · ". `formatTime`
+    /// turns minutes after midnight into a clock time. Nil when there is
+    /// nothing to show.
     func anchorLine(formatTime: (Int) -> String = TodayHabit.clockTime) -> String? {
         var parts: [String] = []
+        if isSkipped { parts.append("Skipped") }
         if let anchorName { parts.append(anchorName) }
         if let secondChanceAnchorName {
             parts.append("again \(secondChanceAnchorName.prefix(1).lowercased())\(secondChanceAnchorName.dropFirst())")
@@ -103,15 +114,24 @@ nonisolated struct TodayPause: Equatable, Sendable {
     let lastDay: String
 }
 
+/// One bar of the row that shows the day's progress, one per due habit.
+nonisolated enum ProgressBar: Equatable, Sendable {
+    case done
+    case skipped
+    case open
+}
+
 /// What the widget shows for today.
 nonisolated struct TodayStatus: Equatable, Sendable {
     let dayType: DayType
     /// The habits due today, in routine order, as `DaySchedule.dueHabits`
     /// returns them. The Today screen lists them in this order.
     let habits: [TodayHabit]
-    /// The habit name of today's most recent check-off, which undo would
-    /// remove. Nil when there is nothing to undo.
+    /// The habit name of today's most recent check-off or skip, which undo
+    /// would take back. Nil when there is nothing to undo.
     let undoName: String?
+    /// Whether what undo would take back is a skip. Never on a free day.
+    var undoesSkip = false
     /// Freezes banked in the shared pool, from `HabitStats.bankedFreezes`.
     var bankedFreezes: Int = 0
     /// The pause that covers today, or nil when no pause does.
@@ -123,14 +143,42 @@ nonisolated struct TodayStatus: Equatable, Sendable {
 
     var doneCount: Int { habits.filter(\.isDone).count }
 
+    /// How many due habits were skipped and are not done. `doneCount` does
+    /// not count them.
+    var skippedCount: Int { habits.filter(\.isSkipped).count }
+
+    /// The words of the routine face's Undo chip: "Undo Fiber" for a
+    /// check-off or "Unskip Vitamins" for a skip. Nil when there is nothing
+    /// to undo.
+    var undoLabel: String? {
+        undoName.map { undoesSkip ? "Unskip \($0)" : "Undo \($0)" }
+    }
+
+    /// The progress bars: the done habits first, then the skipped ones, then
+    /// the open ones.
+    var progressBars: [ProgressBar] {
+        let open = habits.count - doneCount - skippedCount
+        return Array(repeating: .done, count: doneCount)
+            + Array(repeating: .skipped, count: skippedCount)
+            + Array(repeating: .open, count: open)
+    }
+
+    /// What the routine faces say when no habit is next: "Nothing due
+    /// today", "All done", or "Nothing left today" when some of the habits
+    /// were skipped.
+    var nothingNextTitle: String {
+        if habits.isEmpty { return "Nothing due today" }
+        return skippedCount > 0 ? "Nothing left today" : "All done"
+    }
+
     /// The freeze count on the Today screen's score card, such as
     /// "2 freezes banked".
     var freezeLine: String {
         "\(bankedFreezes) \(bankedFreezes == 1 ? "freeze" : "freezes") banked"
     }
 
-    /// The first due habit that is not checked off yet.
-    var next: TodayHabit? { habits.first { !$0.isDone } }
+    /// The first due habit that is neither checked off nor skipped.
+    var next: TodayHabit? { habits.first { !$0.isDone && !$0.isSkipped } }
 }
 
 /// One cell of the medium free-day face's 2×3 grid.
@@ -208,6 +256,7 @@ extension AnchorStore {
         )
 
         let doneToday = Set(todayCompletions.compactMap { $0.habit?.id })
+        let skippedToday = dayType == .routine ? Set(try skips(on: today).map(\.habitID)) : []
         var weekDays: [UUID: Set<String>] = [:]
         for completion in weekCompletions {
             guard let id = completion.habit?.id else { continue }
@@ -230,7 +279,8 @@ extension AnchorStore {
                 streak: stats.streak(for: habit),
                 thirtyDayPercentage: stats.thirtyDayPercentage(for: habit),
                 secondChanceAnchorName: habit.secondChanceAnchor?.name,
-                windowEndMinutes: habit.windowEndMinutes
+                windowEndMinutes: habit.windowEndMinutes,
+                isSkipped: skippedToday.contains(habit.id) && !doneToday.contains(habit.id)
             )
         }
 
@@ -244,10 +294,23 @@ extension AnchorStore {
             )
         }
 
+        var undoName: String?
+        var undoesSkip = false
+        switch try latestAct(at: date, workDays: workDays) {
+        case .checkOff(let completion):
+            undoName = completion.habit?.name
+        case .skip(_, let habitName):
+            undoName = habitName
+            undoesSkip = true
+        case nil:
+            break
+        }
+
         return TodayStatus(
             dayType: dayType,
             habits: habits,
-            undoName: todayCompletions.last?.habit?.name,
+            undoName: undoName,
+            undoesSkip: undoesSkip,
             bankedFreezes: stats.bankedFreezes,
             pause: todayPause
         )

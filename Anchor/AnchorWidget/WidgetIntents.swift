@@ -86,7 +86,42 @@ struct CheckOffIntent: AppIntent {
     }
 }
 
-/// The Undo button: undoes today's most recent check-off.
+/// The routine face's skip button: moves the widget on to the next habit for
+/// the rest of the day. The habit is not checked off. It takes the habit on
+/// screen, so a second tap before the widget has redrawn skips nothing more.
+struct SkipHabitIntent: AppIntent {
+    static var title: LocalizedStringResource { "Skip Habit Today" }
+    static var isDiscoverable: Bool { false }
+
+    /// The habit the widget was showing when the button was tapped.
+    @Parameter(title: "Habit ID")
+    var habitID: String
+
+    init() {}
+
+    init(habitID: UUID) {
+        self.habitID = habitID.uuidString
+    }
+
+    @MainActor
+    func perform() async throws -> some IntentResult {
+        WidgetDownload.shared.holdOffForTap()
+        guard let id = UUID(uuidString: habitID) else { return .result() }
+        let store = AnchorStore(container: try AnchorPersistence.makeContainer())
+        let now = Date.now
+        try store.skip(habitID: id, at: now)
+        WidgetCenter.shared.reloadAllTimelines()
+        await ReminderScheduler.clearDelivered(habitID: id, day: store.dayKey(for: now))
+        await ReminderScheduler.refreshAndWait(store: store, askPermission: false)
+        // The skip itself is not sent. This sends what an earlier tap could
+        // not.
+        await WidgetUpload.shared.send(from: store, changedSince: now)
+        return .result()
+    }
+}
+
+/// The Undo button: takes back today's most recent check-off, or on a routine
+/// day the most recent skip when that is later.
 struct UndoCheckOffIntent: AppIntent {
     static var title: LocalizedStringResource { "Undo Last Check-Off" }
     static var isDiscoverable: Bool { false }
@@ -96,7 +131,7 @@ struct UndoCheckOffIntent: AppIntent {
         WidgetDownload.shared.holdOffForTap()
         let store = AnchorStore(container: try AnchorPersistence.makeContainer())
         let now = Date.now
-        try store.undoMostRecent(on: store.dayKey(for: now), now: now)
+        try store.undoLatestAct(at: now)
         WidgetCenter.shared.reloadAllTimelines()
         await ReminderScheduler.refreshAndWait(store: store, askPermission: false)
         await WidgetUpload.shared.send(from: store, changedSince: now)

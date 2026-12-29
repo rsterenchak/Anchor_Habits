@@ -173,6 +173,32 @@ struct DataExportTests {
         #expect(try DataExport.decoded(from: Data(old.utf8)).dayStartMinutes == nil)
     }
 
+    @Test func skipsAreWrittenAndOptional() throws {
+        let store = try filledStore()
+        let stretch = try #require(try store.habits().first)
+        let undone = try #require(try store.skip(habitID: stretch.id, at: date(4, hour: 8)))
+        try store.unskip(undone, now: date(4, hour: 9))
+        let skip = try #require(try store.skip(habitID: stretch.id, at: date(4, hour: 10)))
+
+        let export = try store.dataExport(at: date(5), workDays: [])
+        #expect(export.formatVersion == 1)
+        #expect(export.skips?.map(\.id) == [undone.id, skip.id])
+        #expect(export.skips?.map(\.deletedAt) == [date(4, hour: 9), nil])
+        let record = try #require(export.skips?.last)
+        #expect(record.habitID == stretch.id)
+        #expect(record.day == "2026-12-04")
+        #expect(record.skippedAt == date(4, hour: 10))
+        #expect(record.ownerID == store.ownerID)
+        #expect(try DataExport.decoded(from: try export.encoded()) == export)
+
+        // A file written before skips existed has no such key.
+        var json = try #require(try JSONSerialization.jsonObject(with: try export.encoded()) as? [String: Any])
+        #expect(json.removeValue(forKey: "skips") != nil)
+        let old = try DataExport.decoded(from: try JSONSerialization.data(withJSONObject: json))
+        #expect(old.skips == nil)
+        #expect(old.habits == export.habits)
+    }
+
     @Test func fileName() {
         #expect(DataExport.fileName(for: date(12, hour: 23), calendar: calendar) == "Anchor export 2026-12-12.json")
     }

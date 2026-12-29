@@ -78,6 +78,35 @@ struct AnchorSchemaTests {
         try store.dataExport(at: date(20), workDays: [2, 3, 4])
     }
 
+    /// Every field of every record of the five models the schema had before
+    /// `HabitSkip`, as text. `dataExport` cannot read a container without
+    /// `HabitSkip`.
+    func fiveModelRecords(_ store: AnchorStore) throws -> [String: [[String]]] {
+        func row(_ values: Any?...) -> [String] { values.map { String(describing: $0) } }
+        return [
+            "habits": try store.allRecords(Habit.self).map {
+                row($0.id, $0.ownerID, $0.createdAt, $0.updatedAt, $0.deletedAt)
+                    + row($0.name, $0.why, $0.scheduleKindRaw, $0.weekdays, $0.timesPerWeek, $0.skipOnFreeDays)
+                    + row($0.anchor?.id, $0.reminderMinutes, $0.secondChanceAnchor?.id, $0.secondChanceMinutes)
+                    + row($0.windowEndMinutes, $0.reminderLevelRaw, $0.routineOrder)
+            },
+            "anchors": try store.allRecords(HabitAnchor.self).map {
+                row($0.id, $0.ownerID, $0.createdAt, $0.updatedAt, $0.deletedAt, $0.name, $0.sortOrder)
+            },
+            "completions": try store.allRecords(Completion.self).map {
+                row($0.id, $0.ownerID, $0.createdAt, $0.updatedAt, $0.deletedAt)
+                    + row($0.habit?.id, $0.completedAt, $0.day, $0.slotRaw)
+            },
+            "dayOverrides": try store.allRecords(DayOverride.self).map {
+                row($0.id, $0.ownerID, $0.createdAt, $0.updatedAt, $0.deletedAt, $0.day, $0.dayTypeRaw)
+            },
+            "pauses": try store.allRecords(HabitPause.self).map {
+                row($0.id, $0.ownerID, $0.createdAt, $0.updatedAt, $0.deletedAt)
+                    + row($0.firstDay, $0.lastDay, $0.reasonRaw, $0.coversAllHabits, $0.habitIDs)
+            },
+        ]
+    }
+
     /// Writes records of every model: two anchors, a habit with every field
     /// set and both anchors, a soft-deleted habit, a live completion and an
     /// undone one, a day override and a pause.
@@ -141,7 +170,7 @@ struct AnchorSchemaTests {
         #expect(AnchorPersistence.schema.version == Schema.Version(1, 0, 0))
         #expect(
             Set(AnchorPersistence.schema.entities.map(\.name))
-                == ["Habit", "HabitAnchor", "Completion", "DayOverride", "HabitPause"]
+                == ["Habit", "HabitAnchor", "Completion", "DayOverride", "HabitPause", "HabitSkip"]
         )
         #expect(AnchorMigrationPlan.schemas.count == 1)
         #expect(AnchorMigrationPlan.stages.isEmpty)
@@ -155,17 +184,15 @@ struct AnchorSchemaTests {
         try await withStoreURL { url in
             let original = try await withStore({ try unversionedContainer(at: url) }) { store in
                 try fill(store)
-                return try export(store)
+                return try fiveModelRecords(store)
             }
-            #expect(original.habits.count == 2)
-            #expect(original.anchors.count == 2)
-            #expect(original.completions.count == 2)
-            #expect(original.dayOverrides.count == 1)
-            #expect(original.pauses.count == 1)
+            #expect(original.mapValues(\.count) == [
+                "habits": 2, "anchors": 2, "completions": 2, "dayOverrides": 1, "pauses": 1,
+            ])
 
             // Everything is there under version 1. Then write to every model.
             let changed = try await withStore({ try AnchorPersistence.makeContainer(storeURL: url) }) { store in
-                #expect(try export(store) == original)
+                #expect(try fiveModelRecords(store) == original)
                 try expectFilledRelationships(in: store)
 
                 let stretch = try #require(try store.habits().first)
@@ -258,6 +285,60 @@ struct AnchorSchemaTests {
             }
         }
     }
+
+    /// The store on the phone before the skip button: the five models as they
+    /// are now, written under version 1.0.0 with a plan, or without either.
+    /// It opens with every record in place and takes a skip.
+    @Test(arguments: [false, true])
+    func aStoreWrittenBeforeSkipsOpensUnchangedAndTakesASkip(writtenWithPlan: Bool) async throws {
+        try await withStoreURL { url in
+            let original = try await withStore({
+                let schema = writtenWithPlan ? Schema(versionedSchema: BeforeSkips.self) : Schema(BeforeSkips.models)
+                return try ModelContainer(
+                    for: schema,
+                    migrationPlan: writtenWithPlan ? BeforeSkipsPlan.self : nil,
+                    configurations: [ModelConfiguration("Anchor", schema: schema, url: url)]
+                )
+            }) { store in
+                try fill(store)
+                return try fiveModelRecords(store)
+            }
+            #expect(original.mapValues(\.count) == [
+                "habits": 2, "anchors": 2, "completions": 2, "dayOverrides": 1, "pauses": 1,
+            ])
+
+            let skipID = try await withStore({ try AnchorPersistence.makeContainer(storeURL: url) }) { store in
+                #expect(try fiveModelRecords(store) == original)
+                try expectFilledRelationships(in: store)
+                #expect(try store.allRecords(HabitSkip.self).isEmpty)
+                let stretch = try #require(try store.habits().first)
+                return try #require(try store.skip(habitID: stretch.id, at: date(14))).id
+            }
+            try await withStore({ try AnchorPersistence.makeContainer(storeURL: url) }) { store in
+                #expect(try fiveModelRecords(store) == original)
+                try expectFilledRelationships(in: store)
+                let skip = try #require(try store.skips(on: "2026-12-14").first)
+                #expect(skip.id == skipID)
+                #expect(skip.skippedAt == date(14))
+                #expect(try store.habits().map(\.id) == [skip.habitID])
+            }
+        }
+    }
+}
+
+/// The schema as it was before `HabitSkip` was added. The five models have not
+/// changed since, so these are the live types.
+nonisolated enum BeforeSkips: VersionedSchema {
+    static var versionIdentifier: Schema.Version { Schema.Version(1, 0, 0) }
+
+    static var models: [any PersistentModel.Type] {
+        [Habit.self, HabitAnchor.self, Completion.self, DayOverride.self, HabitPause.self]
+    }
+}
+
+nonisolated enum BeforeSkipsPlan: SchemaMigrationPlan {
+    static var schemas: [any VersionedSchema.Type] { [BeforeSkips.self] }
+    static var stages: [MigrationStage] { [] }
 }
 
 /// The stored properties of the habit models as they were on 2026-12-11,

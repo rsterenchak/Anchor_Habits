@@ -530,4 +530,55 @@ struct ReminderPlanTests {
         #expect(reminders.last?.day == "2026-12-11")
         #expect(reminders.filter { $0.day == "2026-12-11" }.count == 5)
     }
+
+    // MARK: Skips
+
+    /// The plan with the store's skips, which `plan` leaves out.
+    func planWithSkips(
+        _ store: AnchorStore,
+        now: Date,
+        days: Int = 1,
+        dayType: (Date) -> DayType = { _ in .routine }
+    ) throws -> [PlannedReminder] {
+        ReminderPlan.reminders(
+            habits: try store.habits(),
+            completions: try store.liveCompletions(),
+            pauses: try store.pauses(),
+            skips: try store.liveSkips(),
+            dayType: dayType,
+            now: now,
+            days: days,
+            calendar: calendar
+        )
+    }
+
+    @Test func aSkippedHabitGetsNoMoreRemindersThatDayOnly() throws {
+        let store = try makeStore()
+        let vitamins = try store.createHabit(
+            name: "Vitamins", reminderMinutes: 8 * 60, secondChanceMinutes: 19 * 60, reminderLevel: .persistent, now: date(1, 1)
+        )
+        let fiber = try store.createHabit(name: "Fiber", reminderMinutes: 9 * 60, now: date(1, 2))
+        let before = try planWithSkips(store, now: date(10, 7), days: 2)
+
+        let skip = try #require(try store.skip(habitID: vitamins.id, at: date(10, 7)))
+        let after = try planWithSkips(store, now: date(10, 7), days: 2)
+        #expect(after.filter { $0.day == "2026-12-10" }.map(\.habitID) == [fiber.id])
+        // The next day's do not change.
+        #expect(after.filter { $0.day == "2026-12-11" } == before.filter { $0.day == "2026-12-11" })
+        #expect(after.contains { $0.day == "2026-12-11" && $0.habitID == vitamins.id })
+
+        // Unskipped at 8:30, only the ones still ahead come back.
+        try store.unskip(skip, now: date(10, 8, 30))
+        let unskipped = try planWithSkips(store, now: date(10, 8, 30)).filter { $0.habitID == vitamins.id }
+        #expect(unskipped.map(\.kind) == [.followUp, .lastCall, .secondChance])
+    }
+
+    @Test func freeDayRemindersIgnoreASkip() throws {
+        let store = try makeStore()
+        let vitamins = try store.createHabit(name: "Vitamins", now: date(1))
+        try store.skip(habitID: vitamins.id, at: date(10, 7))
+
+        let reminders = try planWithSkips(store, now: date(10, 8)) { _ in .free }
+        #expect(reminders.map(\.kind) == [.freeDayNudge, .freeDaySweep])
+    }
 }

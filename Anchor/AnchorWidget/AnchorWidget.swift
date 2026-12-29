@@ -7,6 +7,8 @@
 //  The home-screen widget, medium and small. A routine day shows the next
 //  habit in routine order; a free day shows the habits not done yet as a
 //  checklist.
+//  The routine day's skip button moves on to the next habit without checking
+//  one off.
 //  The medium size adds the undo chip and the Routine | Free day switch. When nothing
 //  is due and a pause covers today, both sizes show the paused face instead.
 //
@@ -103,6 +105,8 @@ private enum Palette {
 private struct Eyebrow: View {
     let text: String
     var color: Color = Palette.secondary
+    /// How far the label shrinks before it is cut.
+    var minimumScale: CGFloat = 1
 
     var body: some View {
         Text(text.uppercased())
@@ -110,6 +114,7 @@ private struct Eyebrow: View {
             .tracking(0.66)
             .foregroundStyle(color)
             .lineLimit(1)
+            .minimumScaleFactor(minimumScale)
     }
 }
 
@@ -184,15 +189,16 @@ private struct DaySwitch: View {
     }
 }
 
-/// The chip that undoes today's most recent check-off.
+/// The chip that takes back today's most recent check-off or skip.
 private struct UndoChip: View {
-    let habitName: String
+    /// "Undo Fiber" or "Unskip Vitamins".
+    let label: String
     /// Whether the chip fills the width offered, as a grid cell does.
     var fillsWidth = false
 
     var body: some View {
         Button(intent: UndoCheckOffIntent()) {
-            Label("Undo \(habitName)", systemImage: "arrow.uturn.backward")
+            Label(label, systemImage: "arrow.uturn.backward")
                 .font(.system(size: 12, weight: .semibold))
                 .foregroundStyle(Palette.text)
                 .lineLimit(1)
@@ -211,6 +217,43 @@ private func anchorLabel(_ habit: TodayHabit) -> String {
 
 // MARK: Routine day
 
+/// The button beside the check that skips the habit on screen for today. The
+/// medium face draws it as a circle, the small one as a rounded square.
+private struct SkipButton<Outline: Shape>: View {
+    let habit: TodayHabit
+    let outline: Outline
+
+    var body: some View {
+        Button(intent: SkipHabitIntent(habitID: habit.id)) {
+            Image(systemName: "forward.end.fill")
+                .font(.system(size: 16, weight: .bold))
+                .foregroundStyle(Palette.text)
+                .frame(width: 44, height: 44)
+                .background(outline.fill(Palette.chip))
+                .contentShape(outline)
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Skip \(habit.name) today")
+    }
+}
+
+/// One of the medium face's progress bars: green when done, an empty dashed
+/// outline when skipped.
+private struct ProgressBarView: View {
+    let bar: ProgressBar
+
+    var body: some View {
+        Group {
+            switch bar {
+            case .done: Capsule().fill(Palette.accent)
+            case .skipped: Capsule().strokeBorder(Palette.secondary, style: StrokeStyle(lineWidth: 1, dash: [3, 2]))
+            case .open: Capsule().fill(Palette.line)
+            }
+        }
+        .frame(height: 6)
+    }
+}
+
 private struct RoutineMediumFace: View {
     let status: TodayStatus
 
@@ -219,7 +262,7 @@ private struct RoutineMediumFace: View {
             HStack(spacing: 12) {
                 if let next = status.next {
                     VStack(alignment: .leading, spacing: 4) {
-                        Eyebrow(text: "Now · \(anchorLabel(next))", color: Palette.accent)
+                        Eyebrow(text: "Now · \(anchorLabel(next))", color: Palette.accent, minimumScale: 0.8)
                         Text(next.name)
                             .font(.system(size: 28, weight: .bold))
                             .foregroundStyle(Palette.text)
@@ -230,21 +273,25 @@ private struct RoutineMediumFace: View {
                             .foregroundStyle(Palette.secondary)
                             .lineLimit(1)
                             .minimumScaleFactor(0.8)
+                            .accessibilityLabel(next.spokenStreakLine)
                     }
                     Spacer(minLength: 0)
-                    Button(intent: CheckOffIntent(habitID: next.id)) {
-                        Image(systemName: "checkmark")
-                            .font(.system(size: 26, weight: .heavy))
-                            .foregroundStyle(Palette.card)
-                            .frame(width: 60, height: 60)
-                            .background(Circle().fill(Palette.accent))
+                    HStack(spacing: 8) {
+                        SkipButton(habit: next, outline: Circle())
+                        Button(intent: CheckOffIntent(habitID: next.id)) {
+                            Image(systemName: "checkmark")
+                                .font(.system(size: 26, weight: .heavy))
+                                .foregroundStyle(Palette.card)
+                                .frame(width: 60, height: 60)
+                                .background(Circle().fill(Palette.accent))
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("Mark \(next.name) done")
                     }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel("Mark \(next.name) done")
                 } else {
                     VStack(alignment: .leading, spacing: 4) {
                         Eyebrow(text: "Routine day")
-                        Text(status.habits.isEmpty ? "Nothing due today" : "All done")
+                        Text(status.nothingNextTitle)
                             .font(.system(size: 28, weight: .bold))
                             .foregroundStyle(Palette.text)
                             .lineLimit(1)
@@ -258,10 +305,8 @@ private struct RoutineMediumFace: View {
             if !status.habits.isEmpty {
                 HStack(spacing: 10) {
                     HStack(spacing: 4) {
-                        ForEach(Array(status.habits.indices), id: \.self) { index in
-                            Capsule()
-                                .fill(index < status.doneCount ? Palette.accent : Palette.line)
-                                .frame(height: 6)
+                        ForEach(Array(status.progressBars.enumerated()), id: \.offset) { _, bar in
+                            ProgressBarView(bar: bar)
                         }
                     }
                     Text("\(status.doneCount) of \(status.habits.count)")
@@ -272,8 +317,8 @@ private struct RoutineMediumFace: View {
             }
 
             HStack(spacing: 8) {
-                if let undoName = status.undoName {
-                    UndoChip(habitName: undoName)
+                if let undoLabel = status.undoLabel {
+                    UndoChip(label: undoLabel)
                 }
                 Spacer(minLength: 0)
                 DaySwitch(today: .routine)
@@ -302,20 +347,23 @@ private struct RoutineSmallFace: View {
                         .lineLimit(1)
                 }
                 Spacer(minLength: 4)
-                Button(intent: CheckOffIntent(habitID: next.id)) {
-                    Text("Done")
-                        .font(.system(size: 15, weight: .bold))
-                        .foregroundStyle(Palette.card)
-                        .frame(maxWidth: .infinity)
-                        .frame(height: 44)
-                        .background(RoundedRectangle(cornerRadius: 12).fill(Palette.accent))
+                HStack(spacing: 8) {
+                    SkipButton(habit: next, outline: RoundedRectangle(cornerRadius: 12))
+                    Button(intent: CheckOffIntent(habitID: next.id)) {
+                        Text("Done")
+                            .font(.system(size: 15, weight: .bold))
+                            .foregroundStyle(Palette.card)
+                            .frame(maxWidth: .infinity)
+                            .frame(height: 44)
+                            .background(RoundedRectangle(cornerRadius: 12).fill(Palette.accent))
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Mark \(next.name) done")
                 }
-                .buttonStyle(.plain)
-                .accessibilityLabel("Mark \(next.name) done")
             } else {
                 Eyebrow(text: "Routine day")
                 Spacer(minLength: 0)
-                Text(status.habits.isEmpty ? "Nothing due today" : "All done")
+                Text(status.nothingNextTitle)
                     .font(.system(size: 22, weight: .bold))
                     .foregroundStyle(Palette.text)
                     .lineLimit(2)
@@ -392,7 +440,7 @@ private struct FreeMediumFace: View {
         case .habit(let habit):
             FreeDayRow(habit: habit)
         case .undo(let habitName):
-            UndoChip(habitName: habitName, fillsWidth: true)
+            UndoChip(label: "Undo \(habitName)", fillsWidth: true)
         case .daySwitch:
             DaySwitch(today: .free)
         case .empty:
@@ -828,6 +876,18 @@ private extension TodayStatus {
         }
         return TodayStatus(dayType: .routine, habits: habits, undoName: "Workout")
     }()
+    /// The mockup's Thursday after Vitamins was skipped: LeetCode is next.
+    static let sampleSkipped: TodayStatus = {
+        var habits = sampleRoutine.habits
+        habits[2].isSkipped = true
+        return TodayStatus(dayType: .routine, habits: habits, undoName: "Vitamins", undoesSkip: true)
+    }()
+    /// Every habit left was skipped.
+    static let sampleNothingLeft: TodayStatus = {
+        var habits = sampleRoutine.habits
+        for index in habits.indices where !habits[index].isDone { habits[index].isSkipped = true }
+        return TodayStatus(dayType: .routine, habits: habits, undoName: "Workout", undoesSkip: true)
+    }()
     /// The paused mockup: every habit paused for being sick.
     static let samplePaused = TodayStatus(
         dayType: .routine,
@@ -846,6 +906,8 @@ private extension TodayStatus {
     AnchorWidget()
 } timeline: {
     StatusEntry(date: .now, status: .sampleRoutine)
+    StatusEntry(date: .now, status: .sampleSkipped)
+    StatusEntry(date: .now, status: .sampleNothingLeft)
     StatusEntry(date: .now, status: .sampleFree)
     StatusEntry(date: .now, status: TodayStatus(dayType: .routine, habits: [], undoName: nil))
     StatusEntry(date: .now, status: .samplePaused)
@@ -856,6 +918,8 @@ private extension TodayStatus {
     AnchorWidget()
 } timeline: {
     StatusEntry(date: .now, status: .sampleRoutine)
+    StatusEntry(date: .now, status: .sampleSkipped)
+    StatusEntry(date: .now, status: .sampleNothingLeft)
     StatusEntry(date: .now, status: .sampleFree)
     StatusEntry(date: .now, status: .samplePaused)
 }
@@ -864,6 +928,8 @@ private extension TodayStatus {
     AnchorWidget()
 } timeline: {
     StatusEntry(date: .now, status: .sampleRoutine)
+    StatusEntry(date: .now, status: .sampleSkipped)
+    StatusEntry(date: .now, status: .sampleNothingLeft)
     StatusEntry(date: .now, status: .sampleFree)
     StatusEntry(date: .now, status: .sampleAllDone)
     StatusEntry(date: .now, status: TodayStatus(dayType: .routine, habits: [], undoName: nil))
@@ -875,6 +941,8 @@ private extension TodayStatus {
     AnchorWidget()
 } timeline: {
     StatusEntry(date: .now, status: .sampleRoutine)
+    StatusEntry(date: .now, status: .sampleSkipped)
+    StatusEntry(date: .now, status: .sampleNothingLeft)
     StatusEntry(date: .now, status: .sampleFree)
     StatusEntry(date: .now, status: .sampleAllDone)
     StatusEntry(date: .now, status: TodayStatus(dayType: .routine, habits: [], undoName: nil))
@@ -886,6 +954,8 @@ private extension TodayStatus {
     AnchorWidget()
 } timeline: {
     StatusEntry(date: .now, status: .sampleRoutine)
+    StatusEntry(date: .now, status: .sampleSkipped)
+    StatusEntry(date: .now, status: .sampleNothingLeft)
     StatusEntry(date: .now, status: .sampleFree)
     StatusEntry(date: .now, status: .sampleAllDone)
     StatusEntry(date: .now, status: TodayStatus(dayType: .routine, habits: [], undoName: nil))
