@@ -666,6 +666,7 @@ private struct CheckCircle: View {
                 }
             }
             .frame(width: 44, height: 44)
+            .contentShape(Circle())
         }
         .buttonStyle(.plain)
         .disabled(!isEnabled)
