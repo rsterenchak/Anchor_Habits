@@ -4,6 +4,7 @@
 //
 
 import Foundation
+import SwiftData
 import Testing
 @testable import Anchor
 
@@ -41,6 +42,71 @@ struct HabitEditorViewTests {
             #expect(chip.letter == expected[chip.number]?.letter)
             #expect(chip.name == expected[chip.number]?.name)
         }
+    }
+
+    // MARK: Anchors
+
+    /// The app opens a new container while the editor is open, so Save has to
+    /// use the new one's anchors, not those the editor opened on.
+    @Test func chosenAnchorsComeFromTheStoreOpenedAgain() throws {
+        let folder = FileManager.default.temporaryDirectory.appending(path: "HabitEditorViewTests-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        func open() throws -> AnchorStore {
+            AnchorStore(
+                container: try AnchorPersistence.makeContainer(storeURL: folder.appending(path: "Anchor.store")),
+                ownerID: UUID(),
+                dayStartMinutes: 0
+            )
+        }
+
+        let first = try open()
+        var draft = HabitDraft()
+        draft.anchorID = try first.appendAnchor(name: "Before shower").id
+        draft.secondChanceAnchorID = try first.appendAnchor(name: "Before sleep").id
+        draft.hasSecondChance = true
+
+        let second = try open()
+        let chosen = try draft.chosenAnchors(in: second)
+        #expect(chosen.primary?.name == "Before shower")
+        #expect(chosen.secondChance?.name == "Before sleep")
+        #expect(chosen.primary?.modelContext === second.context)
+        #expect(chosen.secondChance?.modelContext === second.context)
+
+        let habit = try second.createHabit(
+            name: "Stretch",
+            anchor: chosen.primary,
+            secondChanceAnchor: chosen.secondChance
+        )
+        #expect(habit.anchor?.id == draft.anchorID)
+        #expect(habit.secondChanceAnchor?.id == draft.secondChanceAnchorID)
+        #expect(try second.anchors().count == 2)
+    }
+
+    @Test func chosenAnchorsLeaveOutWhatIsNotChosenOrGone() throws {
+        let store = AnchorStore(
+            container: try AnchorPersistence.makeContainer(inMemory: true),
+            ownerID: UUID(),
+            dayStartMinutes: 0
+        )
+        let shower = try store.appendAnchor(name: "Before shower")
+        let sleep = try store.appendAnchor(name: "Before sleep")
+
+        var draft = HabitDraft()
+        #expect(try draft.chosenAnchors(in: store).primary == nil)
+
+        draft.anchorID = shower.id
+        draft.secondChanceAnchorID = sleep.id
+        #expect(try draft.chosenAnchors(in: store).primary?.id == shower.id)
+        // The second chance is off.
+        #expect(try draft.chosenAnchors(in: store).secondChance == nil)
+
+        draft.hasSecondChance = true
+        #expect(try draft.chosenAnchors(in: store).secondChance?.id == sleep.id)
+
+        shower.deletedAt = .now
+        try store.context.save()
+        #expect(try draft.chosenAnchors(in: store).primary == nil)
     }
 
     // MARK: Times within the day
