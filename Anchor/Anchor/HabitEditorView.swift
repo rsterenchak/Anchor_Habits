@@ -413,6 +413,7 @@ struct HabitEditorView: View {
                 .foregroundStyle(isSelected ? EditorColor.card : EditorColor.text)
                 .frame(maxWidth: .infinity, minHeight: 36)
                 .background(isSelected ? EditorColor.accent : .clear, in: RoundedRectangle(cornerRadius: 8))
+                .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .accessibilityAddTraits(isSelected ? .isSelected : [])
@@ -432,6 +433,7 @@ struct HabitEditorView: View {
                 .frame(maxWidth: .infinity, minHeight: 44)
                 .background(isSelected ? EditorColor.row : .clear, in: Circle())
                 .overlay(Circle().stroke(isSelected ? EditorColor.accent : EditorColor.border, lineWidth: isSelected ? 2 : 1))
+                .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .accessibilityLabel(name)
@@ -446,6 +448,7 @@ struct HabitEditorView: View {
                 .frame(height: 44)
                 .background(isSelected ? EditorColor.row : .clear, in: Capsule())
                 .overlay(Capsule().stroke(isSelected ? EditorColor.accent : EditorColor.border, lineWidth: isSelected ? 2 : 1))
+                .contentShape(Capsule())
         }
         .buttonStyle(.plain)
         .accessibilityAddTraits(isSelected ? .isSelected : [])
@@ -499,6 +502,7 @@ struct HabitEditorView: View {
                 RoundedRectangle(cornerRadius: 12)
                     .stroke(isSelected ? EditorColor.accent : EditorColor.divider, lineWidth: isSelected ? 2 : 1)
             )
+            .contentShape(RoundedRectangle(cornerRadius: 12))
         }
         .buttonStyle(.plain)
         .accessibilityAddTraits(isSelected ? .isSelected : [])

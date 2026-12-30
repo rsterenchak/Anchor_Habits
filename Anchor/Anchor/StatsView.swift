@@ -356,6 +356,7 @@ private struct CheckOffStrip: View {
                     }
                 }
                 .frame(width: 48, height: 48)
+                .contentShape(Circle())
             }
             .buttonStyle(.plain)
             .accessibilityLabel(habit.name)

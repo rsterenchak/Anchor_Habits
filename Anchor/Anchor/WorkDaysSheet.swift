@@ -76,6 +76,7 @@ struct WorkDaysSheet: View {
                 .frame(maxWidth: .infinity, minHeight: 44)
                 .background(isSelected ? selectedChip : .clear, in: Circle())
                 .overlay(Circle().stroke(isSelected ? AppColor.accent : AppColor.border, lineWidth: isSelected ? 2 : 1))
+                .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .accessibilityLabel(calendar.weekdaySymbols[day - 1])

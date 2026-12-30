@@ -226,6 +226,7 @@ struct PauseSheet: View {
                 .frame(height: 44)
                 .background(isOn ? AppColor.accent : .clear, in: Capsule())
                 .overlay(Capsule().strokeBorder(isOn ? .clear : AppColor.border, lineWidth: 1))
+                .contentShape(Capsule())
         }
         .buttonStyle(.plain)
         .accessibilityAddTraits(isOn ? .isSelected : [])
