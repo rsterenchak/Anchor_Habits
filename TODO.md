@@ -504,3 +504,17 @@
   - Out of scope: the pause, reorder, work days and day start sheets, which can still close this way and hold only a few taps, keeping a draft after the app is closed, and anything stored.
   - File: `Anchor/Anchor/ContentView.swift`, `Anchor/Anchor/HabitsView.swift`, `Anchor/Anchor/HabitEditorView.swift`
   <!-- id: 3b744491-4f2b-4b3d-8de7-8a720fb94a52 -->
+
+- [ ] **[HIGH]** Fix the empty check-off circle on Stats ignoring a tap in its middle
+  - Type: bug
+  - Description: In the simulator, a tap in the middle of an empty check-off circle on the Stats screen did nothing, while a filled one worked. The circle in `CheckOffStrip` (`StatsView.swift`) is a ring over a clear fill inside a `.plain` button, and SwiftUI takes no touch where such a label draws nothing, so only the 2-point ring can be tapped. The row on Today works because its label has a `contentShape`. Other buttons are built the same way, a clear background until they are chosen: the schedule segments, weekday chips, pills and reminder level cards in `HabitEditorView.swift`, the day chips in `WorkDaysSheet.swift` and the pills in `PauseSheet.swift`. By the code, a tap beside their text is ignored too; that was not seen in the simulator.
+  - Behavior:
+    1. The whole 48-point circle on Stats takes the tap, empty or filled.
+    2. Every button named above takes a tap anywhere inside its own outline or frame, chosen or not.
+    3. Nothing looks different, and what each tap does, the VoiceOver labels and the traits stay the same.
+  - Implementation notes: give each label a `contentShape` in the shape it already draws, after its frame: `Circle()` for the Stats circle, `Rectangle()` for the weekday chips, the day chips and the segments, whose frames are wider than their circle or fill, `Capsule()` for the pills, and the same rounded rectangle for the level cards. No fill is needed. Buttons that already have a `contentShape` stay as they are.
+  - Tests: a unit test can't tap these buttons, so none is asked for. The existing tests must pass unchanged. In the pull request, say that it was compiled and not tapped, and that the check is a tap in the middle of an empty circle on Stats and beside the letter of a weekday chip.
+  - Out of scope: the circle on the Habits screen, which has an entry of its own, the widget, colors, sizes and anything stored.
+  - File: `Anchor/Anchor/StatsView.swift`, `Anchor/Anchor/HabitEditorView.swift`, `Anchor/Anchor/WorkDaysSheet.swift`, `Anchor/Anchor/PauseSheet.swift`
+  - Unattended: yes
+  <!-- id: 44739429-266f-47db-a1d1-c8eaab72b430 -->
