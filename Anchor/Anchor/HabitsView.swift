@@ -6,14 +6,14 @@
 //  active count, the banked freezes, "Reorder" and "New habit", then one
 //  card per habit, due today or not, in routine order. A habit paused today
 //  shows when it comes back in place of its streak and check-off circle.
-//  "Reorder" opens RoutineOrderSheet. Tapping a card opens the habit editor. The
-//  "Work days" row at the bottom opens WorkDaysSheet, the "Day starts at"
-//  row under it opens DayStartSheet, and the "Export data" row under that
-//  writes every record to a JSON file and opens the share
-//  sheet with it. The "Backup folder" row under that picks a folder the app
-//  writes a backup to each day (BackupFolder), and the "Restore from
-//  backup" row under that previews an export file and restores it on
-//  confirmation (RestoreRow). The "Account" row under that opens
+//  "Reorder" opens RoutineOrderSheet. Tapping a card opens the habit editor,
+//  whose sheet ContentView shows. The "Work days" row at the bottom opens
+//  WorkDaysSheet, the "Day starts at" row under it opens DayStartSheet, and
+//  the "Export data" row under that writes every record to a JSON file and
+//  opens the share sheet with it. The "Backup folder" row under that picks a
+//  folder the app writes a backup to each day (BackupFolder), and the
+//  "Restore from backup" row under that previews an export file and restores
+//  it on confirmation (RestoreRow). The "Account" row under that opens
 //  AccountSheet, and is absent when the app has no account server. When
 //  notifications are turned off, a "Reminders are off" row under them opens
 //  the app's notification settings.
@@ -119,12 +119,16 @@ struct HabitsView: View {
     /// Reopens the store, as a return to the foreground does, after the
     /// day-start time is saved.
     var reloadStore: () -> Void = {}
+    /// Opens the habit editor. `ContentView` shows its sheet.
+    var openEditor: (EditorTarget) -> Void = { _ in }
+    /// How many times the habit editor has saved or deleted, so the screen
+    /// reads again after each.
+    var editorChanges = 0
 
     @State private var cards: [HabitCard] = []
     @State private var bankedFreezes = 0
     @State private var hasLoaded = false
     @State private var errorMessage: String?
-    @State private var editing: EditorTarget?
     @State private var workDaysLabel = ""
     @State private var isEditingWorkDays = false
     @State private var dayStartLabel = ""
@@ -145,7 +149,7 @@ struct HabitsView: View {
                 VStack(alignment: .leading, spacing: 10) {
                     ForEach(cards, id: \.id) { card in
                         HabitCardView(card: card) {
-                            editing = .habit(card.id)
+                            openEditor(.habit(card.id))
                         } toggle: {
                             toggle(card)
                         }
@@ -194,9 +198,7 @@ struct HabitsView: View {
         }
         // The Today tab and the widget can check habits off; read again on return.
         .onAppear { load() }
-        .sheet(item: $editing) { target in
-            HabitEditorView(store: store, habitID: target.habitID, onChange: load)
-        }
+        .onChange(of: editorChanges) { load() }
         // A changed work-day set can change today's day type and what is due.
         .sheet(isPresented: $isEditingWorkDays, onDismiss: load) {
             WorkDaysSheet(store: store)
@@ -410,7 +412,7 @@ struct HabitsView: View {
                 .padding(.horizontal, 14)
                 .frame(height: 44)
                 .overlay(Capsule().stroke(AppColor.border, lineWidth: 1))
-            Button("New habit") { editing = .new }
+            Button("New habit") { openEditor(.new) }
                 .font(.system(size: 13, weight: .semibold))
                 .foregroundStyle(AppColor.text)
                 .padding(.horizontal, 14)
@@ -491,7 +493,7 @@ struct HabitsView: View {
 }
 
 /// What the habit editor sheet is open on.
-private enum EditorTarget: Identifiable {
+enum EditorTarget: Identifiable {
     case new
     case habit(UUID)
 

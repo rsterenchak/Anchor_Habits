@@ -28,6 +28,11 @@ struct ContentView: View {
     /// Held here, with its sheet, because the tabs are rebuilt each time the
     /// app returns to the foreground, as it does from reading the code in Mail.
     @State private var account: AccountModel
+    /// What the habit editor is open on, held here for the same reason, so
+    /// that what is typed in it stays while the tabs behind it are rebuilt.
+    @State private var editing: EditorTarget?
+    /// How many times the habit editor has saved or deleted.
+    @State private var editorChanges = 0
 
     init(store: AnchorStore, account: AccountModel? = nil) {
         _store = State(initialValue: store)
@@ -57,7 +62,14 @@ struct ContentView: View {
                     .tag(AppTab.stats)
                     .toolbarBackground(AppColor.background, for: .tabBar)
                     .toolbarBackground(.visible, for: .tabBar)
-                HabitsView(store: store, day: today, account: account, reloadStore: { reloadFromDisk() })
+                HabitsView(
+                    store: store,
+                    day: today,
+                    account: account,
+                    reloadStore: { reloadFromDisk() },
+                    openEditor: { editing = $0 },
+                    editorChanges: editorChanges
+                )
                     .id(ObjectIdentifier(store))
                     .tabItem { Label("Habits", systemImage: "list.bullet") }
                     .tag(AppTab.habits)
@@ -71,6 +83,9 @@ struct ContentView: View {
         .preferredColorScheme(.dark)
         .sheet(isPresented: $account.isSheetShown) {
             AccountSheet(account: account) { await SyncUploader.shared.syncNow(from: store) }
+        }
+        .sheet(item: $editing) { target in
+            HabitEditorView(store: store, habitID: target.habitID) { editorChanges += 1 }
         }
         .task {
             ReminderScheduler.refresh(store: store)

@@ -95,6 +95,19 @@ struct HabitDraft: Equatable {
         !trimmedName.isEmpty && (scheduleKind != .weekdays || !weekdays.isEmpty)
     }
 
+    // MARK: Anchors
+
+    /// The chosen anchors as `store` holds them now, found by id. Nil for one
+    /// that is not chosen or that the store no longer holds, and for the
+    /// second-chance anchor while the second chance is off.
+    func chosenAnchors(in store: AnchorStore) throws -> (primary: HabitAnchor?, secondChance: HabitAnchor?) {
+        let anchors = try store.anchors()
+        return (
+            anchors.first { $0.id == anchorID },
+            hasSecondChance ? anchors.first { $0.id == secondChanceAnchorID } : nil
+        )
+    }
+
     // MARK: Times within the day
 
     /// The second-chance time to suggest: 10:00 PM when that comes after
@@ -150,8 +163,17 @@ struct HabitDraft: Equatable {
     }
 }
 
+/// An anchor the editor offers, copied out of the store, because the editor
+/// stays open when the app opens its store again and a stored anchor belongs
+/// to the store it was read from.
+private struct AnchorChoice: Identifiable {
+    let id: UUID
+    let name: String
+}
+
 /// Creates a habit when `habitID` is nil, otherwise edits that habit.
 struct HabitEditorView: View {
+    /// The app's present store, which can be replaced while the editor is open.
     let store: AnchorStore
     let habitID: UUID?
     /// Called after a save or delete has been written.
@@ -159,7 +181,7 @@ struct HabitEditorView: View {
 
     @Environment(\.dismiss) private var dismiss
     @State private var draft = HabitDraft()
-    @State private var anchors: [HabitAnchor] = []
+    @State private var anchors: [AnchorChoice] = []
     @State private var hasLoaded = false
     @State private var isAddingAnchor = false
     @State private var newAnchorName = ""
@@ -210,6 +232,7 @@ struct HabitEditorView: View {
         .preferredColorScheme(.dark)
         .tint(EditorColor.accent)
         .onAppear(perform: load)
+        .onChange(of: ObjectIdentifier(store)) { readAnchorsAgain() }
         .alert("New anchor", isPresented: $isAddingAnchor) {
             TextField("Before shower", text: $newAnchorName)
             Button("Cancel", role: .cancel) { newAnchorName = "" }
@@ -305,7 +328,7 @@ struct HabitEditorView: View {
         card {
             sectionLabel("Anchor")
             FlowLayout(spacing: 8) {
-                ForEach(anchors, id: \.id) { anchor in
+                ForEach(anchors) { anchor in
                     pill(anchor.name, isSelected: draft.anchorID == anchor.id) {
                         draft.anchorID = draft.anchorID == anchor.id ? nil : anchor.id
                     }
@@ -354,7 +377,7 @@ struct HabitEditorView: View {
                 HStack {
                     Picker("Second-chance anchor", selection: $draft.secondChanceAnchorID) {
                         Text("No anchor").tag(UUID?.none)
-                        ForEach(anchors, id: \.id) { anchor in
+                        ForEach(anchors) { anchor in
                             Text(anchor.name).tag(UUID?.some(anchor.id))
                         }
                     }
@@ -544,10 +567,24 @@ struct HabitEditorView: View {
         guard !hasLoaded else { return }
         hasLoaded = true
         do {
-            anchors = try store.anchors()
+            try readAnchors()
             if let habitID, let habit = try store.habits().first(where: { $0.id == habitID }) {
                 draft = HabitDraft(habit: habit)
             }
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    private func readAnchors() throws {
+        anchors = try store.anchors().map { AnchorChoice(id: $0.id, name: $0.name) }
+    }
+
+    /// Runs when the app has opened its store again. The draft is kept, and
+    /// with it the ids of the chosen anchors.
+    private func readAnchorsAgain() {
+        do {
+            try readAnchors()
         } catch {
             errorMessage = error.localizedDescription
         }
@@ -560,7 +597,7 @@ struct HabitEditorView: View {
         do {
             let anchor = try store.appendAnchor(name: name)
             AutoSync.shared.changed()
-            anchors = try store.anchors()
+            try readAnchors()
             draft.anchorID = anchor.id
         } catch {
             errorMessage = error.localizedDescription
@@ -569,10 +606,9 @@ struct HabitEditorView: View {
 
     private func save() {
         guard draft.canSave else { return }
-        let anchor = anchors.first { $0.id == draft.anchorID }
-        let secondChanceAnchor = draft.hasSecondChance ? anchors.first { $0.id == draft.secondChanceAnchorID } : nil
         let secondChanceMinutes = draft.hasSecondChance ? draft.secondChanceMinutes : nil
         do {
+            let chosen = try draft.chosenAnchors(in: store)
             if let habitID {
                 guard let habit = try store.habits().first(where: { $0.id == habitID }) else {
                     errorMessage = "This habit no longer exists."
@@ -584,9 +620,9 @@ struct HabitEditorView: View {
                     why: draft.trimmedWhy,
                     schedule: draft.schedule,
                     skipOnFreeDays: draft.skipOnFreeDays,
-                    anchor: anchor,
+                    anchor: chosen.primary,
                     reminderMinutes: draft.reminderMinutes,
-                    secondChanceAnchor: secondChanceAnchor,
+                    secondChanceAnchor: chosen.secondChance,
                     secondChanceMinutes: secondChanceMinutes,
                     windowEndMinutes: draft.windowEndMinutes,
                     reminderLevel: draft.reminderLevel
@@ -597,9 +633,9 @@ struct HabitEditorView: View {
                     why: draft.trimmedWhy,
                     schedule: draft.schedule,
                     skipOnFreeDays: draft.skipOnFreeDays,
-                    anchor: anchor,
+                    anchor: chosen.primary,
                     reminderMinutes: draft.reminderMinutes,
-                    secondChanceAnchor: secondChanceAnchor,
+                    secondChanceAnchor: chosen.secondChance,
                     secondChanceMinutes: secondChanceMinutes,
                     windowEndMinutes: draft.windowEndMinutes,
                     reminderLevel: draft.reminderLevel
