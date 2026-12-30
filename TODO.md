@@ -489,3 +489,18 @@
   - File: `Anchor/Anchor/HabitEditorView.swift`, `Anchor/AnchorTests/HabitEditorViewTests.swift`
   - Unattended: yes
   <!-- id: f8b9959f-4585-4493-8cf4-3d2f123ee21f -->
+
+- [ ] **[HIGH]** Keep the habit editor open when the app is left for a moment, hold for review
+  - Type: bug
+  - Description: Hold for review: this changes how the app reopens its store, so leave the PR open whatever the tests say. Start a new habit, switch to Notes to copy its reason, and come back: the editor is gone with everything typed. Pulling down Notification Center does the same, and so does a sync that brings in changes while the editor is open. `ContentView` opens a new store on each return (`reloadFromDisk`), and the tabs carry `.id(ObjectIdentifier(store))`, so they are rebuilt and the sheet on the Habits tab closes. The Account sheet was moved to `ContentView` for this same reason.
+  - Behavior:
+    1. The habit editor stays open, with everything typed or chosen in it, when the app is left and opened again, when a sync changes the store, and when a reminder's Done button is used.
+    2. The tabs behind it are still rebuilt with the new store, and the reminders, the backup and the sync still run as they do now.
+    3. Save, Delete and "New anchor" work on the store as it is at that moment. The editor reads its anchors again when the store changes and keeps the chosen ones by their id. If the habit was deleted meanwhile, Save says "This habit no longer exists.", as today.
+    4. After a save or a delete, the Habits tab shows the change at once.
+    5. Cancel and swiping the sheet down still throw the draft away.
+  - Implementation notes: hold what the editor is open on in `ContentView` and attach its sheet there, as the Account sheet is, passing the present store. `HabitEditorView` already loads its draft only once; the anchors it keeps belong to the old store, and `save()` must not hand those to the new one.
+  - Tests: no test reaches these screens. If the anchor lookup moves into a function, test that one. The existing tests must pass unchanged. In the PR, say that nothing was tried on a phone and what Robert does: type a name and a reason, open Notes, come back and save; then the same with an anchor chosen, and once with Notification Center pulled down.
+  - Out of scope: the pause, reorder, work days and day start sheets, which can still close this way and hold only a few taps, keeping a draft after the app is closed, and anything stored.
+  - File: `Anchor/Anchor/ContentView.swift`, `Anchor/Anchor/HabitsView.swift`, `Anchor/Anchor/HabitEditorView.swift`
+  <!-- id: 3b744491-4f2b-4b3d-8de7-8a720fb94a52 -->
