@@ -430,7 +430,7 @@
   - File: `Anchor/Shared/HabitSkip.swift`, `Anchor/Shared/AnchorSchema.swift`, `Anchor/Shared/AnchorStore.swift`, `Anchor/Shared/TodayStatus.swift`, `Anchor/Shared/LockFace.swift`, `Anchor/Shared/ReminderPlan.swift`, `Anchor/Shared/ReminderScheduler.swift`, `Anchor/Shared/DataExport.swift`, `Anchor/Shared/DataRestore.swift`, `Anchor/AnchorWidget/AnchorWidget.swift`, `Anchor/AnchorWidget/WidgetIntents.swift`, `Anchor/Anchor/TodayView.swift`, `Anchor/AnchorTests/HabitSkipTests.swift`, `Anchor/AnchorTests/AnchorSchemaTests.swift`, `Anchor/AnchorTests/TodayStatusTests.swift`, `Anchor/AnchorTests/LockFaceTests.swift`, `Anchor/AnchorTests/ReminderPlanTests.swift`, `Anchor/AnchorTests/ReminderSchedulerTests.swift`, `Anchor/AnchorTests/DataExportTests.swift`, `Anchor/AnchorTests/DataRestoreTests.swift`, `docs/mockups/widget.html`, `project.md`, `CLAUDE.md`
   <!-- id: ee4e95fe-5e47-4487-bae1-ca67f54fe3b4 -->
 
-- [ ] **[LOW]** Fix the Stats screen cutting "100%" short in Last 30 days
+- [x] **[LOW]** Fix the Stats screen cutting "100%" short in Last 30 days — Completed: 2026-12-30
   - Type: bug
   - Description: In the "Last 30 days" card a habit at 100% reads "10…", while 50% and 0% show in full. `ThirtyDayCard` in `StatsView.swift` gives the percentage a frame 34 points wide, and "100%" in its 12-point bold font is wider than that. VoiceOver already reads the whole value. Give the column the width its widest value needs, so every percentage from "0%" to "100%", and the "–" of a habit with no history, shows whole and right-aligned as today.
   - Behavior:

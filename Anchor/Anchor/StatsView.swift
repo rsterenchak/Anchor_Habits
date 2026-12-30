@@ -31,6 +31,10 @@ struct ThirtyDayRow: Equatable {
     /// "142d", or "3 wk" for a times-per-week habit.
     let streak: String
 
+    /// The width of the percentage column: "100%", the widest value, in the
+    /// row's 12-point bold font, with a little to spare.
+    static let percentageWidth: CGFloat = 37
+
     /// The streak as the row shows it: days, or weeks for a times-per-week
     /// habit.
     static func streakText(for habit: Habit, stats: HabitStats) -> String {
@@ -432,7 +436,9 @@ private struct ThirtyDayCard: View {
                     .frame(height: 8)
                     Text(row.percentage.map(percentText) ?? "–")
                         .font(.system(size: 12, weight: .bold))
-                        .frame(width: 34, alignment: .trailing)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.8)
+                        .frame(width: ThirtyDayRow.percentageWidth, alignment: .trailing)
                     Text(row.streak)
                         .font(.system(size: 12))
                         .foregroundStyle(AppColor.secondary)
