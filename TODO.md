@@ -460,7 +460,7 @@
   - Unattended: yes
   <!-- id: abd3ef66-8799-4983-8a51-dd75062e1d0d -->
 
-- [ ] **[MEDIUM]** Turn the open app to the new day when the day starts, and clear reminders on a check-off
+- [x] **[MEDIUM]** Turn the open app to the new day when the day starts, and clear reminders on a check-off — Completed: 2026-12-30
   - Type: bug
   - Description: With days starting at 7:30 PM, open Today at 7:28 PM and leave it on screen. At 7:31 PM it still lists the old day, so checking Fiber off to save the day that is ending records it for the new day instead: the old day stays missed, and Fiber already reads done for tonight. The app reads the day only at launch and on coming back to it (`ContentView`), and the tabs load again only when they appear. A second gap is in the same places: checking a habit off in the app leaves its reminder in Notification Center, while the widget and the reminder's own Done button clear it with `ReminderScheduler.clearDelivered`.
   - Behavior:
