@@ -473,3 +473,19 @@
   - File: `Anchor/Anchor/TodayView.swift`, `Anchor/Anchor/StatsView.swift`
   - Unattended: yes
   <!-- id: ac6de03e-4bf9-42e2-8e8a-30d5d9b9729c -->
+
+- [ ] **[MEDIUM]** Fix a new habit's second chance coming before its first reminder
+  - Type: bug
+  - Description: The habit editor suggests 8:00 AM for "Remind at" and 10:00 PM for "Second chance", whatever time the day starts. With days starting at 7:30 PM, 10:00 PM is early in the day and 8:00 AM is late in it, so the second chance arrives ten hours before the first reminder. A check-off at 8:05 AM is then counted under "Rescued" in Stats, and one at 10:05 PM as on time. A window has the same problem: "Remind at" 6:00 PM with "Open until" 9:00 PM spans that day's end, so the habit gets no timed reminder, and nothing says so. The cause is in `HabitEditorView.swift`, where the suggested times are fixed and nothing compares them. The reminder plan and the slot rule are right for the times they are given.
+  - Behavior:
+    1. Switching "Second chance" on for a habit that has none suggests 10:00 PM when that comes after "Remind at" within the day, and otherwise four hours after "Remind at", or halfway between it and the day's end if that is sooner. With days starting at 7:30 PM and a reminder at 8:00 AM it suggests noon. With days starting at midnight it is still 10:00 PM. With no "Remind at" it is 10:00 PM.
+    2. When the second chance is not after the reminder within the day, one line in the secondary text style shows under its row: "10:00 PM comes before 8:00 AM in your day, which starts at 7:30 PM."
+    3. When "Open until" is not after "Remind at" within the day, one line under that row says "9:00 PM comes before 6:00 PM in your day, which starts at 7:30 PM, so this habit gets no timed reminder." An "Open until" at the time the day starts is the day's end and is fine.
+    4. When the day starts at midnight, both lines leave out ", which starts at …".
+    5. The lines only inform. Save works as before, and no habit already saved is changed.
+  - Implementation notes: compare the times with `store.dayClock.minutesSinceStart(ofClockTime:)`. Put the suggestion and the two lines in functions of `HabitDraft` that take the clock, so they can be tested.
+  - Tests: in `HabitEditorViewTests.swift`, the suggestion at a midnight and a 7:30 PM start for reminders at 8:00 AM, 6:00 PM and none, and both lines shown and hidden at both starts, including "Open until" at 7:30 PM. The existing tests must pass unchanged.
+  - Out of scope: `ReminderPlan.swift`, `AnchorStore.swift`, check-offs already recorded, and anything stored.
+  - File: `Anchor/Anchor/HabitEditorView.swift`, `Anchor/AnchorTests/HabitEditorViewTests.swift`
+  - Unattended: yes
+  <!-- id: f8b9959f-4585-4493-8cf4-3d2f123ee21f -->
