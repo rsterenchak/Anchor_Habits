@@ -120,7 +120,7 @@ struct StatsView: View {
         }
         .background(AppColor.background)
         .foregroundStyle(AppColor.text)
-        .task(id: day) { load() }
+        .task(id: day) { await loadEachDay() }
         // The other tabs and the widget can change habits; read again on return.
         .onAppear { load() }
     }
@@ -163,6 +163,18 @@ struct StatsView: View {
         if let thisWeek { parts.append("\(percentText(thisWeek)) so far") }
         if let lastWeek { parts.append("last week \(percentText(lastWeek))") }
         return parts.joined(separator: " · ")
+    }
+
+    /// Reads the screen, now and a second after each day starts, until the
+    /// view goes away.
+    private func loadEachDay() async {
+        repeat {
+            // Taken before the read, so a day that turns during it is not
+            // missed.
+            let nextLoad = store.dayClock.endOfDay(for: .now).addingTimeInterval(1)
+            load()
+            try? await Task.sleep(for: .seconds(nextLoad.timeIntervalSinceNow))
+        } while !Task.isCancelled
     }
 
     private func load() {
@@ -219,12 +231,20 @@ struct StatsView: View {
         write {
             let now = Date.now
             if !habit.isDone {
-                try store.checkOff(habitID: habit.id, at: now)
+                if let completion = try store.checkOff(habitID: habit.id, at: now) {
+                    clearDelivered(habitID: habit.id, day: completion.day)
+                }
             } else if let stored = try store.habits().first(where: { $0.id == habit.id }),
                       let completion = try store.liveCompletion(of: stored, on: store.dayKey(for: now)) {
                 try store.undo(completion, now: now)
             }
         }
+    }
+
+    /// Removes the reminders a check-off answers from Notification Center:
+    /// those already delivered for its habit and its day.
+    private func clearDelivered(habitID: UUID, day: String) {
+        Task { await ReminderScheduler.clearDelivered(habitID: habitID, day: day) }
     }
 
     /// Runs a store write, reads the screen again, then reloads the widget

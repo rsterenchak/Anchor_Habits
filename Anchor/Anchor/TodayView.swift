@@ -26,11 +26,14 @@ struct TodayView: View {
     /// Today's `DayKey`, so the screen reads again when the day changes.
     let day: String
 
+    /// The moment the screen was last read, which the date it shows comes
+    /// from, so the date turns with the habits even when they look the same.
+    @State private var now = Date.now
     @State private var status: TodayStatus?
     /// The yesterday card, or nil when it is hidden or has nothing to show.
     @State private var yesterday: YesterdayReview?
     /// Whether the yesterday card is open. Not saved: the card is closed
-    /// each time the screen appears.
+    /// each time the screen appears and when the day turns.
     @State private var isYesterdayOpen = false
     /// Every live habit, which the pause sheet and banner list.
     @State private var habits: [Habit] = []
@@ -51,7 +54,7 @@ struct TodayView: View {
                         YesterdayCard(
                             review: yesterday,
                             isOpen: $isYesterdayOpen,
-                            logLater: { row in write { try store.logLater(habitID: row.id) } },
+                            logLater: { row in logLater(row) },
                             undo: { row in write { try store.undoLogLater(habitID: row.id) } },
                             hide: { hideYesterday(yesterday.day) }
                         )
@@ -81,10 +84,7 @@ struct TodayView: View {
         }
         .background(AppColor.background)
         .foregroundStyle(AppColor.text)
-        .task(id: day) {
-            isYesterdayOpen = false
-            load()
-        }
+        .task(id: day) { await loadEachDay() }
         // The Habits tab can add, edit or delete habits; read again on return.
         .onAppear {
             isYesterdayOpen = false
@@ -95,8 +95,8 @@ struct TodayView: View {
         }
     }
 
-    /// Today's `DayKey`, from the store's day clock.
-    private var today: String { store.dayKey(for: .now) }
+    /// The `DayKey` of the day on screen, from the store's day clock.
+    private var today: String { store.dayKey(for: now) }
 
     private func pauseBanner(_ pause: HabitPause) -> some View {
         let calendar = store.calendar
@@ -124,9 +124,9 @@ struct TodayView: View {
     private var header: some View {
         HStack(alignment: .bottom) {
             VStack(alignment: .leading, spacing: 2) {
-                Text(store.dayClock.namedDate(for: .now).formatted(.dateTime.weekday(.wide)))
+                Text(store.dayClock.namedDate(for: now).formatted(.dateTime.weekday(.wide)))
                     .font(.system(size: 28, weight: .bold))
-                Text(store.dayClock.namedDate(for: .now).formatted(.dateTime.month(.wide).day()))
+                Text(store.dayClock.namedDate(for: now).formatted(.dateTime.month(.wide).day()))
                     .font(.system(size: 13))
                     .foregroundStyle(AppColor.secondary)
             }
@@ -177,7 +177,21 @@ struct TodayView: View {
         }
     }
 
+    /// Closes the yesterday card and reads the screen, now and a second
+    /// after each day starts, until the view goes away.
+    private func loadEachDay() async {
+        repeat {
+            // Taken before the read, so a day that turns during it is not
+            // missed.
+            let nextLoad = store.dayClock.endOfDay(for: .now).addingTimeInterval(1)
+            isYesterdayOpen = false
+            load()
+            try? await Task.sleep(for: .seconds(nextLoad.timeIntervalSinceNow))
+        } while !Task.isCancelled
+    }
+
     private func load() {
+        now = .now
         do {
             habits = try store.habits()
             pause = try store.livePause()
@@ -202,17 +216,34 @@ struct TodayView: View {
         write { try store.setDayType(dayType, for: store.dayKey(for: .now)) }
     }
 
+    /// Checks the habit off for yesterday, as "I did it" does.
+    private func logLater(_ row: YesterdayRow) {
+        write {
+            if let completion = try store.logLater(habitID: row.id) {
+                clearDelivered(habitID: row.id, day: completion.day)
+            }
+        }
+    }
+
     /// Checks the habit off, or unchecks it if it is already done.
     private func toggle(_ habit: TodayHabit) {
         write {
             let now = Date.now
             if !habit.isDone {
-                try store.checkOff(habitID: habit.id, at: now)
+                if let completion = try store.checkOff(habitID: habit.id, at: now) {
+                    clearDelivered(habitID: habit.id, day: completion.day)
+                }
             } else if let stored = try store.habits().first(where: { $0.id == habit.id }),
                       let completion = try store.liveCompletion(of: stored, on: store.dayKey(for: now)) {
                 try store.undo(completion, now: now)
             }
         }
+    }
+
+    /// Removes the reminders a check-off answers from Notification Center:
+    /// those already delivered for its habit and its day.
+    private func clearDelivered(habitID: UUID, day: String) {
+        Task { await ReminderScheduler.clearDelivered(habitID: habitID, day: day) }
     }
 
     /// Runs a store write, reads today again, then reloads the widget and
