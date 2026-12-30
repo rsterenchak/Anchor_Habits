@@ -429,3 +429,17 @@
   - PR: say that the widget's views and intents were compiled and not run, since the tests cannot reach the widget target, and that nothing was tried on a phone. Ask Robert to export the data on each phone before he installs the build, and then to check: the habits and history are all there; Skip moves to the next habit; Unskip brings it back; a skipped habit's later reminders do not come; and the small widget's Skip.
   - File: `Anchor/Shared/HabitSkip.swift`, `Anchor/Shared/AnchorSchema.swift`, `Anchor/Shared/AnchorStore.swift`, `Anchor/Shared/TodayStatus.swift`, `Anchor/Shared/LockFace.swift`, `Anchor/Shared/ReminderPlan.swift`, `Anchor/Shared/ReminderScheduler.swift`, `Anchor/Shared/DataExport.swift`, `Anchor/Shared/DataRestore.swift`, `Anchor/AnchorWidget/AnchorWidget.swift`, `Anchor/AnchorWidget/WidgetIntents.swift`, `Anchor/Anchor/TodayView.swift`, `Anchor/AnchorTests/HabitSkipTests.swift`, `Anchor/AnchorTests/AnchorSchemaTests.swift`, `Anchor/AnchorTests/TodayStatusTests.swift`, `Anchor/AnchorTests/LockFaceTests.swift`, `Anchor/AnchorTests/ReminderPlanTests.swift`, `Anchor/AnchorTests/ReminderSchedulerTests.swift`, `Anchor/AnchorTests/DataExportTests.swift`, `Anchor/AnchorTests/DataRestoreTests.swift`, `docs/mockups/widget.html`, `project.md`, `CLAUDE.md`
   <!-- id: ee4e95fe-5e47-4487-bae1-ca67f54fe3b4 -->
+
+- [ ] **[LOW]** Fix the Stats screen cutting "100%" short in Last 30 days
+  - Type: bug
+  - Description: In the "Last 30 days" card a habit at 100% reads "10…", while 50% and 0% show in full. `ThirtyDayCard` in `StatsView.swift` gives the percentage a frame 34 points wide, and "100%" in its 12-point bold font is wider than that. VoiceOver already reads the whole value. Give the column the width its widest value needs, so every percentage from "0%" to "100%", and the "–" of a habit with no history, shows whole and right-aligned as today.
+  - Behavior:
+    1. Put the percentage column's width in a constant the tests can reach, outside the private card, wide enough for "100%" in that font with a point or two to spare, and use it in place of 34. Keep the font, its size and its weight.
+    2. Give the text one line and a least scale of 0.8, so it shrinks a little before it is ever cut.
+    3. The bar takes the room that is left, as today, so it gets a few points shorter. The name column (74) and the streak column (44) keep their widths.
+    4. The accessibility label and value do not change.
+  - Tests: in a new `StatsViewTests.swift`: the column's width is at least the measured width of "100%" in the 12-point bold system font, and no more than 44. Every existing test passes unchanged.
+  - Out of scope: long habit names, which are cut to one line, the "This week" header, the weekday pattern card, `HabitStats.swift` and how a percentage is worked out.
+  - File: `Anchor/Anchor/StatsView.swift`, `Anchor/AnchorTests/StatsViewTests.swift`
+  - Unattended: yes
+  <!-- id: c180ac78-42ee-4ef1-97fc-6499dc5edafc -->
