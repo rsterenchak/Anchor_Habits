@@ -40,8 +40,15 @@ struct HabitDraft: Equatable {
     var windowEndMinutes: Int?
     var hasSecondChance = false
     var secondChanceAnchorID: UUID?
-    var secondChanceMinutes = 22 * 60
+    var secondChanceMinutes = Self.usualSecondChanceMinutes
     var reminderLevel: ReminderLevel = .gentle
+    /// The second-chance time last suggested. While `secondChanceMinutes`
+    /// still equals it, no time was picked, so switching the second chance on
+    /// may suggest another. Nil for a habit saved with a second chance.
+    private var lastSuggestedSecondChance: Int? = Self.usualSecondChanceMinutes
+
+    /// 10:00 PM.
+    private static let usualSecondChanceMinutes = 22 * 60
 
     init() {}
 
@@ -64,7 +71,8 @@ struct HabitDraft: Equatable {
         windowEndMinutes = habit.windowEndMinutes
         hasSecondChance = habit.secondChanceMinutes != nil
         secondChanceAnchorID = habit.secondChanceAnchor?.id
-        secondChanceMinutes = habit.secondChanceMinutes ?? 22 * 60
+        secondChanceMinutes = habit.secondChanceMinutes ?? Self.usualSecondChanceMinutes
+        lastSuggestedSecondChance = habit.secondChanceMinutes == nil ? Self.usualSecondChanceMinutes : nil
         reminderLevel = habit.reminderLevel
     }
 
@@ -85,6 +93,60 @@ struct HabitDraft: Equatable {
     /// Save needs a name, and at least one weekday for "Certain days".
     var canSave: Bool {
         !trimmedName.isEmpty && (scheduleKind != .weekdays || !weekdays.isEmpty)
+    }
+
+    // MARK: Times within the day
+
+    /// The second-chance time to suggest: 10:00 PM when that comes after
+    /// "Remind at" within the day, otherwise four hours after "Remind at", or
+    /// halfway between it and the day's end if that is sooner.
+    func suggestedSecondChanceMinutes(clock: DayClock) -> Int {
+        guard let reminderMinutes else { return Self.usualSecondChanceMinutes }
+        let reminder = clock.minutesSinceStart(ofClockTime: reminderMinutes)
+        if clock.minutesSinceStart(ofClockTime: Self.usualSecondChanceMinutes) > reminder {
+            return Self.usualSecondChanceMinutes
+        }
+        let suggested = min(reminder + 4 * 60, (reminder + DayClock.minutesPerDay) / 2)
+        return (clock.dayStartMinutes + suggested) % DayClock.minutesPerDay
+    }
+
+    /// Switches the second chance on or off. Switching it on suggests a time,
+    /// unless one was saved or picked before.
+    mutating func setSecondChance(_ isOn: Bool, clock: DayClock) {
+        hasSecondChance = isOn
+        guard isOn, secondChanceMinutes == lastSuggestedSecondChance else { return }
+        secondChanceMinutes = suggestedSecondChanceMinutes(clock: clock)
+        lastSuggestedSecondChance = secondChanceMinutes
+    }
+
+    /// What to say under "Second chance" when it does not come after
+    /// "Remind at" within the day. Nil when there is nothing to say.
+    func secondChanceNote(clock: DayClock) -> String? {
+        guard hasSecondChance, let reminderMinutes,
+              clock.minutesSinceStart(ofClockTime: secondChanceMinutes)
+                <= clock.minutesSinceStart(ofClockTime: reminderMinutes) else { return nil }
+        return Self.orderText(secondChanceMinutes, notAfter: reminderMinutes, clock: clock) + "."
+    }
+
+    /// What to say under "Open until" when it does not come after "Remind at"
+    /// within the day, which leaves the habit without a timed reminder. Nil
+    /// when there is nothing to say. A window open until the time the day
+    /// starts runs to the day's end, as in `ReminderPlan`.
+    func windowNote(clock: DayClock) -> String? {
+        guard let reminderMinutes, let windowEndMinutes else { return nil }
+        let windowEnd = clock.minutesSinceStart(ofClockTime: windowEndMinutes)
+        guard windowEnd != 0, windowEnd <= clock.minutesSinceStart(ofClockTime: reminderMinutes) else { return nil }
+        return Self.orderText(windowEndMinutes, notAfter: reminderMinutes, clock: clock)
+            + ", so this habit gets no timed reminder."
+    }
+
+    /// "10:00 PM comes before 8:00 AM in your day, which starts at 7:30 PM",
+    /// without the day's start when that is midnight.
+    private static func orderText(_ minutes: Int, notAfter reminder: Int, clock: DayClock) -> String {
+        guard minutes != reminder else { return "This is the same time as “Remind at”" }
+        let order = "\(DayClock.clockText(minutes)) comes before \(DayClock.clockText(reminder)) in your day"
+        guard clock.dayStartMinutes != 0 else { return order }
+        return order + ", which starts at \(DayClock.clockText(clock.dayStartMinutes))"
     }
 }
 
@@ -262,6 +324,7 @@ struct HabitEditorView: View {
             timeRow("Remind at", minutes: $draft.reminderMinutes, defaultMinutes: 8 * 60)
             divider
             timeRow("Open until", minutes: $draft.windowEndMinutes, defaultMinutes: 17 * 60)
+            if let note = draft.windowNote(clock: store.dayClock) { timeNote(note) }
             divider
             secondChanceRow
         }
@@ -279,8 +342,11 @@ struct HabitEditorView: View {
                         .foregroundStyle(EditorColor.accent)
                         .lineLimit(1)
                 }
-                Toggle("Second chance", isOn: $draft.hasSecondChance)
-                    .labelsHidden()
+                Toggle("Second chance", isOn: Binding(
+                    get: { draft.hasSecondChance },
+                    set: { draft.setSecondChance($0, clock: store.dayClock) }
+                ))
+                .labelsHidden()
             }
             .frame(minHeight: 44)
 
@@ -302,6 +368,8 @@ struct HabitEditorView: View {
                     .labelsHidden()
                 }
             }
+
+            if let note = draft.secondChanceNote(clock: store.dayClock) { timeNote(note) }
         }
     }
 
@@ -404,6 +472,15 @@ struct HabitEditorView: View {
             .labelsHidden()
         }
         .frame(minHeight: 44)
+    }
+
+    /// A line under a time row that says how its time falls in the day.
+    private func timeNote(_ text: String) -> some View {
+        Text(text)
+            .font(.system(size: 12))
+            .foregroundStyle(EditorColor.secondary)
+            .fixedSize(horizontal: false, vertical: true)
+            .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     private func levelButton(_ level: ReminderLevel, _ title: String, _ detail: String) -> some View {
