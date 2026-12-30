@@ -443,3 +443,19 @@
   - File: `Anchor/Anchor/StatsView.swift`, `Anchor/AnchorTests/StatsViewTests.swift`
   - Unattended: yes
   <!-- id: c180ac78-42ee-4ef1-97fc-6499dc5edafc -->
+
+- [ ] **[HIGH]** Fix editing a running pause breaking the streaks it was holding
+  - Type: bug
+  - Description: Changing a pause that is already running also changes its past days. Example: Vitamins and Fiber are done every day from December 1 to 17, then all habits are paused from December 18 to 24. On December 23, unchecking Vitamins in "Edit pause…" to start it again takes the pause away from December 18 to 22 too: those days become missed, the 3 banked freezes are spent and its 17-day streak drops to 0. Choosing "3 days" that day goes wrong too: the length counts from December 18, so the pause ends on December 20, both habits miss December 21 and 22, the freezes go and one of the two streaks breaks. The cause is in `PauseSheet.swift`: an edit keeps the pause's first day, and `save()` writes the new habits and last day over the one stored pause, which `HabitStats` reads for past days as well. project.md says that a paused day neither adds to a streak nor breaks it.
+  - Behavior:
+    1. When the pause began before today and the checked habits changed, the days before today keep the pause as it was. The change counts from today: the running pause ends yesterday and a new one starts today with the new habits, the chosen last day and the chosen reason. A habit unchecked is due again today, and a habit added is paused from today.
+    2. When only the length or the reason changed, the one pause is updated as now.
+    3. An edit can't end a pause in the past. In the sheet, a length whose last day is before today is shown faded and can't be chosen, and "Pick a date" starts at today. "End pause now" on the banner stays the way to end it.
+    4. A pause that starts today, and a new pause, work as they do now.
+    5. If the second of the two writes fails, the sheet stays open with the error, and saving again adds the new pause from today.
+  - Implementation notes: put the choice and the store calls in one function in a new `PauseEdit.swift` that the sheet and the tests both call. It uses `endPause()` and `setPause()` as they are; leave `AnchorStore.swift` and `HabitPause.swift` alone. The rule for which lengths can be chosen goes in `PauseSummary.swift`.
+  - Tests: in `HabitPauseTests.swift`, the example with Vitamins unchecked on December 23: on that day before any check-off both streaks are 17 with 3 freezes banked, Vitamins is due and Fiber is not. It must fail before the fix. Add one where a habit is added to a running pause, one where only the length changes and there is still one pause, one for a pause that starts today, and one at a 7:30 PM day start. In `PauseSummaryTests.swift`, which lengths can be chosen on December 23 for a pause from December 18. The existing tests must pass unchanged.
+  - Out of scope: streaks already lost to an earlier edit, the banner, the widget's button, pauses starting earlier than yesterday, the stored model, and `project.md`.
+  - File: `Anchor/Anchor/PauseSheet.swift`, `Anchor/Anchor/PauseEdit.swift`, `Anchor/Shared/PauseSummary.swift`, `Anchor/AnchorTests/HabitPauseTests.swift`, `Anchor/AnchorTests/PauseSummaryTests.swift`
+  - Unattended: yes
+  <!-- id: abd3ef66-8799-4983-8a51-dd75062e1d0d -->
