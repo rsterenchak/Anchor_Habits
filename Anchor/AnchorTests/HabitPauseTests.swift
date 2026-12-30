@@ -313,4 +313,166 @@ struct HabitPauseTests {
         #expect(pause.lastDay == key(3))
         #expect(pause.deletedAt == nil)
     }
+
+    // MARK: Editing a running pause
+
+    /// Fiber and Vitamins, both done every day from Dec 1 to 17.
+    func makeStreaks(_ store: AnchorStore) throws -> (fiber: Habit, vitamins: Habit) {
+        let fiber = try store.createHabit(name: "Fiber", now: date(1))
+        let vitamins = try store.createHabit(name: "Vitamins", now: date(1))
+        try checkOff(store, fiber, 1...17)
+        try checkOff(store, vitamins, 1...17)
+        return (fiber, vitamins)
+    }
+
+    /// Saves an edit of `pause` the way the pause sheet does.
+    func saveEdit(
+        _ store: AnchorStore,
+        of pause: HabitPause,
+        lastDay: String,
+        reason: PauseReason? = nil,
+        checked: [Habit],
+        now: Date
+    ) throws {
+        try PauseEdit.save(
+            editing: pause,
+            firstDay: pause.firstDay,
+            lastDay: lastDay,
+            reason: reason,
+            checked: Set(checked.map(\.id)),
+            habits: try store.habits(),
+            store: store,
+            now: now
+        )
+    }
+
+    @Test func uncheckingAHabitInARunningPauseKeepsItsPastDaysPaused() throws {
+        let store = try makeStore()
+        let (fiber, vitamins) = try makeStreaks(store)
+        let old = try store.setPause(
+            firstDay: key(18), lastDay: key(24), reason: .sick, coversAllHabits: true, now: date(18)
+        )
+
+        try saveEdit(store, of: old, lastDay: key(24), reason: .travelling, checked: [fiber], now: date(23))
+
+        let stats = try store.habitStats(at: date(23), workDays: everyDay)
+        #expect(stats.streak(for: fiber) == 17)
+        #expect(stats.streak(for: vitamins) == 17)
+        #expect(stats.bankedFreezes == 3)
+        #expect(try due(store, on: date(22)).isEmpty)
+        #expect(try due(store, on: date(23)) == ["Vitamins"])
+
+        let pauses = try store.pauses()
+        #expect(pauses.map(\.firstDay) == [key(18), key(23)])
+        #expect(pauses.map(\.lastDay) == [key(22), key(24)])
+        #expect(pauses.map(\.coversAllHabits) == [true, false])
+        #expect(pauses.map(\.reason) == [.sick, .travelling])
+        #expect(pauses.last?.habitIDs == [fiber.id])
+        #expect(pauses.first?.id == old.id)
+    }
+
+    @Test func aHabitAddedToARunningPauseIsPausedFromToday() throws {
+        let store = try makeStore()
+        let (fiber, vitamins) = try makeStreaks(store)
+        try checkOff(store, vitamins, 18...21)
+        let old = try store.setPause(
+            firstDay: key(18), lastDay: key(24), coversAllHabits: false, habitIDs: [fiber.id], now: date(18)
+        )
+
+        try saveEdit(store, of: old, lastDay: key(25), checked: [fiber, vitamins], now: date(23))
+
+        // Dec 22 was due and missed for Vitamins, and stays so.
+        #expect(try due(store, on: date(22)) == ["Vitamins"])
+        #expect(try due(store, on: date(23)).isEmpty)
+        #expect(try due(store, on: date(25)).isEmpty)
+        #expect(try due(store, on: date(26)) == ["Fiber", "Vitamins"])
+        let pauses = try store.pauses()
+        #expect(pauses.map(\.lastDay) == [key(22), key(25)])
+        #expect(pauses.map(\.coversAllHabits) == [false, true])
+        #expect(try store.habitStats(at: date(23), workDays: everyDay).streak(for: fiber) == 17)
+    }
+
+    @Test func changingOnlyTheLengthOrReasonUpdatesTheOnePause() throws {
+        let store = try makeStore()
+        let (fiber, _) = try makeStreaks(store)
+        let pause = try store.setPause(
+            firstDay: key(18), lastDay: key(24), coversAllHabits: false, habitIDs: [fiber.id], now: date(18)
+        )
+
+        try saveEdit(store, of: pause, lastDay: key(27), reason: .injured, checked: [fiber], now: date(23))
+
+        #expect(try store.pauses().map(\.id) == [pause.id])
+        #expect(pause.firstDay == key(18))
+        #expect(pause.lastDay == key(27))
+        #expect(pause.reason == .injured)
+        #expect(pause.habitIDs == [fiber.id])
+    }
+
+    @Test func anEditCannotEndARunningPauseInThePast() throws {
+        let store = try makeStore()
+        let (fiber, vitamins) = try makeStreaks(store)
+        let pause = try store.setPause(firstDay: key(18), lastDay: key(24), coversAllHabits: true, now: date(18))
+
+        // "3 days" chosen while it was still Dec 20.
+        try saveEdit(store, of: pause, lastDay: key(20), checked: [fiber, vitamins], now: date(23))
+
+        #expect(try store.pauses().map(\.id) == [pause.id])
+        #expect(pause.lastDay == key(23))
+    }
+
+    @Test func aPauseThatStartsTodayIsUpdatedWhenItsHabitsChange() throws {
+        let store = try makeStore()
+        let (fiber, _) = try makeStreaks(store)
+        let pause = try store.setPause(firstDay: key(18), lastDay: key(24), coversAllHabits: true, now: date(18))
+
+        try saveEdit(store, of: pause, lastDay: key(20), checked: [fiber], now: date(18, hour: 15))
+
+        #expect(try store.pauses().map(\.id) == [pause.id])
+        #expect(pause.firstDay == key(18))
+        #expect(pause.lastDay == key(20))
+        #expect(!pause.coversAllHabits)
+        #expect(pause.habitIDs == [fiber.id])
+    }
+
+    @Test func aRunningPauseIsSplitAtTheDayStart() throws {
+        let store = AnchorStore(
+            container: try AnchorPersistence.makeContainer(inMemory: true),
+            ownerID: UUID(),
+            calendar: calendar,
+            dayStartMinutes: 19 * 60 + 30
+        )
+        let (fiber, vitamins) = try makeStreaks(store)
+        let old = try store.setPause(firstDay: key(18), lastDay: key(24), coversAllHabits: true, now: date(18))
+
+        // 8 PM on Dec 22 is already the day named Dec 23.
+        let now = date(22, hour: 20)
+        try saveEdit(store, of: old, lastDay: key(24), checked: [fiber], now: now)
+
+        let pauses = try store.pauses()
+        #expect(pauses.map(\.firstDay) == [key(18), key(23)])
+        #expect(pauses.map(\.lastDay) == [key(22), key(24)])
+        #expect(try store.todayStatus(at: now, workDays: everyDay).habits.map(\.name) == ["Vitamins"])
+        let stats = try store.habitStats(at: now, workDays: everyDay)
+        #expect(stats.streak(for: fiber) == 17)
+        #expect(stats.streak(for: vitamins) == 17)
+        #expect(stats.bankedFreezes == 3)
+    }
+
+    /// The state the store is in when the running pause was ended but the
+    /// new one could not be saved. Checking the first habits again before
+    /// the second try must not bring the old first day back.
+    @Test(arguments: [false, true])
+    func savingAgainAfterTheRunningPauseEndedAddsTheNewOneFromToday(allChecked: Bool) throws {
+        let store = try makeStore()
+        let (fiber, vitamins) = try makeStreaks(store)
+        let old = try store.setPause(firstDay: key(18), lastDay: key(24), coversAllHabits: true, now: date(18))
+        try store.endPause(now: date(23))
+
+        try saveEdit(store, of: old, lastDay: key(24), checked: allChecked ? [fiber, vitamins] : [fiber], now: date(23))
+
+        let pauses = try store.pauses()
+        #expect(pauses.map(\.firstDay) == [key(18), key(23)])
+        #expect(pauses.map(\.lastDay) == [key(22), key(24)])
+        #expect(pauses.last?.coversAllHabits == allChecked)
+    }
 }

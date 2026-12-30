@@ -57,6 +57,13 @@ nonisolated enum PauseSummary {
         return day(firstDay, plus: length - 1, calendar: calendar)
     }
 
+    /// Whether an edit of a pause that starts on `firstDay` can make it `days`
+    /// long: its last day must be `today` or later.
+    static func canChoose(days: Int, from firstDay: String, today: String, calendar: Calendar = .current) -> Bool {
+        guard let last = lastDay(from: firstDay, days: days, calendar: calendar) else { return false }
+        return last >= today
+    }
+
     /// The day the habits come back: the day after the last paused day.
     static func returnDay(lastDay: String, calendar: Calendar = .current) -> String? {
         day(lastDay, plus: 1, calendar: calendar)

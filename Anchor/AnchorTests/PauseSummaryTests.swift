@@ -31,6 +31,19 @@ struct PauseSummaryTests {
         #expect(PauseSummary.lastDay(from: friday, days: 0, calendar: calendar) == friday)
     }
 
+    @Test func anEditCanChooseOnlyLengthsThatEndTodayOrLater() {
+        func choosable(from firstDay: String, today: String) -> [Int] {
+            PauseSummary.presetLengths.filter {
+                PauseSummary.canChoose(days: $0, from: firstDay, today: today, calendar: calendar)
+            }
+        }
+        // 1 day ends on Dec 18, 3 days on Dec 20 and 1 week on Dec 24.
+        #expect(choosable(from: "2026-12-18", today: "2026-12-23") == [7])
+        #expect(choosable(from: "2026-12-18", today: "2026-12-20") == [3, 7])
+        #expect(choosable(from: "2026-12-18", today: "2026-12-18") == [1, 3, 7])
+        #expect(choosable(from: "2026-12-18", today: "2026-12-25").isEmpty)
+    }
+
     @Test func returnDayIsTheDayAfterTheLastAcrossAMonthAndYear() {
         #expect(PauseSummary.returnDay(lastDay: "2026-12-13", calendar: calendar) == "2026-12-14")
         #expect(PauseSummary.returnDay(lastDay: "2026-12-31", calendar: calendar) == "2027-01-01")
