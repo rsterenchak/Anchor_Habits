@@ -444,7 +444,7 @@
   - Unattended: yes
   <!-- id: c180ac78-42ee-4ef1-97fc-6499dc5edafc -->
 
-- [ ] **[HIGH]** Fix editing a running pause breaking the streaks it was holding
+- [x] **[HIGH]** Fix editing a running pause breaking the streaks it was holding — Completed: 2026-12-30
   - Type: bug
   - Description: Changing a pause that is already running also changes its past days. Example: Vitamins and Fiber are done every day from December 1 to 17, then all habits are paused from December 18 to 24. On December 23, unchecking Vitamins in "Edit pause…" to start it again takes the pause away from December 18 to 22 too: those days become missed, the 3 banked freezes are spent and its 17-day streak drops to 0. Choosing "3 days" that day goes wrong too: the length counts from December 18, so the pause ends on December 20, both habits miss December 21 and 22, the freezes go and one of the two streaks breaks. The cause is in `PauseSheet.swift`: an edit keeps the pause's first day, and `save()` writes the new habits and last day over the one stored pause, which `HabitStats` reads for past days as well. project.md says that a paused day neither adds to a streak nor breaks it.
   - Behavior:

@@ -4,8 +4,8 @@
 //
 //  The pause sheet from docs/mockups/pause-sheet.html, opened from the Today
 //  screen's day menu or its pause banner: which habits, starting when, for
-//  how long and why. Saving sets the live pause and reloads the widget and
-//  the reminders.
+//  how long and why. Saving stores the pause through `PauseEdit` and reloads
+//  the widget and the reminders.
 //
 
 import SwiftUI
@@ -17,7 +17,8 @@ struct PauseSheet: View {
     let habits: [Habit]
     /// The live pause being edited, or nil to start a new one.
     let editing: HabitPause?
-    /// Called after a save, before the sheet closes.
+    /// Called after a save, before the sheet closes, and when the sheet closes
+    /// after a save that failed.
     var onSave: () -> Void = {}
 
     @Environment(\.dismiss) private var dismiss
@@ -37,8 +38,7 @@ struct PauseSheet: View {
         self.onSave = onSave
         let calendar = store.calendar
         if let editing {
-            let ids = Set(habits.map(\.id))
-            _checked = State(initialValue: editing.coversAllHabits ? ids : ids.intersection(editing.habitIDs))
+            _checked = State(initialValue: PauseEdit.covered(by: editing, among: habits))
             let days = (PauseSummary.days(from: editing.firstDay, to: editing.lastDay, calendar: calendar) ?? 0) + 1
             _length = State(initialValue: PauseSummary.presetLengths.contains(days) ? days : nil)
             _pickedLastDay = State(initialValue: ReminderActions.date(ofDay: editing.lastDay, calendar: calendar) ?? .now)
@@ -71,11 +71,20 @@ struct PauseSheet: View {
         return PauseSummary.lastDay(from: firstDay, days: days, calendar: calendar) ?? firstDay
     }
 
-    /// The days "Pick a date" can choose: the first day to 30 days after it.
+    /// The days "Pick a date" can choose: the first day to 30 days after it,
+    /// without the days before today when a pause is edited.
     private var pickableDays: ClosedRange<Date> {
-        let start = ReminderActions.date(ofDay: firstDay, calendar: calendar) ?? store.dayClock.namedDate(for: .now)
-        let end = calendar.date(byAdding: .day, value: AnchorStore.maxPauseDays, to: start) ?? start
-        return start...end
+        let today = store.dayClock.namedDate(for: .now)
+        let first = ReminderActions.date(ofDay: firstDay, calendar: calendar) ?? today
+        let end = calendar.date(byAdding: .day, value: AnchorStore.maxPauseDays, to: first) ?? first
+        let start = editing == nil ? first : max(first, today)
+        return start...max(start, end)
+    }
+
+    /// Whether the length chip for `days` can be chosen. An edit can't end
+    /// the pause before today.
+    private func canChoose(_ days: Int) -> Bool {
+        editing == nil || PauseSummary.canChoose(days: days, from: firstDay, today: today, calendar: calendar)
     }
 
     var body: some View {
@@ -95,6 +104,8 @@ struct PauseSheet: View {
                     chips {
                         ForEach(PauseSummary.presetLengths, id: \.self) { days in
                             chip(PauseSummary.lengthTitle(days), isOn: length == days) { length = days }
+                                .opacity(canChoose(days) ? 1 : 0.4)
+                                .disabled(!canChoose(days))
                         }
                         chip("Pick a date", isOn: length == nil) {
                             pickedLastDay = ReminderActions.date(ofDay: lastDay, calendar: calendar) ?? pickedLastDay
@@ -151,6 +162,10 @@ struct PauseSheet: View {
         .preferredColorScheme(.dark)
         .presentationDetents([.large])
         .presentationDragIndicator(.visible)
+        .onDisappear {
+            // A failed save may still have ended the running pause.
+            if errorMessage != nil { onSave() }
+        }
     }
 
     private var header: some View {
@@ -245,24 +260,28 @@ struct PauseSheet: View {
         .accessibilityAddTraits(isOn ? .isSelected : [])
     }
 
-    /// Sets the live pause, then reloads the widget and the reminders, which
-    /// leave out paused habits.
+    /// Saves the pause, then reloads the widget and the reminders, which leave
+    /// out paused habits. They are reloaded after a failure too, because the
+    /// first of an edit's two writes may have been saved.
     private func save() {
+        errorMessage = nil
         do {
-            try store.setPause(
+            try PauseEdit.save(
+                editing: editing,
                 firstDay: firstDay,
                 lastDay: lastDay,
                 reason: reason,
-                coversAllHabits: allChecked,
-                habitIDs: habits.map(\.id).filter(checked.contains)
+                checked: checked,
+                habits: habits,
+                store: store
             )
         } catch {
             errorMessage = error.localizedDescription
-            return
         }
         WidgetCenter.shared.reloadAllTimelines()
         ReminderScheduler.refresh(store: store)
         AutoSync.shared.changed()
+        guard errorMessage == nil else { return }
         onSave()
         dismiss()
     }
