@@ -490,7 +490,7 @@
   - Unattended: yes
   <!-- id: f8b9959f-4585-4493-8cf4-3d2f123ee21f -->
 
-- [ ] **[HIGH]** Keep the habit editor open when the app is left for a moment, hold for review
+- [x] **[HIGH]** Keep the habit editor open when the app is left for a moment, hold for review — Completed: 2026-12-30
   - Type: bug
   - Description: Hold for review: this changes how the app reopens its store, so leave the PR open whatever the tests say. Start a new habit, switch to Notes to copy its reason, and come back: the editor is gone with everything typed. Pulling down Notification Center does the same, and so does a sync that brings in changes while the editor is open. `ContentView` opens a new store on each return (`reloadFromDisk`), and the tabs carry `.id(ObjectIdentifier(store))`, so they are rebuilt and the sheet on the Habits tab closes. The Account sheet was moved to `ContentView` for this same reason.
   - Behavior:
