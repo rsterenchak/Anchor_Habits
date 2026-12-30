@@ -474,7 +474,7 @@
   - Unattended: yes
   <!-- id: ac6de03e-4bf9-42e2-8e8a-30d5d9b9729c -->
 
-- [ ] **[MEDIUM]** Fix a new habit's second chance coming before its first reminder
+- [x] **[MEDIUM]** Fix a new habit's second chance coming before its first reminder — Completed: 2026-12-30
   - Type: bug
   - Description: The habit editor suggests 8:00 AM for "Remind at" and 10:00 PM for "Second chance", whatever time the day starts. With days starting at 7:30 PM, 10:00 PM is early in the day and 8:00 AM is late in it, so the second chance arrives ten hours before the first reminder. A check-off at 8:05 AM is then counted under "Rescued" in Stats, and one at 10:05 PM as on time. A window has the same problem: "Remind at" 6:00 PM with "Open until" 9:00 PM spans that day's end, so the habit gets no timed reminder, and nothing says so. The cause is in `HabitEditorView.swift`, where the suggested times are fixed and nothing compares them. The reminder plan and the slot rule are right for the times they are given.
   - Behavior:
