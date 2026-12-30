@@ -518,3 +518,16 @@
   - File: `Anchor/Anchor/StatsView.swift`, `Anchor/Anchor/HabitEditorView.swift`, `Anchor/Anchor/WorkDaysSheet.swift`, `Anchor/Anchor/PauseSheet.swift`
   - Unattended: yes
   <!-- id: 44739429-266f-47db-a1d1-c8eaab72b430 -->
+
+- [ ] **[HIGH]** Fix the empty check-off circle on Habits ignoring a tap in its middle, hold for review
+  - Type: bug
+  - Description: Hold for review: `HabitsView.swift` also writes the export file, so leave the PR open whatever the tests say. In the simulator, a tap in the middle of an empty check-off circle on the Habits screen did nothing, and only a tap on the ring itself checked the habit off. `CheckCircle` in `HabitsView.swift` is a ring over a clear fill inside a `.plain` button, and SwiftUI takes no touch where such a label draws nothing. A filled circle works, so undoing a check-off does too.
+  - Behavior:
+    1. The whole 44-point circle takes the tap, empty or filled.
+    2. A circle of a habit that is not due today stays disabled and dimmed, and a tap on it does nothing.
+    3. A tap anywhere else on the card still opens the editor. Nothing looks different, and the VoiceOver label, trait and hint stay the same.
+  - Implementation notes: one line, `.contentShape(Circle())` on the label after its 44 by 44 frame.
+  - Tests: a unit test can't tap the circle, so none is asked for. The existing tests must pass unchanged. In the pull request, say that it was compiled and not tapped, and that the check is a tap in the middle of an empty circle on Habits.
+  - Out of scope: the circle on Stats, which has an entry of its own, the rest of the card, the export and anything stored.
+  - File: `Anchor/Anchor/HabitsView.swift`
+  <!-- id: 0544b64e-6a6a-4629-a688-d7db0e759d2a -->
