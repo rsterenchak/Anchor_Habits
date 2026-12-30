@@ -505,7 +505,7 @@
   - File: `Anchor/Anchor/ContentView.swift`, `Anchor/Anchor/HabitsView.swift`, `Anchor/Anchor/HabitEditorView.swift`
   <!-- id: 3b744491-4f2b-4b3d-8de7-8a720fb94a52 -->
 
-- [ ] **[HIGH]** Fix the empty check-off circle on Stats ignoring a tap in its middle
+- [x] **[HIGH]** Fix the empty check-off circle on Stats ignoring a tap in its middle — Completed: 2026-12-30
   - Type: bug
   - Description: In the simulator, a tap in the middle of an empty check-off circle on the Stats screen did nothing, while a filled one worked. The circle in `CheckOffStrip` (`StatsView.swift`) is a ring over a clear fill inside a `.plain` button, and SwiftUI takes no touch where such a label draws nothing, so only the 2-point ring can be tapped. The row on Today works because its label has a `contentShape`. Other buttons are built the same way, a clear background until they are chosen: the schedule segments, weekday chips, pills and reminder level cards in `HabitEditorView.swift`, the day chips in `WorkDaysSheet.swift` and the pills in `PauseSheet.swift`. By the code, a tap beside their text is ignored too; that was not seen in the simulator.
   - Behavior:
