@@ -459,3 +459,17 @@
   - File: `Anchor/Anchor/PauseSheet.swift`, `Anchor/Anchor/PauseEdit.swift`, `Anchor/Shared/PauseSummary.swift`, `Anchor/AnchorTests/HabitPauseTests.swift`, `Anchor/AnchorTests/PauseSummaryTests.swift`
   - Unattended: yes
   <!-- id: abd3ef66-8799-4983-8a51-dd75062e1d0d -->
+
+- [ ] **[MEDIUM]** Turn the open app to the new day when the day starts, and clear reminders on a check-off
+  - Type: bug
+  - Description: With days starting at 7:30 PM, open Today at 7:28 PM and leave it on screen. At 7:31 PM it still lists the old day, so checking Fiber off to save the day that is ending records it for the new day instead: the old day stays missed, and Fiber already reads done for tonight. The app reads the day only at launch and on coming back to it (`ContentView`), and the tabs load again only when they appear. A second gap is in the same places: checking a habit off in the app leaves its reminder in Notification Center, while the widget and the reminder's own Done button clear it with `ReminderScheduler.clearDelivered`.
+  - Behavior:
+    1. Today and Stats each load again when the day turns while they are on screen: in the task that loads them, wait until a second after `store.dayClock.endOfDay(for: .now)`, load, and wait for the next one. The wait ends with the view.
+    2. On Today, the yesterday card closes when that happens, as it does when the screen appears.
+    3. Checking a habit off in either tab removes that habit's delivered reminders for that day. Undoing a check-off removes nothing.
+    4. "I did it" on the yesterday card removes that habit's delivered reminders for the day it was recorded for.
+  - Tests: no test reaches these screens, and the pieces used have their own, so none is asked for. The existing tests must pass unchanged. Say in the pull request that the change was compiled and not seen on a phone, and that the way to check it is to leave Today open while the day turns.
+  - Out of scope: the Habits tab (`HabitsView.swift`), `ContentView.swift`, `ReminderScheduler.swift`, `AnchorStore.swift`, the widget, giving a check-off to the day that just ended, and anything stored.
+  - File: `Anchor/Anchor/TodayView.swift`, `Anchor/Anchor/StatsView.swift`
+  - Unattended: yes
+  <!-- id: ac6de03e-4bf9-42e2-8e8a-30d5d9b9729c -->
