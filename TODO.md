@@ -599,7 +599,7 @@
   - Unattended: yes
   <!-- id: 56a526f0-cd12-4d03-a67d-01e2cfe1650e -->
 
-- [ ] **[MEDIUM]** Let Snooze on a last call bring the reminder back once more
+- [x] **[MEDIUM]** Let Snooze on a last call bring the reminder back once more — Completed: 2026-12-31
   - Type: bug
   - Description: Hold for review: `ReminderScheduler.swift` is a file whose changes wait for a person, so leave the PR open whatever the tests say. A last call can come 30 minutes before the day ends, for example at 7:00 PM with days that start at 7:30 PM. Snooze asks for 30 minutes later, which is then always the next day, so `snoozeTime` in `ReminderScheduler.swift` gives nil: the notification goes away, nothing comes back, and the day ends with the habit open.
   - Behavior:
