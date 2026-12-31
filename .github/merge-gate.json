@@ -24,6 +24,7 @@
       "**/*Row.swift",
       "Anchor/Shared/LockFace.swift",
       "Anchor/Shared/PauseSummary.swift",
+      "Anchor/AnchorWidget/AnchorWidget.swift",
       "docs/mockups/**",
       "docs/icon/**"
     ]
@@ -58,10 +59,15 @@
       "reason": "talks to a server, signs in or sells"
     }
   ],
+  "content_holds_skip": [
+    "Anchor/AnchorWidget/AnchorWidget.swift",
+    "Anchor/AnchorWidget/AnchorWidgetBundle.swift",
+    "Anchor/AnchorWidget/WidgetIntents.swift"
+  ],
   "allowed_roots": [
     "Anchor/Anchor/",
     "Anchor/Shared/",
-    "Anchor/AnchorWidget/Assets.xcassets/"
+    "Anchor/AnchorWidget/"
   ],
   "tests": [
     "Anchor/AnchorTests/**"
@@ -87,9 +93,6 @@
     "**/Package.resolved",
     "**/Podfile",
     "**/Podfile.lock",
-    "Anchor/AnchorWidget/AnchorWidget.swift",
-    "Anchor/AnchorWidget/AnchorWidgetBundle.swift",
-    "Anchor/AnchorWidget/WidgetIntents.swift",
     "Anchor/AnchorUITests/**",
     "Anchor/Anchor/AnchorApp.swift",
     "Anchor/Anchor/ContentView.swift",
