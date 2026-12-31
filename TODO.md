@@ -598,3 +598,17 @@
   - File: `Anchor/Anchor/HabitEditorView.swift`, `Anchor/AnchorTests/HabitEditorViewTests.swift`
   - Unattended: yes
   <!-- id: 56a526f0-cd12-4d03-a67d-01e2cfe1650e -->
+
+- [ ] **[MEDIUM]** Let Snooze on a last call bring the reminder back once more
+  - Type: bug
+  - Description: Hold for review: `ReminderScheduler.swift` is a file whose changes wait for a person, so leave the PR open whatever the tests say. A last call can come 30 minutes before the day ends, for example at 7:00 PM with days that start at 7:30 PM. Snooze asks for 30 minutes later, which is then always the next day, so `snoozeTime` in `ReminderScheduler.swift` gives nil: the notification goes away, nothing comes back, and the day ends with the habit open.
+  - Behavior:
+    1. Snooze brings the reminder back 30 minutes later when that is still in the reminder's day, as now.
+    2. Otherwise it brings it back 10 minutes later, when that is still in the reminder's day.
+    3. Otherwise nothing is scheduled, as now. An old reminder snoozed the next morning schedules nothing either.
+  - Implementation notes: only `snoozeTime(day:now:clock:)` changes, with the 10 minutes as a named constant beside `snoozeMinutes`. Correct the comments that say a snooze is always 30 minutes in the two files named below.
+  - Tests: these existing expectations change, and no others. In `ReminderSchedulerTests.swift`, `snoozeRemindsThirtyMinutesLaterOnTheSameDayOnly`: 23:30 now gives 23:40, 23:45 now gives 23:55, and a new line checks that 23:51 gives nil; the test may be renamed to fit. In `DayClockTests.swift`, `aDoneButtonChecksOffOnlyWithinTheRemindersDay`: 19:15 with days that start at 7:30 PM now gives 19:25, and a new line checks that 19:21 gives nil. Do not render the app during the run.
+  - Out of scope: when last calls come, the wording and the buttons of notifications, and the plan's other reminders.
+  - File: `Anchor/Shared/ReminderScheduler.swift`, `Anchor/Shared/ReminderPlan.swift`, `Anchor/AnchorTests/ReminderSchedulerTests.swift`, `Anchor/AnchorTests/DayClockTests.swift`
+  - Unattended: yes
+  <!-- id: 5cc11055-f55d-454b-90d7-2a1aebdef85e -->
