@@ -80,6 +80,7 @@ nonisolated struct WidgetUpload: Sendable {
             try await post(export.completions.filter { $0.updatedAt >= since }.map { SyncCompletionRow($0, accountID: userID) })
             try await post(export.dayOverrides.filter { $0.updatedAt >= since }.map { SyncDayOverrideRow($0, accountID: userID) })
             try await post(export.pauses.filter { $0.updatedAt >= since }.map { SyncPauseRow($0, accountID: userID) })
+            try await post((export.skips ?? []).filter { $0.updatedAt >= since }.map { SyncSkipRow($0, accountID: userID) })
             forget(since)
         } catch AuthError.signedOut {
             forget(since)

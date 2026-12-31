@@ -74,6 +74,13 @@ struct SyncRowsTests {
         )
     }
 
+    func skipRecord(deletedAt: Date? = nil) -> DataExport.SkipRecord {
+        DataExport.SkipRecord(
+            id: id(1), ownerID: localOwnerID, createdAt: hour(1), updatedAt: hour(2), deletedAt: deletedAt,
+            habitID: id(2), day: "2026-11-30", skippedAt: hour(4)
+        )
+    }
+
     func export(workDays: [Int], dayStartMinutes: Int?) -> DataExport {
         DataExport(
             formatVersion: 1, exportedAt: hour(5), workDays: workDays, dayStartMinutes: dayStartMinutes,
@@ -279,6 +286,35 @@ struct SyncRowsTests {
         """))
     }
 
+    @Test func skipRow() throws {
+        #expect(try body(SyncSkipRow(skipRecord(deletedAt: hour(3)), accountID: accountID)) == expected("""
+        [{
+            "id": "00000000-0000-0000-0000-000000000001",
+            "owner_id": "AAAAAAAA-0000-0000-0000-000000000000",
+            "local_owner_id": "BBBBBBBB-0000-0000-0000-000000000000",
+            "created_at": "2026-12-01T01:00:00.000Z",
+            "updated_at": "2026-12-01T02:00:00.000Z",
+            "deleted_at": "2026-12-01T03:00:00.000Z",
+            "habit_id": "00000000-0000-0000-0000-000000000002",
+            "day": "2026-11-30",
+            "skipped_at": "2026-12-01T04:00:00.000Z"
+        }]
+        """))
+        #expect(try body(SyncSkipRow(skipRecord(), accountID: accountID)) == expected("""
+        [{
+            "id": "00000000-0000-0000-0000-000000000001",
+            "owner_id": "AAAAAAAA-0000-0000-0000-000000000000",
+            "local_owner_id": "BBBBBBBB-0000-0000-0000-000000000000",
+            "created_at": "2026-12-01T01:00:00.000Z",
+            "updated_at": "2026-12-01T02:00:00.000Z",
+            "deleted_at": null,
+            "habit_id": "00000000-0000-0000-0000-000000000002",
+            "day": "2026-11-30",
+            "skipped_at": "2026-12-01T04:00:00.000Z"
+        }]
+        """))
+    }
+
     @Test func settingsRow() throws {
         let withDayStart = export(workDays: [2, 3, 6], dayStartMinutes: 240)
         #expect(try body(SyncSettingsRow(withDayStart, accountID: accountID, updatedAt: hour(6))) == expected("""
@@ -306,6 +342,7 @@ struct SyncRowsTests {
         #expect(SyncCompletionRow.table == "completions")
         #expect(SyncDayOverrideRow.table == "day_overrides")
         #expect(SyncPauseRow.table == "pauses")
+        #expect(SyncSkipRow.table == "skips")
         #expect(SyncSettingsRow.table == "settings")
     }
 
@@ -423,6 +460,15 @@ struct SyncRowsTests {
         #expect(try SyncDownload.decode(
             serverRow(deletedAt: "null", days + #""reason": null, "covers_all_habits": true, "habit_ids": []"#)
         ) == [SyncPauseRow(pauseRecord(), accountID: accountID)])
+    }
+
+    @Test func skipRowsFromTheServer() throws {
+        let rest = #""habit_id": "00000000-0000-0000-0000-000000000002", "day": "2026-11-30", "#
+            + #""skipped_at": "2026-12-01T04:00:00+00:00""#
+        #expect(try SyncDownload.decode(serverRow(deletedAt: deleted, rest))
+            == [SyncSkipRow(skipRecord(deletedAt: hour(3)), accountID: accountID)])
+        #expect(try SyncDownload.decode(serverRow(deletedAt: "null", rest))
+            == [SyncSkipRow(skipRecord(), accountID: accountID)])
     }
 
     @Test func settingsRowsFromTheServer() throws {

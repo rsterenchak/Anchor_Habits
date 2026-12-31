@@ -365,6 +365,61 @@ nonisolated struct SyncPauseRow: SyncRow {
     }
 }
 
+/// A row of `skips`, from a `HabitSkip`.
+nonisolated struct SyncSkipRow: SyncRow {
+    static let table = "skips"
+
+    var id: UUID
+    /// The signed-in account.
+    var ownerID: UUID
+    /// The record's own `ownerID`, made on the device before any account.
+    var localOwnerID: UUID
+    var createdAt: Date
+    var updatedAt: Date
+    var deletedAt: Date?
+    var habitID: UUID
+    /// A `DayKey` string.
+    var day: String
+    var skippedAt: Date
+
+    enum CodingKeys: String, CodingKey {
+        case id
+        case ownerID = "owner_id"
+        case localOwnerID = "local_owner_id"
+        case createdAt = "created_at"
+        case updatedAt = "updated_at"
+        case deletedAt = "deleted_at"
+        case habitID = "habit_id"
+        case day
+        case skippedAt = "skipped_at"
+    }
+
+    init(_ record: DataExport.SkipRecord, accountID: UUID) {
+        id = record.id
+        ownerID = accountID
+        localOwnerID = record.ownerID
+        createdAt = record.createdAt
+        updatedAt = record.updatedAt
+        deletedAt = record.deletedAt
+        habitID = record.habitID
+        day = record.day
+        skippedAt = record.skippedAt
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(id, forKey: .id)
+        try container.encode(ownerID, forKey: .ownerID)
+        try container.encode(localOwnerID, forKey: .localOwnerID)
+        try container.encode(createdAt, forKey: .createdAt)
+        try container.encode(updatedAt, forKey: .updatedAt)
+        try container.encode(deletedAt, forKey: .deletedAt)
+        try container.encode(habitID, forKey: .habitID)
+        try container.encode(day, forKey: .day)
+        try container.encode(skippedAt, forKey: .skippedAt)
+    }
+}
+
 /// The account's one row of `settings`: the work days and the day start,
 /// which the app keeps in UserDefaults rather than in a record.
 nonisolated struct SyncSettingsRow: SyncRow {

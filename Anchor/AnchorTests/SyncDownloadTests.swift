@@ -11,7 +11,7 @@ import Testing
 private let config = SupabaseConfig(url: "https://sync.test", publishableKey: "test-key")
 private let userID = UUID(uuidString: "AAAAAAAA-0000-0000-0000-000000000001")!
 private let otherUserID = UUID(uuidString: "AAAAAAAA-0000-0000-0000-000000000002")!
-private let readTables = ["completions", "habits", "anchors", "day_overrides", "pauses", "settings"]
+private let readTables = ["completions", "skips", "habits", "anchors", "day_overrides", "pauses", "settings"]
 
 private let calendar: Calendar = {
     var calendar = Calendar(identifier: .gregorian)
@@ -134,6 +134,7 @@ private extension StubServer {
             "completions": try serverRows(export.completions.map { SyncCompletionRow($0, accountID: userID) }),
             "day_overrides": try serverRows(export.dayOverrides.map { SyncDayOverrideRow($0, accountID: userID) }),
             "pauses": try serverRows(export.pauses.map { SyncPauseRow($0, accountID: userID) }),
+            "skips": try serverRows((export.skips ?? []).map { SyncSkipRow($0, accountID: userID) }),
             "settings": try serverRows([SyncSettingsRow(export, accountID: userID, updatedAt: syncTime)]),
         ], holdsAt: holdsAt)
     }
@@ -222,14 +223,24 @@ private func pause(
     )
 }
 
+private func skip(
+    _ number: Int, of habit: Int, day: String = "2026-12-02", at skipped: Date = date(2),
+    updated: Date = date(2), deleted: Date? = nil
+) -> DataExport.SkipRecord {
+    DataExport.SkipRecord(
+        id: id(number), ownerID: otherUserID, createdAt: date(2), updatedAt: updated, deletedAt: deleted,
+        habitID: id(habit), day: day, skippedAt: skipped
+    )
+}
+
 private func export(
     habits: [DataExport.HabitRecord] = [], anchors: [DataExport.AnchorRecord] = [],
     completions: [DataExport.CompletionRecord] = [], dayOverrides: [DataExport.DayOverrideRecord] = [],
-    pauses: [DataExport.PauseRecord] = [], workDays: [Int] = [2, 3, 4, 5, 6], dayStart: Int = 0
+    pauses: [DataExport.PauseRecord] = [], skips: [DataExport.SkipRecord]? = nil, workDays: [Int] = [2, 3, 4, 5, 6], dayStart: Int = 0
 ) -> DataExport {
     DataExport(
         formatVersion: 1, exportedAt: date(5), workDays: workDays, dayStartMinutes: dayStart, habits: habits,
-        anchors: anchors, completions: completions, dayOverrides: dayOverrides, pauses: pauses
+        anchors: anchors, completions: completions, dayOverrides: dayOverrides, pauses: pauses, skips: skips
     )
 }
 
@@ -240,7 +251,8 @@ private func rows(_ export: DataExport) -> SyncDownload.Rows {
         habits: export.habits.map { SyncHabitRow($0, accountID: userID) },
         completions: export.completions.map { SyncCompletionRow($0, accountID: userID) },
         dayOverrides: export.dayOverrides.map { SyncDayOverrideRow($0, accountID: userID) },
-        pauses: export.pauses.map { SyncPauseRow($0, accountID: userID) }
+        pauses: export.pauses.map { SyncPauseRow($0, accountID: userID) },
+        skips: (export.skips ?? []).map { SyncSkipRow($0, accountID: userID) }
     )
 }
 
@@ -492,7 +504,7 @@ struct SyncDownloadTests {
         await phone.client.signOut()
         await server.release()
         #expect(await sync.value == nil)
-        #expect(await server.reads.count == 6)
+        #expect(await server.reads.count == readTables.count)
         #expect(try store.habits().isEmpty)
         #expect(WorkDays.current(defaults: phone.defaults) == WorkDays.standard)
         #expect(!FileManager.default.fileExists(atPath: phone.ledgerFile.path))
@@ -557,7 +569,58 @@ struct SyncDownloadTests {
         #expect(plan(server, into: phone).completions == .init(added: [id(3), id(4)], held: 1, skipped: 2))
     }
 
+    @Test func skipsAreAddedAndChangedByTheirUpdateTime() {
+        let phone = export(
+            habits: [habit(1)],
+            skips: [skip(10, of: 1, updated: date(5)), skip(11, of: 1, day: "2026-12-03", updated: date(5))]
+        )
+        let server = export(skips: [
+            // Taken back on the other phone, and an older version.
+            skip(10, of: 1, updated: date(6), deleted: date(6)), skip(11, of: 1, day: "2026-12-03", updated: date(4)),
+            skip(12, of: 1, day: "2026-12-04"), skip(13, of: 1, day: "2026-12-04", deleted: date(3)),
+        ])
+        let found = plan(server, into: phone)
+        #expect(found == SyncDownload.Plan(skips: .init(added: [id(12), id(13)], changed: [id(10)], held: 1)))
+        #expect(found.changesRecords && found.totalAdded == 2 && found.totalChanged == 1)
+    }
+
+    @Test func aSkipWithNoKnownHabitIsSkippedOver() {
+        let server = export(habits: [habit(2)], skips: [skip(3, of: 1), skip(4, of: 2), skip(5, of: 6)])
+        let found = plan(server, into: export(habits: [habit(1)]))
+        #expect(found.skips == .init(added: [id(3), id(4)], skipped: 1))
+        #expect(found.totalSkipped == 1)
+    }
+
     // MARK: Duplicates
+
+    @Test func theEarliestSkipOfADayStays() {
+        let phone = export(habits: [habit(1), habit(2)], skips: [skip(10, of: 1, at: date(2, hour: 9))])
+        let server = export(skips: [
+            skip(11, of: 1, at: date(2, hour: 8)),
+            // Another habit, another day and one taken back do not count.
+            skip(12, of: 2, at: date(2, hour: 7)), skip(13, of: 1, day: "2026-12-03", at: date(2, hour: 7)),
+            skip(14, of: 1, at: date(2, hour: 6), deleted: date(3)),
+        ])
+        #expect(plan(server, into: phone).skips
+            == .init(added: [id(11), id(12), id(13), id(14)], retired: [id(10)]))
+    }
+
+    @Test func bothPhonesKeepTheSameSkipOnATie() {
+        let mine = skip(10, of: 1)
+        let theirs = skip(11, of: 1)
+        let here = plan(export(skips: [theirs]), into: export(habits: [habit(1)], skips: [mine]))
+        let there = plan(export(skips: [mine]), into: export(habits: [habit(1)], skips: [theirs]))
+        #expect(here.skips == .init(added: [id(11)], retired: [id(11)]))
+        #expect(there.skips == .init(added: [id(10)], retired: [id(11)]))
+    }
+
+    @Test func aSkipBesideACheckOffIsNoDuplicate() {
+        let phone = export(habits: [habit(1)], completions: [checkOff(10, of: 1)])
+        #expect(plan(export(skips: [skip(11, of: 1)]), into: phone) == SyncDownload.Plan(skips: .init(added: [id(11)])))
+        let skipped = export(habits: [habit(1)], skips: [skip(11, of: 1)])
+        #expect(plan(export(completions: [checkOff(10, of: 1)]), into: skipped)
+            == SyncDownload.Plan(completions: .init(added: [id(10)])))
+    }
 
     @Test func theEarliestCheckOffOfADayStays() {
         // Known to the phone, and later than the one that is added.

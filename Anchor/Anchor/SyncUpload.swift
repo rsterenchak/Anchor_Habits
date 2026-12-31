@@ -451,6 +451,7 @@ actor SyncUploader {
         try await send(export.completions.map { SyncCompletionRow($0, accountID: userID) }, run: run, ledger: &ledger)
         try await send(export.dayOverrides.map { SyncDayOverrideRow($0, accountID: userID) }, run: run, ledger: &ledger)
         try await send(export.pauses.map { SyncPauseRow($0, accountID: userID) }, run: run, ledger: &ledger)
+        try await send((export.skips ?? []).map { SyncSkipRow($0, accountID: userID) }, run: run, ledger: &ledger)
         if sendsSettings {
             try await sendSettings(SyncSettingsRow(export, accountID: userID, updatedAt: now()), run: run, ledger: &ledger)
         }

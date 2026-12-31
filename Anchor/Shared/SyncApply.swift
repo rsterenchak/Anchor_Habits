@@ -71,7 +71,8 @@ extension AnchorStore {
     // MARK: Records
 
     /// Makes the changes of `plan` in the context, without saving. Anchors
-    /// come first, since habits refer to them, and habits before check-offs.
+    /// come first, since habits refer to them, and habits before check-offs and
+    /// skips.
     private func write(_ rows: SyncDownload.Rows, _ plan: SyncDownload.Plan, now: Date) throws {
         let anchors = try write(rows.anchors, plan.anchors, now: now) { row in
             HabitAnchor(name: row.name, sortOrder: row.sortOrder, ownerID: row.localOwnerID, id: row.id, now: row.createdAt)
@@ -131,6 +132,17 @@ extension AnchorStore {
             pause.reasonRaw = row.reason
             pause.coversAllHabits = row.coversAllHabits
             pause.habitIDs = row.habitIDs
+        }
+
+        _ = try write(rows.skips, plan.skips, now: now) { row in
+            HabitSkip(
+                habitID: row.habitID, day: row.day, skippedAt: row.skippedAt,
+                ownerID: row.localOwnerID, id: row.id, now: row.createdAt
+            )
+        } update: { (skip: HabitSkip, row) in
+            skip.habitID = row.habitID
+            skip.day = row.day
+            skip.skippedAt = row.skippedAt
         }
     }
 
