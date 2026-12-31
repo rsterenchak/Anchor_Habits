@@ -19,8 +19,9 @@ nonisolated struct PlannedReminder: Equatable, Sendable {
         case lastCall
         /// A habit's second-chance time on a routine day.
         case secondChance
-        /// 30 minutes after a habit's reminder was snoozed. Never planned;
-        /// only the Snooze button schedules one.
+        /// 30 minutes after a habit's reminder was snoozed, or 10 when 30
+        /// would pass the end of its day. Never planned; only the Snooze
+        /// button schedules one.
         case snooze
         /// 12:00 on a free day.
         case freeDayNudge
