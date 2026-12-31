@@ -4,6 +4,7 @@
 //
 
 import Foundation
+import SwiftData
 import Testing
 @testable import Anchor
 
@@ -569,6 +570,164 @@ struct AnchorStoreTests {
 
         try store.clearDayOverride(for: "2026-12-07")
         #expect(try store.dayOverride(for: "2026-12-07") == nil)
+    }
+
+    // MARK: Changed work days. Dec 5 and 12, 2026 are Saturdays.
+
+    /// Days that start at midnight and at 7:30 PM.
+    nonisolated static let dayStarts = [0, 19 * 60 + 30]
+
+    static let withSaturday = WorkDays.standard.union([7])
+    static let withoutFriday = WorkDays.standard.subtracting([6])
+
+    func makeStore(dayStartMinutes: Int) throws -> AnchorStore {
+        AnchorStore(
+            container: try AnchorPersistence.makeContainer(inMemory: true),
+            ownerID: owner,
+            calendar: calendar,
+            dayStartMinutes: dayStartMinutes
+        )
+    }
+
+    /// Half an hour into the December day with this number. With days that
+    /// start at 7:30 PM that is 8 PM the evening before.
+    func moment(_ day: Int, in store: AnchorStore) throws -> Date {
+        try #require(store.dayClock.start(ofDay: key(day))).addingTimeInterval(30 * 60)
+    }
+
+    func key(_ day: Int) -> String {
+        "2026-12-\(day < 10 ? "0" : "")\(day)"
+    }
+
+    /// The live overrides by day.
+    func overrides(_ store: AnchorStore) throws -> [String: DayType] {
+        let live = try store.allRecords(DayOverride.self).filter { $0.deletedAt == nil }
+        return try Dictionary(live.map { ($0.day, $0.dayType) }, uniquingKeysWith: { first, _ in
+            Issue.record("A day has two overrides")
+            return first
+        })
+    }
+
+    /// The types of the December days with these numbers.
+    func dayTypes(_ days: ClosedRange<Int>, workDays: Set<Int>, in store: AnchorStore) throws -> [DayType] {
+        try days.map { try store.dayType(on: moment($0, in: store), workDays: workDays) }
+    }
+
+    @Test(arguments: dayStarts)
+    func anAddedWorkDayCountsFromTodayOn(dayStart: Int) throws {
+        let store = try makeStore(dayStartMinutes: dayStart)
+        try store.createHabit(name: "Vitamins", now: moment(3, in: store))
+        let now = try moment(12, in: store)
+        let before = try dayTypes(3...11, workDays: WorkDays.standard, in: store)
+
+        try store.keepPastDayTypes(changingWorkDaysFrom: WorkDays.standard, to: Self.withSaturday, now: now)
+
+        // Only the past Saturday since the habit began; not today, itself a
+        // Saturday, and not the Saturday before the habit.
+        #expect(try overrides(store) == [key(5): .free])
+        #expect(try dayTypes(3...11, workDays: Self.withSaturday, in: store) == before)
+        #expect(try store.dayType(on: now, workDays: Self.withSaturday) == .routine)
+        #expect(try store.dayType(on: moment(19, in: store), workDays: Self.withSaturday) == .routine)
+        let written = try #require(try store.dayOverride(for: key(5)))
+        #expect(written.ownerID == owner)
+        #expect(written.createdAt == now)
+        #expect(written.updatedAt == now)
+    }
+
+    @Test(arguments: dayStarts)
+    func aRemovedWorkDayCountsFromTodayOn(dayStart: Int) throws {
+        let store = try makeStore(dayStartMinutes: dayStart)
+        try store.createHabit(name: "Vitamins", now: moment(1, in: store))
+        let now = try moment(18, in: store)
+
+        try store.keepPastDayTypes(changingWorkDaysFrom: WorkDays.standard, to: Self.withoutFriday, now: now)
+
+        #expect(try overrides(store) == [key(4): .routine, key(11): .routine])
+        #expect(try store.dayType(on: now, workDays: Self.withoutFriday) == .free)
+    }
+
+    @Test(arguments: dayStarts)
+    func aChangeOfWorkDaysKeepsAnExistingOverride(dayStart: Int) throws {
+        let store = try makeStore(dayStartMinutes: dayStart)
+        try store.createHabit(name: "Vitamins", now: moment(1, in: store))
+        // One Saturday was worked. The other was marked free and then cleared.
+        let worked = try store.setDayType(.routine, for: key(5), now: moment(5, in: store))
+        try store.setDayType(.free, for: key(12), now: moment(12, in: store))
+        try store.clearDayOverride(for: key(12), now: moment(12, in: store))
+
+        try store.keepPastDayTypes(
+            changingWorkDaysFrom: WorkDays.standard, to: Self.withSaturday, now: moment(15, in: store)
+        )
+
+        #expect(try overrides(store) == [key(5): .routine, key(12): .free])
+        #expect(try store.dayOverride(for: key(5))?.id == worked.id)
+        #expect(try worked.updatedAt == moment(5, in: store))
+    }
+
+    @Test(arguments: dayStarts)
+    func severalChangesInOneDayLeaveThePastAlone(dayStart: Int) throws {
+        let store = try makeStore(dayStartMinutes: dayStart)
+        try store.createHabit(name: "Vitamins", now: moment(1, in: store))
+        try store.setDayType(.free, for: key(8), now: moment(8, in: store))
+        let now = try moment(16, in: store)
+        let before = try dayTypes(1...15, workDays: WorkDays.standard, in: store)
+
+        // Saturday added, then Friday taken out and Sunday added, then back.
+        let steps = [WorkDays.standard, Self.withSaturday, [1, 2, 3, 4, 5, 7], WorkDays.standard]
+        for (old, new) in zip(steps, steps.dropFirst()) {
+            try store.keepPastDayTypes(changingWorkDaysFrom: old, to: new, now: now)
+            #expect(try dayTypes(1...15, workDays: new, in: store) == before)
+        }
+    }
+
+    @Test(arguments: dayStarts)
+    func savingTheSameWorkDaysWritesNothing(dayStart: Int) throws {
+        let store = try makeStore(dayStartMinutes: dayStart)
+        try store.createHabit(name: "Vitamins", now: moment(1, in: store))
+
+        try store.keepPastDayTypes(
+            changingWorkDaysFrom: Self.withSaturday, to: Self.withSaturday, now: moment(15, in: store)
+        )
+
+        #expect(try store.allRecords(DayOverride.self).isEmpty)
+    }
+
+    @Test func thePastStartsWithTheFirstDayOfALiveHabit() throws {
+        let store = try makeStore(dayStartMinutes: 0)
+        func change() throws {
+            try store.keepPastDayTypes(
+                changingWorkDaysFrom: WorkDays.standard, to: Self.withSaturday, now: moment(15, in: store)
+            )
+        }
+        // No habit at all, then only a deleted one with a check-off.
+        try change()
+        let old = try store.createHabit(name: "Old", now: moment(1, in: store))
+        try store.recordCompletion(of: old, slot: .primary, at: moment(1, in: store))
+        try store.deleteHabit(old, now: moment(2, in: store))
+        try change()
+        #expect(try store.allRecords(DayOverride.self).isEmpty)
+
+        // Created on Dec 14, with a first check-off on Dec 10.
+        let fiber = try store.createHabit(name: "Fiber", now: moment(14, in: store))
+        try store.recordCompletion(of: fiber, slot: .primary, at: moment(10, in: store))
+        try change()
+        #expect(try overrides(store) == [key(12): .free])
+    }
+
+    @Test func pastDaysThatCannotBeWrittenLeaveNothingBehind() throws {
+        struct Failure: Error {}
+        let store = try makeStore(dayStartMinutes: 0)
+        try store.createHabit(name: "Vitamins", now: moment(1, in: store))
+
+        #expect(throws: Failure.self) {
+            try store.keepPastDayTypes(
+                changingWorkDaysFrom: WorkDays.standard, to: Self.withSaturday, now: moment(15, in: store)
+            ) { throw Failure() }
+        }
+
+        try store.context.save()
+        #expect(try store.allRecords(DayOverride.self).isEmpty)
+        #expect(try store.habits().count == 1)
     }
 
     @Test func dayKeyUsesTheCalendarsTimeZone() {
