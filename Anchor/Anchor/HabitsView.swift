@@ -9,12 +9,13 @@
 //  "Reorder" opens RoutineOrderSheet. Tapping a card opens the habit editor,
 //  whose sheet ContentView shows. The "Work days" row at the bottom opens
 //  WorkDaysSheet, the "Day starts at" row under it opens DayStartSheet, and
-//  the "Export data" row under that writes every record to a JSON file and
-//  opens the share sheet with it. The "Backup folder" row under that picks a
-//  folder the app writes a backup to each day (BackupFolder), and the
-//  "Restore from backup" row under that previews an export file and restores
-//  it on confirmation (RestoreRow). The "Account" row under that opens
-//  AccountSheet, and is absent when the app has no account server. When
+//  the "Widget lock" row under that switches the lock on the widget's buttons
+//  (WidgetLock). The "Export data" row under that writes every record to a
+//  JSON file and opens the share sheet with it. The "Backup folder" row under
+//  that picks a folder the app writes a backup to each day (BackupFolder), and
+//  the "Restore from backup" row under that previews an export file and
+//  restores it on confirmation (RestoreRow). The "Account" row under that
+//  opens AccountSheet, and is absent when the app has no account server. When
 //  notifications are turned off, a "Reminders are off" row under them opens
 //  the app's notification settings.
 //
@@ -133,6 +134,7 @@ struct HabitsView: View {
     @State private var isEditingWorkDays = false
     @State private var dayStartLabel = ""
     @State private var isEditingDayStart = false
+    @State private var isWidgetLockOn = true
     @State private var isReordering = false
     @State private var remindersOff = false
     @State private var lastExportLabel = ""
@@ -172,6 +174,7 @@ struct HabitsView: View {
                     workDaysRow
                         .padding(.top, 10)
                     dayStartRow
+                    widgetLockRow
                     exportRow
                     backupRow
                     RestoreRow(store: store, onRestore: load, reloadStore: reloadStore)
@@ -368,6 +371,25 @@ struct HabitsView: View {
         .accessibilityHint("Opens the day-start setting")
     }
 
+    /// Switches the lock on the widget's buttons. The setting is this phone's
+    /// own, so a change is not synced.
+    private var widgetLockRow: some View {
+        Toggle("Widget lock", isOn: Binding(
+            get: { isWidgetLockOn },
+            set: { isOn in
+                isWidgetLockOn = isOn
+                WidgetLock.setOn(isOn)
+                WidgetCenter.shared.reloadAllTimelines()
+            }
+        ))
+        .font(.system(size: 15, weight: .semibold))
+        .tint(AppColor.accent)
+        .padding(.horizontal, 14)
+        .frame(minHeight: 52)
+        .background(AppColor.card, in: RoundedRectangle(cornerRadius: 18))
+        .accessibilityHint("When on, the first tap on a widget button only unlocks the buttons for one minute")
+    }
+
     /// Shown when notifications are denied. Opens the app's notification
     /// settings, the only place they can be turned back on.
     private var remindersOffRow: some View {
@@ -427,6 +449,7 @@ struct HabitsView: View {
     private func load() {
         workDaysLabel = WorkDays.shortLabel(for: WorkDays.current(), calendar: store.calendar)
         dayStartLabel = DayClock.clockText(store.dayClock.dayStartMinutes)
+        isWidgetLockOn = WidgetLock.isOn()
         lastExportLabel = DataExport.lastExportLabel(DataExport.lastExportDate(), calendar: store.calendar)
         backupLabel = BackupFolder.rowText(calendar: store.calendar)
         do {

@@ -532,7 +532,7 @@
   - File: `Anchor/Anchor/HabitsView.swift`
   <!-- id: 0544b64e-6a6a-4629-a688-d7db0e759d2a -->
 
-- [ ] **[MEDIUM]** Add a lock to the widget's buttons, hold for review
+- [x] **[MEDIUM]** Add a lock to the widget's buttons, hold for review — Completed: 2026-12-31
   - Type: feature
   - Description: Hold for review: this changes the widget's code and adds stored settings, so leave the PR open whatever the tests say. A stray tap on the Home Screen widget checks a habit off, skips one or switches the day type, and only the medium widget can take it back. Lock the widget's buttons by default: while locked, the main button shows a padlock and the first tap on any button only unlocks them for one minute. The lock is a setting of each phone, with a switch on the Habits screen. It is not a security lock: anyone holding the unlocked phone can unlock the widget with one tap.
   - Behavior:
