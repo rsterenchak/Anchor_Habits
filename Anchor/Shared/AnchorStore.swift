@@ -453,6 +453,60 @@ final class AnchorStore {
         try context.save()
     }
 
+    /// Keeps every past day the type it has when the work days change from
+    /// `old` to `new`, so the change counts from the day `now` falls in.
+    /// Call it before the new work days are saved.
+    ///
+    /// Each day from the first day of any live habit up to yesterday that has
+    /// no live override, and whose type the change would turn, gets an
+    /// override with the type it had. A day that has an override keeps it.
+    ///
+    /// Everything is saved at once; if anything throws, the context is rolled
+    /// back and nothing is written. `beforeSave` runs after the overrides are
+    /// added and before the save; tests throw from it to check the rollback.
+    func keepPastDayTypes(
+        changingWorkDaysFrom old: Set<Int>,
+        to new: Set<Int>,
+        now: Date = .now,
+        beforeSave: () throws -> Void = {}
+    ) throws {
+        guard old != new, let first = try firstHabitMoment() else { return }
+        let live = try context.fetch(FetchDescriptor<DayOverride>(predicate: #Predicate { $0.deletedAt == nil }))
+        let overridden = Set(live.map(\.day))
+        func dayType(_ day: Date, _ workDays: Set<Int>) -> DayType {
+            DayTypeResolver.dayType(on: day, override: nil, workDays: workDays, clock: dayClock)
+        }
+
+        let today = dayClock.startOfDay(for: now)
+        var day = dayClock.startOfDay(for: first)
+        do {
+            while day < today {
+                let key = dayClock.dayKey(for: day)
+                let kept = dayType(day, old)
+                if kept != dayType(day, new), !overridden.contains(key) {
+                    context.insert(DayOverride(day: key, dayType: kept, ownerID: ownerID, now: now))
+                }
+                let next = dayClock.startOfDay(day, plus: 1)
+                guard next > day else { break }
+                day = next
+            }
+            try beforeSave()
+            try context.save()
+        } catch {
+            context.rollback()
+            throw error
+        }
+    }
+
+    /// The earliest moment in the history of any live habit: when it was
+    /// created or first checked off, as `HabitStats` starts a habit's
+    /// history. Nil when there is no live habit.
+    private func firstHabitMoment() throws -> Date? {
+        let created = try habits().map(\.createdAt)
+        let done = try liveCompletions().filter { $0.habit.map { $0.deletedAt == nil } ?? false }.map(\.completedAt)
+        return (created + done).min()
+    }
+
     // MARK: Pauses
 
     /// Every live pause, past ones included, earliest first.

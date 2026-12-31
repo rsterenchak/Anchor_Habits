@@ -275,6 +275,58 @@ struct HabitStatsTests {
         #expect(shared.bankedFreezes == 2)
     }
 
+    // MARK: Changed work days
+
+    /// Saturday added to Monday to Friday, and Friday taken out, each with
+    /// days that start at midnight and at 7:30 PM.
+    @Test(arguments: [0, 19 * 60 + 30], [Set([2, 3, 4, 5, 6, 7]), Set([2, 3, 4, 5])])
+    func changedWorkDaysLeaveTheNumbersOfPastDaysAlone(dayStart: Int, newWorkDays: Set<Int>) throws {
+        let store = AnchorStore(
+            container: try AnchorPersistence.makeContainer(inMemory: true),
+            ownerID: UUID(),
+            calendar: calendar,
+            dayStartMinutes: dayStart
+        )
+        // Half an hour into a day: 8 PM the evening before with a 7:30 PM start.
+        func moment(_ day: Int, month: Int = 12) throws -> Date {
+            let key = DayKey.string(for: date(day, month: month), calendar: calendar)
+            return try #require(store.dayClock.start(ofDay: key)).addingTimeInterval(30 * 60)
+        }
+        func check(_ habit: Habit, _ days: [Int], month: Int = 12) throws {
+            for day in days {
+                try store.recordCompletion(of: habit, slot: .primary, at: moment(day, month: month))
+            }
+        }
+
+        // Every weekday from Monday Nov 23 to Wednesday Dec 9. The seventh, on
+        // Dec 1, earns the freeze that covers Fiber's miss that day.
+        let vitamins = try store.createHabit(name: "Vitamins", skipOnFreeDays: true, now: moment(23, month: 11))
+        try check(vitamins, [23, 24, 25, 26, 27, 30], month: 11)
+        try check(vitamins, [1, 2, 3, 4, 7, 8, 9])
+        // Every day from Saturday Nov 28 but Dec 1; its seventh, on Dec 5,
+        // earns the freeze left over.
+        let fiber = try store.createHabit(name: "Fiber", now: moment(28, month: 11))
+        try check(fiber, [28, 29, 30], month: 11)
+        try check(fiber, Array(2...9))
+
+        let now = try moment(10)
+        func expectSameNumbers(workDays: Set<Int>) throws {
+            let stats = try store.habitStats(at: now, workDays: workDays)
+            #expect(stats.streak(for: vitamins) == 13)
+            #expect(stats.streak(for: fiber) == 11)
+            #expect(stats.bankedFreezes == 1)
+            #expect(stats.thirtyDayPercentage(for: vitamins) == 1)
+            #expect(stats.thirtyDayPercentage(for: fiber) == 11.0 / 12.0)
+        }
+        try expectSameNumbers(workDays: WorkDays.standard)
+        let marks = try store.habitStats(at: now, workDays: WorkDays.standard).lastFourWeeks(for: vitamins)
+
+        try store.keepPastDayTypes(changingWorkDaysFrom: WorkDays.standard, to: newWorkDays, now: now)
+
+        try expectSameNumbers(workDays: newWorkDays)
+        #expect(try store.habitStats(at: now, workDays: newWorkDays).lastFourWeeks(for: vitamins) == marks)
+    }
+
     // MARK: 30-day percentage
 
     @Test func thirtyDayPercentageIsDueDaysDoneOverDueDays() throws {
