@@ -583,3 +583,18 @@
   - File: `Anchor/Anchor/HabitEditorView.swift`, `Anchor/AnchorTests/HabitEditorViewTests.swift`
   - Unattended: yes
   <!-- id: ee854cca-0792-4e11-bb41-2e7528eae126 -->
+
+- [ ] **[MEDIUM]** Keep another phone's changes when an open editor is saved
+  - Type: bug
+  - Description: The habit editor reads its habit once and stays open while the app opens its store again. When another phone changes that habit in the meantime, the editor still shows the old values, and Save writes every field, so it puts the other phone's change back on both phones. For example: the editor is open here, the reminder moves from 8:00 to 9:00 on the other phone, and changing only the name here sets the reminder back to 8:00.
+  - Behavior:
+    1. When the app opens its store again while the editor is open, the habit is read again. Each thing not changed in the editor takes the new value, and each thing changed there keeps what was typed or picked.
+    2. "Changed" is judged against what the editor last read, so a later second read works the same way.
+    3. Things that belong together move together: the kind of schedule with its days or its count, and the second chance's switch, time and anchor.
+    4. When the habit is gone, the draft stays as it is, and Save says that the habit no longer exists, as now. A new habit's draft is never touched.
+  - Implementation notes: a pure function on `HabitDraft` that takes the last read draft and the new one. Keep `lastSuggestedSecondChance` with the second chance's group. If the file already keeps the draft it loaded, for closing an untouched editor when a reminder is tapped, use that same value and move it on with each read. Read the habit where `readAnchorsAgain()` runs now.
+  - Tests: in `HabitEditorViewTests.swift`: an untouched field takes the new value, a changed one keeps the draft's; the schedule and the second chance each move as one; two reads in a row; a draft in which nothing was touched equals the newly read one, so it counts as untouched. The existing tests pass unchanged. Do not render the app during the run.
+  - Out of scope: how phones sync, which phone wins when both change the same thing, any note about it on screen, and the stored habit's fields.
+  - File: `Anchor/Anchor/HabitEditorView.swift`, `Anchor/AnchorTests/HabitEditorViewTests.swift`
+  - Unattended: yes
+  <!-- id: 56a526f0-cd12-4d03-a67d-01e2cfe1650e -->
