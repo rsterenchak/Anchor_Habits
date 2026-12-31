@@ -596,7 +596,7 @@ private struct FreeSmallFace: View {
             }
             Spacer(minLength: 0)
             if let next = status.next {
-                FaceButton(intent: ToggleCheckOffIntent(habitID: next.id), spokenLabel: "Mark \(next.name) done") {
+                FaceButton(intent: CheckOffIntent(habitID: next.id), spokenLabel: "Mark \(next.name) done") {
                     HStack(spacing: 10) {
                         CheckCircle(isDone: false)
                         Text(next.name)
