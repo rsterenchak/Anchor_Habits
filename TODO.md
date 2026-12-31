@@ -641,7 +641,7 @@
   - Unattended: yes
   <!-- id: 3835edf5-b768-4958-a34a-ab45899f913d -->
 
-- [ ] **[HIGH]** Keep past days as they were when the work days change
+- [x] **[HIGH]** Keep past days as they were when the work days change — Completed: 2026-12-31
   - Type: bug
   - Description: Hold for review: this writes stored records, so leave the PR open whatever the tests say. The type of a past day is worked out from the present work days unless that day has an override. So adding Saturday in "Work days" turns every past Saturday into a routine day. A habit with "Skip on free days" was not due then, now counts as missed on all of them, and its streak, the freezes shared with every other habit, and the 30-day numbers change for days that are over.
   - Behavior:
