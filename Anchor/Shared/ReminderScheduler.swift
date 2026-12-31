@@ -479,8 +479,8 @@ nonisolated enum ReminderResponse: Equatable, Sendable {
     /// for `day`.
     case done(habitID: UUID, day: String, checkOff: Bool)
     /// Snooze: remind again at `at`, or schedule nothing when that is nil
-    /// because 30 minutes later falls on another day. `kind` is the kind of
-    /// the reminder snoozed.
+    /// because even 10 minutes later falls on another day. `kind` is the
+    /// kind of the reminder snoozed.
     case snooze(habitID: UUID, day: String, kind: PlannedReminder.Kind?, at: Date?)
     /// "Add a day" on a pause ending: extend the live pause by a day when its
     /// last day is still `lastDay`, the one the reminder was about.
@@ -497,6 +497,9 @@ nonisolated enum ReminderActions {
     static let doneIdentifier = "done"
     static let snoozeIdentifier = "snooze"
     static let snoozeMinutes = 30
+    /// How long a snooze lasts when `snoozeMinutes` would pass the end of the
+    /// reminder's day, as it does for a last call 30 minutes before it.
+    static let lateSnoozeMinutes = 10
     static let pauseEndingCategoryIdentifier = "pauseEnding"
     static let addDayIdentifier = "addDay"
 
@@ -571,11 +574,16 @@ nonisolated enum ReminderActions {
         }
     }
 
-    /// 30 minutes after `now`, or nil when that is not in the reminder's day.
+    /// 30 minutes after `now`, or 10 when 30 is not in the reminder's day, or
+    /// nil when neither is.
     static func snoozeTime(day: String, now: Date, clock: DayClock) -> Date? {
-        guard let date = clock.calendar.date(byAdding: .minute, value: snoozeMinutes, to: now),
-              clock.dayKey(for: date) == day else { return nil }
-        return date
+        for minutes in [snoozeMinutes, lateSnoozeMinutes] {
+            if let date = clock.calendar.date(byAdding: .minute, value: minutes, to: now),
+               clock.dayKey(for: date) == day {
+                return date
+            }
+        }
+        return nil
     }
 
     /// `snoozeTime(day:now:clock:)` with days starting at midnight.

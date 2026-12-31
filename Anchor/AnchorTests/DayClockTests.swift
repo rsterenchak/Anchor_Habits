@@ -433,7 +433,8 @@ struct DayClockTests {
             return
         }
         #expect(checkOff)
-        #expect(ReminderActions.snoozeTime(day: "2026-12-10", now: date(10, 19, 15), clock: night) == nil)
+        #expect(ReminderActions.snoozeTime(day: "2026-12-10", now: date(10, 19, 15), clock: night) == date(10, 19, 25))
+        #expect(ReminderActions.snoozeTime(day: "2026-12-10", now: date(10, 19, 21), clock: night) == nil)
         #expect(ReminderActions.snoozeTime(day: "2026-12-10", now: date(10, 18), clock: night) == date(10, 18, 30))
     }
 

@@ -625,7 +625,7 @@ struct ReminderSchedulerTests {
         }
     }
 
-    @Test func snoozeRemindsThirtyMinutesLaterOnTheSameDayOnly() {
+    @Test func snoozeRemindsThirtyOrElseTenMinutesLaterOnTheSameDayOnly() {
         let id = UUID()
         let info = ["habitID": id.uuidString, "day": "2026-12-10", "kind": "secondChance"]
         let snooze = ReminderActions.response(
@@ -634,11 +634,12 @@ struct ReminderSchedulerTests {
         #expect(snooze == .snooze(habitID: id, day: "2026-12-10", kind: .secondChance, at: date(10, 19, 40)))
 
         #expect(ReminderActions.snoozeTime(day: "2026-12-10", now: date(10, 23, 29), calendar: calendar) == date(10, 23, 59))
-        #expect(ReminderActions.snoozeTime(day: "2026-12-10", now: date(10, 23, 30), calendar: calendar) == nil)
+        #expect(ReminderActions.snoozeTime(day: "2026-12-10", now: date(10, 23, 30), calendar: calendar) == date(10, 23, 40))
         let late = ReminderActions.response(
             actionIdentifier: ReminderActions.snoozeIdentifier, userInfo: info, now: date(10, 23, 45), calendar: calendar
         )
-        #expect(late == .snooze(habitID: id, day: "2026-12-10", kind: .secondChance, at: nil))
+        #expect(late == .snooze(habitID: id, day: "2026-12-10", kind: .secondChance, at: date(10, 23, 55)))
+        #expect(ReminderActions.snoozeTime(day: "2026-12-10", now: date(10, 23, 51), calendar: calendar) == nil)
         // An old reminder snoozed the next morning schedules nothing either.
         #expect(ReminderActions.snoozeTime(day: "2026-12-09", now: date(10, 8), calendar: calendar) == nil)
     }
