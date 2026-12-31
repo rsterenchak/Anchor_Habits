@@ -640,3 +640,19 @@
   - File: `Anchor/Anchor/RestoreRow.swift`
   - Unattended: yes
   <!-- id: 3835edf5-b768-4958-a34a-ab45899f913d -->
+
+- [ ] **[HIGH]** Keep past days as they were when the work days change
+  - Type: bug
+  - Description: Hold for review: this writes stored records, so leave the PR open whatever the tests say. The type of a past day is worked out from the present work days unless that day has an override. So adding Saturday in "Work days" turns every past Saturday into a routine day. A habit with "Skip on free days" was not due then, now counts as missed on all of them, and its streak, the freezes shared with every other habit, and the 30-day numbers change for days that are over.
+  - Behavior:
+    1. Saving new work days counts from today on. Every day before today keeps the type it had.
+    2. For each day from the first day of any live habit up to yesterday that has no live override, and whose type the change would turn, one `DayOverride` with the old type is written.
+    3. A day that has an override keeps it. Saving without a change writes nothing.
+    4. Changing the work days twice in one day, or back again, leaves every past day as it was before the first change.
+    5. If the overrides can't be written, the work days are not saved either, and the sheet stays open with the reason.
+  - Implementation notes: one new function in `AnchorStore.swift` that takes the old and the new work days, writes all overrides in one save, and works in `DayKey` days of the store's `dayClock`. A habit's first day is the earlier of its `createdAt` day and its first check-off, as in `HabitStats.startDay(of:)`. `WorkDaysSheet.swift` calls it before `WorkDays.save`. Overrides already sync and are already in the export, so no field, table or column is added. Work days that arrive with a download or a restore bring their own overrides and don't call it.
+  - Tests: in `AnchorStoreTests.swift` and `HabitStatsTests.swift`, with days that start at midnight and at 7:30 PM: a habit that skips free days keeps its streak, its freezes and its 30-day percentage after Saturday is added and after Friday is taken out; another habit's streak that a shared freeze held stays; today takes the new type; an existing override is kept; two changes in one day and a change back leave the past alone; nothing is written without a change. The existing tests pass unchanged. Do not render the app during the run.
+  - Out of scope: repairing days that an earlier change already turned, since nothing stored says what they were; a habit's own schedule, which has its own entry; changing "Day starts at"; and the look of the sheet beyond the line with the reason.
+  - File: `Anchor/Shared/AnchorStore.swift`, `Anchor/Anchor/WorkDaysSheet.swift`, `Anchor/AnchorTests/AnchorStoreTests.swift`, `Anchor/AnchorTests/HabitStatsTests.swift`
+  - Unattended: yes
+  <!-- id: 8200816e-05c8-4f3a-bef2-8fd425f1ead8 -->
