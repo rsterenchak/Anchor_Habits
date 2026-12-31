@@ -627,7 +627,7 @@
   - Unattended: yes
   <!-- id: 1f88d869-557a-4d40-a1fc-bdd77f4cf6e4 -->
 
-- [ ] **[LOW]** Show "Restore complete" after restoring onto an empty phone
+- [x] **[LOW]** Show "Restore complete" after restoring onto an empty phone — Completed: 2026-12-31
   - Type: bug
   - Description: Hold for review: `RestoreRow.swift` is a file whose changes wait for a person, so leave the PR open whatever the tests say. Restoring a backup onto a phone with nothing in it also takes the file's work days and day start. `restore(_:)` in `RestoreRow.swift` then calls `reloadStore()`, which rebuilds the Habits tab and throws away the row that holds the alert, so "Restore complete" never shows. The counts, any note about records that could not be added, and the line about work days and day start are lost.
   - Behavior:
