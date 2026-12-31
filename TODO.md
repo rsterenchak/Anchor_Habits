@@ -612,3 +612,17 @@
   - File: `Anchor/Shared/ReminderScheduler.swift`, `Anchor/Shared/ReminderPlan.swift`, `Anchor/AnchorTests/ReminderSchedulerTests.swift`, `Anchor/AnchorTests/DayClockTests.swift`
   - Unattended: yes
   <!-- id: 5cc11055-f55d-454b-90d7-2a1aebdef85e -->
+
+- [ ] **[MEDIUM]** Turn Habits to the new day while it is open, and clear reminders it answers
+  - Type: bug
+  - Description: Hold for review: `HabitsView.swift` also writes the data export, so leave the PR open whatever the tests say. Today and Stats read again when the day turns and clear a habit's delivered reminders when it is checked off, but Habits does neither. Left open past the day's start, for example 7:30 PM, it still shows the old day's circles, and a tap on an empty one checks the habit off for the new day while the old day stays missed. And a habit checked off on Habits keeps its reminder in Notification Center.
+  - Behavior:
+    1. While Habits is on screen it reads again a second after each day starts, so its circles are the new day's.
+    2. Checking a habit off there removes the reminders already delivered for that habit and that day, as on Today and Stats. Taking a check-off back removes nothing.
+    3. Everything else on Habits stays as it is.
+  - Implementation notes: do it the way `StatsView.swift` does with `loadEachDay()` and `clearDelivered(habitID:day:)`, using the day of the check-off that was written.
+  - Tests: no test reaches this screen, so say in the pull request what to try: set "Day starts at" two minutes ahead and wait on Habits, and check a habit off there with its reminder in Notification Center. The existing tests pass unchanged. Do not render the app during the run.
+  - Out of scope: `StatsView.swift`, `TodayView.swift`, the export and restore rows, and how reminders are planned.
+  - File: `Anchor/Anchor/HabitsView.swift`
+  - Unattended: yes
+  <!-- id: 1f88d869-557a-4d40-a1fc-bdd77f4cf6e4 -->
