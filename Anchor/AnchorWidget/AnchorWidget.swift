@@ -11,6 +11,8 @@
 //  one off.
 //  The medium size adds the undo chip and the Routine | Free day switch. When nothing
 //  is due and a pause covers today, both sizes show the paused face instead.
+//  While the buttons are locked (`WidgetLock`), every button of these faces
+//  only unlocks them.
 //
 //  The three Lock Screen sizes (accessory families) are drawn from `LockFace`.
 //
@@ -25,6 +27,8 @@ struct StatusEntry: TimelineEntry {
     let status: TodayStatus?
     /// Turns `date` into the app's day, with the stored day-start time.
     var clock: DayClock = .current()
+    /// Whether the Home Screen faces' buttons only unlock.
+    var isLocked = false
 }
 
 struct Provider: TimelineProvider {
@@ -50,6 +54,13 @@ struct Provider: TimelineProvider {
             )
             var entries = [entry]
             if let nextDay = reload.nextDayEntryDate { entries.append(Self.entry(at: nextDay)) }
+            if let relock = WidgetLock.relockDate(at: entry.date) {
+                // The entry on screen by then, which is the coming day's when
+                // the unlocked minute runs past the day's end.
+                let shown = entries.last { $0.date <= relock } ?? entry
+                entries.append(StatusEntry(date: relock, status: shown.status, clock: shown.clock, isLocked: true))
+                entries.sort { $0.date < $1.date }
+            }
             completion(Timeline(entries: entries, policy: .after(reload.date)))
         }
     }
@@ -86,7 +97,7 @@ struct Provider: TimelineProvider {
         let clock = DayClock.current()
         let status = try? AnchorStore(container: AnchorPersistence.makeContainer(), dayStartMinutes: clock.dayStartMinutes)
             .todayStatus(at: date)
-        return StatusEntry(date: date, status: status, clock: clock)
+        return StatusEntry(date: date, status: status, clock: clock, isLocked: WidgetLock.isLocked(at: date))
     }
 }
 
@@ -99,6 +110,44 @@ private enum Palette {
     static let secondary = Color(red: 0xa3 / 255, green: 0xab / 255, blue: 0xb3 / 255)
     static let line = Color(red: 0x4a / 255, green: 0x52 / 255, blue: 0x5b / 255)
     static let accent = Color(red: 0x4a / 255, green: 0xde / 255, blue: 0x80 / 255)
+}
+
+private struct IsLockedKey: EnvironmentKey {
+    static let defaultValue = false
+}
+
+private extension EnvironmentValues {
+    /// Whether the face's buttons are locked, from the entry on screen.
+    var isLocked: Bool {
+        get { self[IsLockedKey.self] }
+        set { self[IsLockedKey.self] = newValue }
+    }
+}
+
+/// A button of a Home Screen face. On a locked face it only unlocks, so give
+/// every button of those faces this type and no plain `Button`.
+private struct FaceButton<Intent: AppIntent, Content: View>: View {
+    let intent: Intent
+    /// What VoiceOver reads when unlocked. Nil reads the button's own text.
+    var spokenLabel: String?
+    @ViewBuilder let content: Content
+
+    @Environment(\.isLocked) private var isLocked
+
+    var body: some View {
+        if isLocked {
+            Button(intent: UnlockWidgetIntent()) { content }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Unlock widget buttons")
+        } else if let spokenLabel {
+            Button(intent: intent) { content }
+                .buttonStyle(.plain)
+                .accessibilityLabel(spokenLabel)
+        } else {
+            Button(intent: intent) { content }
+                .buttonStyle(.plain)
+        }
+    }
 }
 
 /// The small uppercase label at the top of each face.
@@ -118,15 +167,24 @@ private struct Eyebrow: View {
     }
 }
 
-/// A checklist circle, filled green with a tick when done.
+/// A checklist circle, filled green with a tick when done. On a locked face
+/// an open one is a padlock in the same space.
 private struct CheckCircle: View {
     let isDone: Bool
 
+    @Environment(\.isLocked) private var isLocked
+
     var body: some View {
         ZStack {
-            Circle()
-                .strokeBorder(isDone ? Palette.accent : Palette.secondary, lineWidth: 2)
-                .background(Circle().fill(isDone ? Palette.accent : .clear))
+            if isLocked && !isDone {
+                Image(systemName: "lock.fill")
+                    .font(.system(size: 12))
+                    .foregroundStyle(Palette.secondary)
+            } else {
+                Circle()
+                    .strokeBorder(isDone ? Palette.accent : Palette.secondary, lineWidth: 2)
+                    .background(Circle().fill(isDone ? Palette.accent : .clear))
+            }
             if isDone {
                 Image(systemName: "checkmark")
                     .font(.system(size: 10, weight: .heavy))
@@ -142,6 +200,8 @@ private struct CheckCircle: View {
 /// segment switches today to it.
 private struct DaySwitch: View {
     let today: DayType
+
+    @Environment(\.isLocked) private var isLocked
 
     static let width: CGFloat = 140
     static let height: CGFloat = 36
@@ -168,14 +228,17 @@ private struct DaySwitch: View {
         if dayType == today {
             Text(Self.title(dayType))
                 .font(.system(size: 12, weight: .bold))
-                .foregroundStyle(Palette.text)
+                .foregroundStyle(isLocked ? Palette.secondary : Palette.text)
                 .lineLimit(1)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .background(RoundedRectangle(cornerRadius: 7).fill(Palette.line))
                 .accessibilityElement(children: .ignore)
                 .accessibilityLabel(dayType == .routine ? "Routine day, selected" : "Free day, selected")
         } else {
-            Button(intent: SetDayTypeIntent(dayType)) {
+            FaceButton(
+                intent: SetDayTypeIntent(dayType),
+                spokenLabel: dayType == .routine ? "Switch to routine day" : "Switch to free day"
+            ) {
                 Text(Self.title(dayType))
                     .font(.system(size: 12, weight: .semibold))
                     .foregroundStyle(Palette.secondary)
@@ -183,8 +246,6 @@ private struct DaySwitch: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
-            .accessibilityLabel(dayType == .routine ? "Switch to routine day" : "Switch to free day")
         }
     }
 }
@@ -196,17 +257,18 @@ private struct UndoChip: View {
     /// Whether the chip fills the width offered, as a grid cell does.
     var fillsWidth = false
 
+    @Environment(\.isLocked) private var isLocked
+
     var body: some View {
-        Button(intent: UndoCheckOffIntent()) {
+        FaceButton(intent: UndoCheckOffIntent()) {
             Label(label, systemImage: "arrow.uturn.backward")
                 .font(.system(size: 12, weight: .semibold))
-                .foregroundStyle(Palette.text)
+                .foregroundStyle(isLocked ? Palette.secondary : Palette.text)
                 .lineLimit(1)
                 .padding(.horizontal, 12)
                 .frame(maxWidth: fillsWidth ? .infinity : nil, maxHeight: 36, alignment: .leading)
                 .background(RoundedRectangle(cornerRadius: 10).fill(Palette.chip))
         }
-        .buttonStyle(.plain)
     }
 }
 
@@ -223,17 +285,17 @@ private struct SkipButton<Outline: Shape>: View {
     let habit: TodayHabit
     let outline: Outline
 
+    @Environment(\.isLocked) private var isLocked
+
     var body: some View {
-        Button(intent: SkipHabitIntent(habitID: habit.id)) {
+        FaceButton(intent: SkipHabitIntent(habitID: habit.id), spokenLabel: "Skip \(habit.name) today") {
             Image(systemName: "forward.end.fill")
                 .font(.system(size: 16, weight: .bold))
-                .foregroundStyle(Palette.text)
+                .foregroundStyle(isLocked ? Palette.secondary : Palette.text)
                 .frame(width: 44, height: 44)
                 .background(outline.fill(Palette.chip))
                 .contentShape(outline)
         }
-        .buttonStyle(.plain)
-        .accessibilityLabel("Skip \(habit.name) today")
     }
 }
 
@@ -257,6 +319,8 @@ private struct ProgressBarView: View {
 private struct RoutineMediumFace: View {
     let status: TodayStatus
 
+    @Environment(\.isLocked) private var isLocked
+
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 12) {
@@ -278,15 +342,13 @@ private struct RoutineMediumFace: View {
                     Spacer(minLength: 0)
                     HStack(spacing: 8) {
                         SkipButton(habit: next, outline: Circle())
-                        Button(intent: CheckOffIntent(habitID: next.id)) {
-                            Image(systemName: "checkmark")
+                        FaceButton(intent: CheckOffIntent(habitID: next.id), spokenLabel: "Mark \(next.name) done") {
+                            Image(systemName: isLocked ? "lock.fill" : "checkmark")
                                 .font(.system(size: 26, weight: .heavy))
-                                .foregroundStyle(Palette.card)
+                                .foregroundStyle(isLocked ? Palette.text : Palette.card)
                                 .frame(width: 60, height: 60)
-                                .background(Circle().fill(Palette.accent))
+                                .background(Circle().fill(isLocked ? Palette.chip : Palette.accent))
                         }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel("Mark \(next.name) done")
                     }
                 } else {
                     VStack(alignment: .leading, spacing: 4) {
@@ -331,6 +393,8 @@ private struct RoutineMediumFace: View {
 private struct RoutineSmallFace: View {
     let status: TodayStatus
 
+    @Environment(\.isLocked) private var isLocked
+
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             if let next = status.next {
@@ -349,16 +413,16 @@ private struct RoutineSmallFace: View {
                 Spacer(minLength: 4)
                 HStack(spacing: 8) {
                     SkipButton(habit: next, outline: RoundedRectangle(cornerRadius: 12))
-                    Button(intent: CheckOffIntent(habitID: next.id)) {
-                        Text("Done")
+                    FaceButton(intent: CheckOffIntent(habitID: next.id), spokenLabel: "Mark \(next.name) done") {
+                        doneLabel
                             .font(.system(size: 15, weight: .bold))
-                            .foregroundStyle(Palette.card)
+                            .foregroundStyle(isLocked ? Palette.text : Palette.card)
                             .frame(maxWidth: .infinity)
                             .frame(height: 44)
-                            .background(RoundedRectangle(cornerRadius: 12).fill(Palette.accent))
+                            .background(
+                                RoundedRectangle(cornerRadius: 12).fill(isLocked ? Palette.chip : Palette.accent)
+                            )
                     }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel("Mark \(next.name) done")
                 }
             } else {
                 Eyebrow(text: "Routine day")
@@ -377,6 +441,23 @@ private struct RoutineSmallFace: View {
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    @ViewBuilder
+    private var doneLabel: some View {
+        if isLocked {
+            HStack(spacing: 5) {
+                Image(systemName: "lock.fill")
+                    .font(.system(size: 12, weight: .bold))
+                // Shrinks on the narrowest widgets, where it only just fits.
+                Text("Unlock")
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.7)
+            }
+            .padding(.horizontal, 6)
+        } else {
+            Text("Done")
+        }
     }
 }
 
@@ -454,7 +535,7 @@ private struct FreeDayRow: View {
     let habit: TodayHabit
 
     var body: some View {
-        Button(intent: CheckOffIntent(habitID: habit.id)) {
+        FaceButton(intent: CheckOffIntent(habitID: habit.id), spokenLabel: "Mark \(habit.name) done") {
             HStack(spacing: 8) {
                 CheckCircle(isDone: false)
                 // The first layout whose full name fits wins: full size with
@@ -471,8 +552,6 @@ private struct FreeDayRow: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(RoundedRectangle(cornerRadius: 10).fill(Palette.chip))
         }
-        .buttonStyle(.plain)
-        .accessibilityLabel("Mark \(habit.name) done")
     }
 
     private static let nameSize: CGFloat = 13
@@ -517,7 +596,7 @@ private struct FreeSmallFace: View {
             }
             Spacer(minLength: 0)
             if let next = status.next {
-                Button(intent: ToggleCheckOffIntent(habitID: next.id)) {
+                FaceButton(intent: ToggleCheckOffIntent(habitID: next.id), spokenLabel: "Mark \(next.name) done") {
                     HStack(spacing: 10) {
                         CheckCircle(isDone: false)
                         Text(next.name)
@@ -532,8 +611,6 @@ private struct FreeSmallFace: View {
                     .frame(height: 44)
                     .background(RoundedRectangle(cornerRadius: 12).fill(Palette.chip))
                 }
-                .buttonStyle(.plain)
-                .accessibilityLabel("Mark \(next.name) done")
             } else {
                 Text(status.habits.isEmpty ? "Nothing due today" : "All done")
                     .font(.system(size: 14, weight: .semibold))
@@ -555,6 +632,8 @@ private struct PausedFace: View {
     /// Today's `DayKey`.
     let today: String
     let isSmall: Bool
+
+    @Environment(\.isLocked) private var isLocked
 
     var body: some View {
         let details = VStack(alignment: .leading, spacing: 4) {
@@ -583,16 +662,15 @@ private struct PausedFace: View {
                     .frame(maxHeight: .infinity)
                 HStack(spacing: 8) {
                     Spacer(minLength: 0)
-                    Button(intent: EndPauseIntent()) {
+                    FaceButton(intent: EndPauseIntent()) {
                         Text("End pause now")
                             .font(.system(size: 12, weight: .semibold))
-                            .foregroundStyle(Palette.text)
+                            .foregroundStyle(isLocked ? Palette.secondary : Palette.text)
                             .lineLimit(1)
                             .padding(.horizontal, 12)
                             .frame(maxHeight: 36)
                             .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(Palette.line, lineWidth: 1))
                     }
-                    .buttonStyle(.plain)
                 }
                 .frame(height: 36)
             }
@@ -649,7 +727,8 @@ private struct LockWideFace: View {
         case .next(let habitID, let name, let detail):
             HStack(spacing: 8) {
                 text(title: name, detail: detail)
-                Button(intent: CheckOffIntent(habitID: habitID)) {
+                // Never locked: iOS holds it until the phone is unlocked.
+                Button(intent: CheckOffIntent(habitID: habitID, skipsLock: true)) {
                     LockDisc(mark: .check)
                         .contentShape(Circle())
                 }
@@ -751,6 +830,7 @@ struct AnchorWidgetEntryView: View {
             } else {
                 homeScreenFace
                     .padding(14)
+                    .environment(\.isLocked, entry.isLocked)
             }
         }
         // Swap to the new entry without animating. With the default
@@ -912,6 +992,9 @@ private extension TodayStatus {
     StatusEntry(date: .now, status: TodayStatus(dayType: .routine, habits: [], undoName: nil))
     StatusEntry(date: .now, status: .samplePaused)
     StatusEntry(date: .now, status: nil)
+    StatusEntry(date: .now, status: .sampleRoutine, isLocked: true)
+    StatusEntry(date: .now, status: .sampleFree, isLocked: true)
+    StatusEntry(date: .now, status: .samplePaused, isLocked: true)
 }
 
 #Preview("Small", as: .systemSmall) {
@@ -922,6 +1005,8 @@ private extension TodayStatus {
     StatusEntry(date: .now, status: .sampleNothingLeft)
     StatusEntry(date: .now, status: .sampleFree)
     StatusEntry(date: .now, status: .samplePaused)
+    StatusEntry(date: .now, status: .sampleRoutine, isLocked: true)
+    StatusEntry(date: .now, status: .sampleFree, isLocked: true)
 }
 
 #Preview("Lock Screen wide", as: .accessoryRectangular) {

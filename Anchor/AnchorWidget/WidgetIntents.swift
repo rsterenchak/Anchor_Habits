@@ -12,6 +12,11 @@
 //  Before anything else, each intent has the reloads leave the account unread
 //  for a moment, so the one that shows the tap does not wait on the network.
 //
+//  Then each intent that writes asks the lock (`WidgetLock`). While the
+//  buttons are locked the tap only unlocks them: nothing is written, no
+//  reminder is touched and nothing is sent. The Lock Screen's check does not
+//  ask, because iOS already holds it until the phone is unlocked.
+//
 //  After its write, each intent brings the pending reminders in line with what
 //  it wrote, through the same store, before it returns. It never asks for
 //  notification permission, so the widget never shows the prompt, and the
@@ -56,6 +61,31 @@ extension WidgetDownload {
     )
 }
 
+extension WidgetLock {
+    /// Whether a tap now may do what its button says. When it may not, the
+    /// tap has unlocked the buttons, and every face is redrawn to show it.
+    static func letsTapThrough() -> Bool {
+        if passes(at: .now) { return true }
+        WidgetCenter.shared.reloadAllTimelines()
+        return false
+    }
+}
+
+/// Every button of a locked face: unlocks the buttons for one minute and
+/// writes no habit.
+struct UnlockWidgetIntent: AppIntent {
+    static var title: LocalizedStringResource { "Unlock Widget Buttons" }
+    static var isDiscoverable: Bool { false }
+
+    @MainActor
+    func perform() async throws -> some IntentResult {
+        WidgetDownload.shared.holdOffForTap()
+        WidgetLock.unlock(at: .now)
+        WidgetCenter.shared.reloadAllTimelines()
+        return .result()
+    }
+}
+
 /// The Done button: checks off one habit for today.
 struct CheckOffIntent: AppIntent {
     static var title: LocalizedStringResource { "Mark Habit Done" }
@@ -65,15 +95,21 @@ struct CheckOffIntent: AppIntent {
     @Parameter(title: "Habit ID")
     var habitID: String
 
+    /// True on the Lock Screen's wide face, whose button is never locked.
+    @Parameter(title: "Skips Widget Lock", default: false)
+    var skipsLock: Bool
+
     init() {}
 
-    init(habitID: UUID) {
+    init(habitID: UUID, skipsLock: Bool = false) {
         self.habitID = habitID.uuidString
+        self.skipsLock = skipsLock
     }
 
     @MainActor
     func perform() async throws -> some IntentResult {
         WidgetDownload.shared.holdOffForTap()
+        guard skipsLock || WidgetLock.letsTapThrough() else { return .result() }
         guard let id = UUID(uuidString: habitID) else { return .result() }
         let store = AnchorStore(container: try AnchorPersistence.makeContainer())
         let now = Date.now
@@ -106,6 +142,7 @@ struct SkipHabitIntent: AppIntent {
     @MainActor
     func perform() async throws -> some IntentResult {
         WidgetDownload.shared.holdOffForTap()
+        guard WidgetLock.letsTapThrough() else { return .result() }
         guard let id = UUID(uuidString: habitID) else { return .result() }
         let store = AnchorStore(container: try AnchorPersistence.makeContainer())
         let now = Date.now
@@ -129,6 +166,7 @@ struct UndoCheckOffIntent: AppIntent {
     @MainActor
     func perform() async throws -> some IntentResult {
         WidgetDownload.shared.holdOffForTap()
+        guard WidgetLock.letsTapThrough() else { return .result() }
         let store = AnchorStore(container: try AnchorPersistence.makeContainer())
         let now = Date.now
         try store.undoLatestAct(at: now)
@@ -157,6 +195,7 @@ struct ToggleCheckOffIntent: AppIntent {
     @MainActor
     func perform() async throws -> some IntentResult {
         WidgetDownload.shared.holdOffForTap()
+        guard WidgetLock.letsTapThrough() else { return .result() }
         guard let id = UUID(uuidString: habitID) else { return .result() }
         let store = AnchorStore(container: try AnchorPersistence.makeContainer())
         let now = Date.now
@@ -193,6 +232,7 @@ struct SetDayTypeIntent: AppIntent {
     @MainActor
     func perform() async throws -> some IntentResult {
         WidgetDownload.shared.holdOffForTap()
+        guard WidgetLock.letsTapThrough() else { return .result() }
         guard let dayType = DayType(rawValue: dayType) else { return .result() }
         let store = AnchorStore(container: try AnchorPersistence.makeContainer())
         let now = Date.now
@@ -213,6 +253,7 @@ struct EndPauseIntent: AppIntent {
     @MainActor
     func perform() async throws -> some IntentResult {
         WidgetDownload.shared.holdOffForTap()
+        guard WidgetLock.letsTapThrough() else { return .result() }
         let store = AnchorStore(container: try AnchorPersistence.makeContainer())
         let now = Date.now
         try store.endPause(now: now)

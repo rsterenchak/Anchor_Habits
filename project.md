@@ -27,7 +27,7 @@ This brief covers the first phase only: the iOS app, its widget and its notifica
 
 ## Surfaces
 
-- **Home-screen widget**, medium and small, with a routine-day face ("next up") and a free-day face (checklist). The routine-day face has a skip button beside the check that moves on to the next habit for the rest of the day. As in `docs/mockups/widget.html`.
+- **Home-screen widget**, medium and small, with a routine-day face ("next up") and a free-day face (checklist). The routine-day face has a skip button beside the check that moves on to the next habit for the rest of the day. Its buttons are locked by default: the main button shows a padlock and the first tap on any button only unlocks them for one minute. A "Widget lock" switch on the Habits screen turns the lock off. As in `docs/mockups/widget.html`.
 - **Notifications.** A reminder can be marked done or snoozed from the notification itself. No mockup; uses the system notification layout.
 - **Stats screen.** The tab the app opens on: today's check-off strip, this week's daily scores, 30-day percentage and streak per habit. As in `docs/mockups/stats-screen.html`. The mockup does not yet draw the day-of-week pattern, the slot hit rate or the daily score history.
 - **Today screen.** Every habit due today in one list, in the routine order, each row with its anchor. As in `docs/mockups/today-screen.html`.
@@ -60,6 +60,7 @@ This brief covers the first phase only: the iOS app, its widget and its notifica
 - Every habit is done or not done. There are no quantities.
 - The widget's undo history covers today only and resets when the day starts: midnight, or the time set in "Day starts at".
 - A skip on the widget is not a check-off: the habit still counts as missed, so its streak breaks or a banked freeze covers it. It lasts for the day it was made on, stops that habit's reminders for that day, and the widget's undo takes it back. A skipped habit can still be checked off, and a check-off always wins over the skip. A free day ignores skips. A skip stays on the phone it was made on.
+- The widget's lock guards against stray taps and is not a security lock: anyone holding the unlocked phone can unlock the widget with one tap. While locked, a tap on any button of the Home Screen widget writes nothing and unlocks the buttons for one minute, which taps inside it do not make longer. The minute is held by the tap and not by a redraw: iOS may redraw the widget late, and a tap on a face that still looks unlocked after its minute only unlocks again. The Lock Screen's check button is not locked, because iOS already holds it until the phone is unlocked. The lock is a setting of each phone, not sent to the account and not in the export file.
 - The small widget has no undo or day-type switch; it follows the day type set by the medium widget or the app.
 - Every pause has a last day; there is no open-ended pause. A paused day neither adds to a streak nor breaks it, is left out of the 30-day percentage, and neither earns nor spends a freeze. A pause can start today or yesterday, never earlier. The reason for a pause is shown in the app only, never in a notification.
 - Skip on free days is off by default. When on, a free day neither counts against that habit's streak nor shows the habit.
