@@ -626,3 +626,17 @@
   - File: `Anchor/Anchor/HabitsView.swift`
   - Unattended: yes
   <!-- id: 1f88d869-557a-4d40-a1fc-bdd77f4cf6e4 -->
+
+- [ ] **[LOW]** Show "Restore complete" after restoring onto an empty phone
+  - Type: bug
+  - Description: Hold for review: `RestoreRow.swift` is a file whose changes wait for a person, so leave the PR open whatever the tests say. Restoring a backup onto a phone with nothing in it also takes the file's work days and day start. `restore(_:)` in `RestoreRow.swift` then calls `reloadStore()`, which rebuilds the Habits tab and throws away the row that holds the alert, so "Restore complete" never shows. The counts, any note about records that could not be added, and the line about work days and day start are lost.
+  - Behavior:
+    1. After every restore "Restore complete" shows with its message.
+    2. When the settings were taken, the store is opened again when that message is closed, and the app then uses the restored day start and work days.
+    3. A restore that takes no settings works as now.
+  - Implementation notes: let the completed alert carry whether the settings were taken, and call `reloadStore()` from its OK button. Leaving the app with the message up opens the store again on return anyway.
+  - Tests: the message's text is already tested; no test reaches the row, so say in the pull request what to try: on a fresh install, restore a backup file that has other work days, and read the message. The existing tests pass unchanged. Do not render the app during the run.
+  - Out of scope: what a restore adds, the wording of the message, and the backup folder.
+  - File: `Anchor/Anchor/RestoreRow.swift`
+  - Unattended: yes
+  <!-- id: 3835edf5-b768-4958-a34a-ab45899f913d -->
