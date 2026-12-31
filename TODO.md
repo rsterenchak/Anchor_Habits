@@ -568,3 +568,18 @@
   - File: `Anchor/AnchorWidget/AnchorWidget.swift`
   - Unattended: yes
   <!-- id: ab910acd-e625-4b78-8794-9f6397ae1952 -->
+
+- [ ] **[MEDIUM]** Go to Today when a reminder is tapped over an editor with nothing changed
+  - Type: bug
+  - Description: The habit editor now stays open when the app is left, so a tapped reminder switches to Today underneath it and the editor is what shows, for every reminder until Cancel is tapped. When nothing has been changed in the editor there is nothing to keep, and the reminder should show Today as it did before.
+  - Behavior:
+    1. When a reminder is tapped while the editor is open and nothing in it differs from what it showed when it opened, the editor closes and Today shows.
+    2. With any change in it, typed or picked, the editor stays open with that change, as now.
+    3. While "New anchor" or the "Delete this habit?" question is up, the editor stays.
+    4. This holds for a new habit too: untouched, it closes.
+  - Implementation notes: in `HabitEditorView.swift`, keep the draft that `load()` ended with in a second state value, and listen for `ReminderActions.openToday`, which `ContentView` already uses to switch the tab. `HabitDraft` is `Equatable`. Put the rule in a small pure function so it can be tested. `ContentView.swift` needs no change.
+  - Tests: in `HabitEditorViewTests.swift`: the rule for an untouched draft of a saved habit, an untouched new one, a changed name, a picked time put back to what it was, and each of the two questions up. The existing tests pass unchanged. Do not render the app during the run.
+  - Out of scope: what Today shows after a save from an editor that a reminder was tapped over, the pause, reorder, work days and account sheets, and how reminders are planned or sent.
+  - File: `Anchor/Anchor/HabitEditorView.swift`, `Anchor/AnchorTests/HabitEditorViewTests.swift`
+  - Unattended: yes
+  <!-- id: ee854cca-0792-4e11-bb41-2e7528eae126 -->
