@@ -569,7 +569,7 @@
   - Unattended: yes
   <!-- id: ab910acd-e625-4b78-8794-9f6397ae1952 -->
 
-- [ ] **[MEDIUM]** Go to Today when a reminder is tapped over an editor with nothing changed
+- [x] **[MEDIUM]** Go to Today when a reminder is tapped over an editor with nothing changed — Completed: 2026-12-31
   - Type: bug
   - Description: The habit editor now stays open when the app is left, so a tapped reminder switches to Today underneath it and the editor is what shows, for every reminder until Cancel is tapped. When nothing has been changed in the editor there is nothing to keep, and the reminder should show Today as it did before.
   - Behavior:

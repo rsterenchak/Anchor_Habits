@@ -109,6 +109,67 @@ struct HabitEditorViewTests {
         #expect(try draft.chosenAnchors(in: store).primary == nil)
     }
 
+    // MARK: A reminder tapped over the editor
+
+    let savedHabit = Habit(
+        name: "Vitamins",
+        why: "So I sleep better",
+        schedule: .weekdays([2, 4]),
+        reminderMinutes: 8 * 60,
+        secondChanceMinutes: 22 * 60,
+        ownerID: UUID()
+    )
+
+    func closesForReminder(
+        _ draft: HabitDraft,
+        openedWith openedDraft: HabitDraft,
+        isAddingAnchor: Bool = false,
+        isConfirmingDelete: Bool = false
+    ) -> Bool {
+        HabitEditorView.closesForReminder(
+            draft: draft,
+            openedWith: openedDraft,
+            isAddingAnchor: isAddingAnchor,
+            isConfirmingDelete: isConfirmingDelete
+        )
+    }
+
+    @Test func aReminderClosesAnUntouchedEditor() {
+        let saved = HabitDraft(habit: savedHabit)
+        #expect(closesForReminder(saved, openedWith: saved))
+        #expect(closesForReminder(HabitDraft(), openedWith: HabitDraft()))
+    }
+
+    @Test func aReminderLeavesAnEditorWithAChangeOpen() {
+        for opened in [HabitDraft(habit: savedHabit), HabitDraft()] {
+            var typed = opened
+            typed.name += "x"
+            #expect(!closesForReminder(typed, openedWith: opened))
+
+            var picked = opened
+            picked.reminderMinutes = 9 * 60
+            #expect(!closesForReminder(picked, openedWith: opened))
+        }
+    }
+
+    @Test func aReminderClosesAnEditorWhoseTimeWasPutBack() {
+        let opened = HabitDraft(habit: savedHabit)
+        var draft = opened
+        draft.reminderMinutes = 9 * 60
+        draft.secondChanceMinutes = 21 * 60
+        #expect(!closesForReminder(draft, openedWith: opened))
+        draft.reminderMinutes = 8 * 60
+        draft.secondChanceMinutes = 22 * 60
+        #expect(closesForReminder(draft, openedWith: opened))
+    }
+
+    @Test func aReminderLeavesAnEditorWithAQuestionUpOpen() {
+        let saved = HabitDraft(habit: savedHabit)
+        #expect(!closesForReminder(saved, openedWith: saved, isAddingAnchor: true))
+        #expect(!closesForReminder(saved, openedWith: saved, isConfirmingDelete: true))
+        #expect(!closesForReminder(HabitDraft(), openedWith: HabitDraft(), isAddingAnchor: true))
+    }
+
     // MARK: Times within the day
 
     let midnight = DayClock(dayStartMinutes: 0)

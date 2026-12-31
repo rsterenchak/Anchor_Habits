@@ -181,6 +181,8 @@ struct HabitEditorView: View {
 
     @Environment(\.dismiss) private var dismiss
     @State private var draft = HabitDraft()
+    /// The draft as `load()` left it, to tell whether anything was changed.
+    @State private var openedDraft = HabitDraft()
     @State private var anchors: [AnchorChoice] = []
     @State private var hasLoaded = false
     @State private var isAddingAnchor = false
@@ -197,6 +199,18 @@ struct HabitEditorView: View {
             5: ("T", "Thursday"), 6: ("F", "Friday"), 7: ("S", "Saturday"),
         ]
         return WorkDays.weekOrder(calendar: calendar).map { ($0, chips[$0]!.letter, chips[$0]!.name) }
+    }
+
+    /// Whether a tapped reminder closes the editor, so that Today shows. It
+    /// does while `draft` is still what the editor opened with and neither
+    /// question is up. Otherwise the editor stays, and nothing entered is lost.
+    static func closesForReminder(
+        draft: HabitDraft,
+        openedWith openedDraft: HabitDraft,
+        isAddingAnchor: Bool,
+        isConfirmingDelete: Bool
+    ) -> Bool {
+        draft == openedDraft && !isAddingAnchor && !isConfirmingDelete
     }
 
     private var isNew: Bool { habitID == nil }
@@ -233,6 +247,17 @@ struct HabitEditorView: View {
         .tint(EditorColor.accent)
         .onAppear(perform: load)
         .onChange(of: ObjectIdentifier(store)) { readAnchorsAgain() }
+        // A tapped reminder switches to Today behind the editor.
+        .onReceive(NotificationCenter.default.publisher(for: ReminderActions.openToday)) { _ in
+            if Self.closesForReminder(
+                draft: draft,
+                openedWith: openedDraft,
+                isAddingAnchor: isAddingAnchor,
+                isConfirmingDelete: isConfirmingDelete
+            ) {
+                dismiss()
+            }
+        }
         .alert("New anchor", isPresented: $isAddingAnchor) {
             TextField("Before shower", text: $newAnchorName)
             Button("Cancel", role: .cancel) { newAnchorName = "" }
@@ -569,7 +594,9 @@ struct HabitEditorView: View {
         do {
             try readAnchors()
             if let habitID, let habit = try store.habits().first(where: { $0.id == habitID }) {
-                draft = HabitDraft(habit: habit)
+                let saved = HabitDraft(habit: habit)
+                draft = saved
+                openedDraft = saved
             }
         } catch {
             errorMessage = error.localizedDescription
