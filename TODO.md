@@ -613,7 +613,7 @@
   - Unattended: yes
   <!-- id: 5cc11055-f55d-454b-90d7-2a1aebdef85e -->
 
-- [ ] **[MEDIUM]** Turn Habits to the new day while it is open, and clear reminders it answers
+- [x] **[MEDIUM]** Turn Habits to the new day while it is open, and clear reminders it answers — Completed: 2026-12-31
   - Type: bug
   - Description: Hold for review: `HabitsView.swift` also writes the data export, so leave the PR open whatever the tests say. Today and Stats read again when the day turns and clear a habit's delivered reminders when it is checked off, but Habits does neither. Left open past the day's start, for example 7:30 PM, it still shows the old day's circles, and a tap on an empty one checks the habit off for the new day while the old day stays missed. And a habit checked off on Habits keeps its reminder in Notification Center.
   - Behavior:
