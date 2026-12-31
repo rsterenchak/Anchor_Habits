@@ -327,6 +327,250 @@ struct HabitStatsTests {
         #expect(try store.habitStats(at: now, workDays: newWorkDays).lastFourWeeks(for: vitamins) == marks)
     }
 
+    // MARK: Changed schedules
+
+    /// Saves `habit` with another schedule or "Skip on free days", as the
+    /// habit editor does.
+    func change(
+        _ store: AnchorStore,
+        _ habit: Habit,
+        to schedule: HabitSchedule? = nil,
+        skipOnFreeDays: Bool? = nil,
+        at now: Date
+    ) throws {
+        try store.updateHabit(
+            habit, name: habit.name, why: habit.why, schedule: schedule ?? habit.schedule,
+            skipOnFreeDays: skipOnFreeDays ?? habit.skipOnFreeDays, anchor: habit.anchor,
+            reminderMinutes: habit.reminderMinutes, secondChanceAnchor: habit.secondChanceAnchor,
+            secondChanceMinutes: habit.secondChanceMinutes, windowEndMinutes: habit.windowEndMinutes,
+            reminderLevel: habit.reminderLevel, now: now
+        )
+    }
+
+    /// Everything the stats say about one habit.
+    struct Numbers: Equatable {
+        let streak: Int
+        let percentage: Double?
+        let marks: [DayMark]
+        let pattern: [Double?]
+        let split: SlotSplit?
+
+        init(_ habit: Habit, _ stats: HabitStats) {
+            streak = stats.streak(for: habit)
+            percentage = stats.thirtyDayPercentage(for: habit)
+            marks = stats.lastFourWeeks(for: habit)
+            pattern = stats.weekdayPattern(for: habit)
+            split = stats.onTimeOrRescued(for: habit)
+        }
+    }
+
+    /// The scores of the 35 days before `stats.date`'s and of their weeks.
+    func pastScores(_ stats: HabitStats) -> [Double?] {
+        let days = (1...35).map { calendar.date(byAdding: .day, value: -$0, to: stats.date)! }
+        return days.map { stats.dailyScore(on: $0).fraction } + days.map { stats.weekPercentage(inWeekOf: $0) }
+    }
+
+    @Test func changingCertainDaysToEveryDayLeavesEveryPastNumberAlone() throws {
+        let store = try makeStore()
+        // Every Monday, Wednesday and Friday from Nov 11 to Dec 9.
+        let workout = try store.createHabit(
+            name: "Workout", schedule: .weekdays([2, 4, 6]), reminderMinutes: 8 * 60, secondChanceMinutes: 20 * 60,
+            now: date(10, month: 11)
+        )
+        // Every day from Nov 10, but missed on Dec 9, which a freeze covers.
+        let fiber = try store.createHabit(name: "Fiber", now: date(10, month: 11))
+        let done = try checkOff(store, workout, [11, 13, 16, 18, 20, 23, 25, 27, 30], month: 11)
+            + checkOff(store, workout, [2, 4, 7, 9])
+            + checkOff(store, fiber, 10...30, month: 11) + checkOff(store, fiber, 1...8)
+
+        let before = try stats(store, done, at: date(10))
+        let numbers = [workout, fiber].map { Numbers($0, before) }
+        let scores = pastScores(before)
+        #expect(before.streak(for: workout) == 13)
+        #expect(before.streak(for: fiber) == 29)
+        #expect(before.bankedFreezes == 2)
+        #expect(before.thirtyDayPercentage(for: workout) == 1)
+        #expect(before.onTimeOrRescued(for: workout) == SlotSplit(onTime: 13, rescued: 0, missed: 0))
+
+        try change(store, workout, to: .daily, at: date(10))
+
+        let after = try stats(store, done, at: date(10))
+        #expect(after.streak(for: workout) == 13)
+        #expect(after.streak(for: fiber) == 29)
+        #expect(after.bankedFreezes == 2)
+        #expect([workout, fiber].map { Numbers($0, after) } == numbers)
+        #expect(pastScores(after) == scores)
+
+        // The new schedule counts from today, a Thursday: both were missed.
+        let tomorrow = try stats(store, done, at: date(11))
+        #expect(tomorrow.dailyScore(on: date(10)) == DailyScore(done: 0, due: 2))
+        #expect(tomorrow.dailyScore(on: date(8)) == DailyScore(done: 1, due: 1))
+        #expect(tomorrow.bankedFreezes == 0)
+        #expect(tomorrow.thirtyDayPercentage(for: workout) == 12.0 / 13.0)
+    }
+
+    @Test(arguments: [true, false])
+    func switchingSkipOnFreeDaysLeavesEveryPastNumberAlone(skippedBefore: Bool) throws {
+        let store = try makeStore()
+        // From Monday Nov 23: every weekday when it skips the free weekends,
+        // otherwise every day but Saturday Dec 5, which a freeze covers.
+        let vitamins = try store.createHabit(name: "Vitamins", skipOnFreeDays: skippedBefore, now: date(23, month: 11))
+        let done = skippedBefore
+            ? try checkOff(store, vitamins, [23, 24, 25, 26, 27, 30], month: 11)
+                + checkOff(store, vitamins, [1, 2, 3, 4, 7, 8, 9])
+            : try checkOff(store, vitamins, 23...30, month: 11) + checkOff(store, vitamins, [1, 2, 3, 4, 6, 7, 8, 9])
+
+        let before = try stats(store, done, at: date(10), dayType: weekendsFree)
+        #expect(before.streak(for: vitamins) == (skippedBefore ? 13 : 16))
+        #expect(before.bankedFreezes == 1)
+        #expect(before.thirtyDayPercentage(for: vitamins) == (skippedBefore ? 1 : 16.0 / 17.0))
+        let numbers = Numbers(vitamins, before)
+        let scores = pastScores(before)
+
+        try change(store, vitamins, skipOnFreeDays: !skippedBefore, at: date(10))
+
+        let after = try stats(store, done, at: date(10), dayType: weekendsFree)
+        #expect(Numbers(vitamins, after) == numbers)
+        #expect(after.bankedFreezes == 1)
+        #expect(pastScores(after) == scores)
+
+        // The Saturday before the change and the one after it.
+        let later = try stats(store, done, at: date(13), dayType: weekendsFree)
+        #expect(later.dailyScore(on: date(5)).due == (skippedBefore ? 0 : 1))
+        #expect(later.dailyScore(on: date(12)).due == (skippedBefore ? 1 : 0))
+    }
+
+    @Test func daysUnderTimesAWeekNeitherAddToADayStreakNorBreakIt() throws {
+        let store = try makeStore()
+        // Reading, every day from Nov 23 to Dec 2, banks a freeze on Nov 29.
+        // It covers Fiber's miss on Nov 30.
+        let reading = try store.createHabit(name: "Reading", now: date(23, month: 11))
+        let fiber = try store.createHabit(name: "Fiber", now: date(25, month: 11))
+        var done = try checkOff(store, reading, 23...30, month: 11) + checkOff(store, reading, 1...2)
+            + checkOff(store, fiber, 25...29, month: 11) + checkOff(store, fiber, 1...2)
+        let before = try stats(store, done, at: date(3))
+        #expect(before.streak(for: reading) == 10)
+        #expect(before.streak(for: fiber) == 7)
+        #expect(before.bankedFreezes == 1)
+
+        // Its days so far keep the freeze they earned, and Fiber its streak.
+        try change(store, reading, to: .timesPerWeek(3), at: date(3))
+        let weekly = try stats(store, done, at: date(3))
+        #expect(weekly.streak(for: reading) == 2)
+        #expect(weekly.streak(for: fiber) == 7)
+        #expect(weekly.bankedFreezes == 1)
+        #expect(Numbers(fiber, weekly) == Numbers(fiber, before))
+        #expect(weekly.lastFourWeeks(for: reading) == before.lastFourWeeks(for: reading))
+
+        // A week without Reading spends no freeze.
+        done += try checkOff(store, fiber, 3...9)
+        let weekLater = try stats(store, done, at: date(10))
+        #expect(weekLater.streak(for: fiber) == 14)
+        #expect(weekLater.bankedFreezes == 2)
+
+        // Every day again: the ten days are still there, the week is left out.
+        try change(store, reading, to: .daily, at: date(10))
+        let daily = try stats(store, done, at: date(10))
+        #expect(daily.streak(for: reading) == 10)
+        #expect(daily.thirtyDayPercentage(for: reading) == 1)
+        #expect(daily.streak(for: fiber) == 14)
+        #expect(daily.bankedFreezes == 2)
+        #expect(daily.lastFourWeeks(for: reading) == weekLater.lastFourWeeks(for: reading))
+
+        done += try checkOff(store, reading, [10])
+        #expect(try stats(store, done, at: date(10)).streak(for: reading) == 11)
+        // The first ten days, Dec 10 and a missed Dec 11.
+        #expect(try stats(store, done, at: date(12)).thirtyDayPercentage(for: reading) == 11.0 / 12.0)
+    }
+
+    @Test(arguments: [HabitSchedule.daily, .weekdays([2, 4, 6])])
+    func aDayStreakStartsWhenATimesPerWeekHabitChanges(schedule: HabitSchedule) throws {
+        let store = try makeStore()
+        // Nine days in a row, which would earn a freeze under a daily schedule.
+        let walk = try store.createHabit(name: "Walk", schedule: .timesPerWeek(2), now: date(22, month: 11))
+        var done = try checkOff(store, walk, 22...30, month: 11)
+        let before = try stats(store, done, at: date(10))
+        #expect(before.streak(for: walk) == 2)
+
+        try change(store, walk, to: schedule, at: date(10))
+
+        let after = try stats(store, done, at: date(10))
+        #expect(after.streak(for: walk) == 0)
+        #expect(after.bankedFreezes == 0)
+        #expect(after.thirtyDayPercentage(for: walk) == nil)
+        #expect(after.lastFourWeeks(for: walk) == before.lastFourWeeks(for: walk))
+        #expect(after.weekdayPattern(for: walk) == before.weekdayPattern(for: walk))
+        #expect(pastScores(after) == pastScores(before))
+
+        // Friday Dec 11 is done. Thursday was due only every day.
+        done += try checkOff(store, walk, [11])
+        let next = try stats(store, done, at: date(11))
+        #expect(next.streak(for: walk) == 1)
+        #expect(next.thirtyDayPercentage(for: walk) == (schedule == .daily ? 0.5 : 1))
+    }
+
+    @Test func aChangedWeeklyTargetCountsFromTheWeekOfTheChange() throws {
+        let store = try makeStore()
+        // Twice in each of the weeks of Nov 15, 22 and 29.
+        let workout = try store.createHabit(name: "Workout", schedule: .timesPerWeek(2), now: date(15, month: 11))
+        var done = try checkOff(store, workout, [16, 18, 23, 25, 30], month: 11) + checkOff(store, workout, [2])
+        let before = try stats(store, done, at: date(8))
+        #expect(before.streak(for: workout) == 3)
+
+        try change(store, workout, to: .timesPerWeek(4), at: date(8))
+
+        let after = try stats(store, done, at: date(8))
+        #expect(Numbers(workout, after) == Numbers(workout, before))
+        #expect(pastScores(after) == pastScores(before))
+
+        // Three times in the week of the change is one short of the new target.
+        done += try checkOff(store, workout, 8...10)
+        let short = try stats(store, done, at: date(14))
+        #expect(short.streak(for: workout) == 0)
+        // 23 days at 2 a week and 6 at 4 a week make 10.
+        #expect(short.thirtyDayPercentage(for: workout) == 0.9)
+
+        done += try checkOff(store, workout, [11])
+        #expect(try stats(store, done, at: date(14)).streak(for: workout) == 4)
+    }
+
+    @Test(arguments: [(3, 2, 1.0), (4, 0, 0.75)])
+    func daysUnderAnotherKindFollowThePresentWeeklyTarget(target: Int, streak: Int, percentage: Double) throws {
+        let store = try makeStore()
+        // Three times in each of the weeks of Nov 22 and 29.
+        let workout = try store.createHabit(name: "Workout", schedule: .weekdays([2, 4, 6]), now: date(22, month: 11))
+        let done = try checkOff(store, workout, [23, 25, 27, 30], month: 11) + checkOff(store, workout, [2, 4])
+
+        try change(store, workout, to: .timesPerWeek(target), at: date(6))
+
+        let stats = try stats(store, done, at: date(6))
+        #expect(stats.streak(for: workout) == streak)
+        #expect(stats.thirtyDayPercentage(for: workout) == percentage)
+    }
+
+    @Test func eachDayFollowsTheScheduleItWasLivedUnder() throws {
+        let store = try makeStore()
+        // Monday, Wednesday and Friday; every day from Nov 30; Tuesday and
+        // Thursday from Dec 7. Every due day was done.
+        let run = try store.createHabit(name: "Run", schedule: .weekdays([2, 4, 6]), now: date(16, month: 11))
+        try change(store, run, to: .daily, at: date(30, month: 11, hour: 8))
+        try change(store, run, to: .weekdays([3, 5]), at: date(7, hour: 8))
+        let done = try checkOff(store, run, [16, 18, 20, 23, 25, 27, 30], month: 11)
+            + checkOff(store, run, [1, 2, 3, 4, 5, 6, 8])
+
+        let stats = try stats(store, done, at: date(10))
+        #expect(stats.streak(for: run) == 14)
+        #expect(stats.bankedFreezes == 2)
+        #expect(stats.thirtyDayPercentage(for: run) == 1)
+        #expect(!stats.lastFourWeeks(for: run).contains(.missed))
+        #expect(stats.dailyScore(on: date(24, month: 11)).due == 0)
+        #expect(stats.dailyScore(on: date(1)).due == 1)
+        #expect(stats.dailyScore(on: date(6)).due == 1)
+        #expect(stats.dailyScore(on: date(7)).due == 0)
+        #expect(stats.dailyScore(on: date(9)).due == 0)
+        #expect(stats.dailyScore(on: date(10)).due == 1)
+    }
+
     // MARK: 30-day percentage
 
     @Test func thirtyDayPercentageIsDueDaysDoneOverDueDays() throws {

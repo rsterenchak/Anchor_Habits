@@ -131,21 +131,41 @@ struct DataRestoreTests {
         #expect(try file(of: target) == first)
     }
 
+    @Test func pastRulesRestoreAsTheyAreInTheFile() throws {
+        let source = try filledStore()
+        let stretch = try #require(try source.habits().first)
+        try source.updateHabit(
+            stretch, name: "Stretch", why: nil, schedule: .daily, skipOnFreeDays: false, anchor: nil,
+            reminderMinutes: nil, secondChanceAnchor: nil, secondChanceMinutes: nil, windowEndMinutes: nil,
+            reminderLevel: .gentle, now: date(4)
+        )
+        var original = try file(of: source)
+        // One this build cannot read, on the deleted habit.
+        original.habits[1].pastRules = "of a later build"
+
+        let target = try makeStore()
+        try target.restore(original, settings: try makeDefaults())
+        #expect(try target.allRecords(Habit.self).map(\.pastRules) == [stretch.pastRules, "of a later build"])
+        let restored = try #require(try target.habits().first)
+        #expect(restored.schedule == .daily)
+        #expect(restored.rule(on: "2026-12-03") == HabitRule(schedule: .weekdays([2, 4, 6]), skipOnFreeDays: true))
+    }
+
     @Test func aFileWithoutDayStartOrRoutineOrderRestores() throws {
         let source = try filledStore()
         let text = String(decoding: try source.exportData(at: date(5), workDays: [2]), as: UTF8.self)
             .split(separator: "\n")
-            .filter { !$0.contains("\"routineOrder\"") && !$0.contains("\"dayStartMinutes\"") }
+            .filter { line in !["routineOrder", "dayStartMinutes", "pastRules"].contains { line.contains("\"\($0)\"") } }
             .joined(separator: "\n")
         let old = try DataExport.decoded(from: Data(text.utf8))
         #expect(old.dayStartMinutes == nil)
-        #expect(old.habits.allSatisfy { $0.routineOrder == nil })
+        #expect(old.habits.allSatisfy { $0.routineOrder == nil && $0.pastRules == nil })
 
         let target = try makeStore()
         let defaults = try makeDefaults()
         let summary = try target.restore(old, settings: defaults)
         #expect(summary.habits.added == 2)
-        #expect(try target.allRecords(Habit.self).allSatisfy { $0.routineOrder == 0 })
+        #expect(try target.allRecords(Habit.self).allSatisfy { $0.routineOrder == 0 && $0.pastRules == "" })
         #expect(defaults.object(forKey: "dayStartMinutes") == nil)
         #expect(WorkDays.current(defaults: defaults) == [2])
     }

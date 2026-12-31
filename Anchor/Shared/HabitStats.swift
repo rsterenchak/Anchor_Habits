@@ -52,8 +52,12 @@ nonisolated enum DayMark: Equatable, Sendable {
 /// was created and the day of its first completion; days before that are
 /// neither due nor missed.
 ///
-/// Freezes come from one pool shared by every every-day and certain-days
-/// habit in `habits`, so pass all of them, not only today's. The pool is
+/// Each day is judged by the rule the habit had on it, from `Habit.rule(on:)`,
+/// so a changed schedule or "Skip on free days" leaves the days before the
+/// change as they were.
+///
+/// Freezes come from one pool shared by all of `habits`, on the days each was
+/// every-day or certain-days, so pass all of them, not only today's. The pool is
 /// worked out by replaying each day from the first habit's start:
 ///
 /// - A habit whose streak reaches a multiple of 7 adds a freeze, up to
@@ -64,7 +68,8 @@ nonisolated enum DayMark: Equatable, Sendable {
 ///   missed that day draw on the pool in `DaySchedule.dueHabits` order, after
 ///   that day's check-offs have added theirs. With the pool empty the streak
 ///   breaks.
-/// - Times-per-week habits neither earn nor use freezes.
+/// - A habit neither earns nor uses freezes on days it was times-per-week.
+///   Those days neither add to its day streak nor break it.
 ///
 /// A frozen day still counts as missed in the 30-day percentage.
 ///
@@ -172,21 +177,23 @@ nonisolated struct HabitStats {
     /// A times-per-week habit counts weeks instead: consecutive weeks that met
     /// the target, where the current week counts only once it is met and does
     /// not break the streak before then. A week with a paused day that misses
-    /// its target neither counts toward the streak nor breaks it.
+    /// its target neither counts toward the streak nor breaks it. A week's
+    /// target is the one that held on its last day, so a changed target counts
+    /// from the week of the change on.
     func streak(for habit: Habit) -> Int {
         if case .timesPerWeek(let target) = habit.schedule {
-            return weekStreak(for: habit, target: target)
+            return weekStreak(for: habit, presentTarget: target)
         }
         return replay.streaks[habit.id] ?? 0
     }
 
-    private func weekStreak(for habit: Habit, target: Int) -> Int {
+    private func weekStreak(for habit: Habit, presentTarget: Int) -> Int {
         let start = startDay(of: habit)
         var week = clock.weekDays(of: date)
         var streak = 0
         var isCurrentWeek = true
         while let lastDay = week.last, lastDay >= start {
-            if daysDone(habit, in: week) >= target {
+            if daysDone(habit, in: week) >= target(of: habit, on: lastDay, present: presentTarget) {
                 streak += 1
             } else if hasPausedDay(habit, in: week) {
                 // Passed over, like a day the habit is not scheduled.
@@ -207,12 +214,13 @@ nonisolated struct HabitStats {
     ///
     /// Today counts only once it is done, so an open today does not pull the
     /// percentage down, for a times-per-week habit too. Days before the
-    /// habit's history starts are left out.
+    /// habit's history starts are left out, and so are days the habit was
+    /// times-per-week when it no longer is.
     ///
     /// A times-per-week habit has no fixed due days. Its percentage is the
-    /// days done in the span over the target spread across the span
-    /// (target × days / 7), capped at 1. Paused days not checked off are
-    /// left out of the span, as an open today is.
+    /// days done in the span over the target spread across the span (a
+    /// seventh of each day's own target), capped at 1. Paused days not
+    /// checked off are left out of the span, as an open today is.
     func thirtyDayPercentage(for habit: Habit) -> Double? {
         let today = clock.startOfDay(for: date)
         let start = startDay(of: habit)
@@ -222,7 +230,7 @@ nonisolated struct HabitStats {
 
         if case .timesPerWeek(let target) = habit.schedule {
             let days = days.filter { isDone(habit, on: $0) || ($0 != today && !isPaused(habit, on: $0)) }
-            let expected = Double(target) * Double(days.count) / 7
+            let expected = Double(days.map { self.target(of: habit, on: $0, present: target) }.reduce(0, +)) / 7
             guard expected > 0 else { return nil }
             let done = days.filter { isDone(habit, on: $0) }.count
             return min(1, Double(done) / expected)
@@ -230,7 +238,7 @@ nonisolated struct HabitStats {
 
         var due = 0
         var done = 0
-        for day in days where isDue(habit, on: day) {
+        for day in days where !rule(of: habit, on: day).isTimesPerWeek && isDue(habit, on: day) {
             if isDone(habit, on: day) {
                 due += 1
                 done += 1
@@ -404,7 +412,8 @@ nonisolated struct HabitStats {
     // MARK: Replay
 
     private struct FreezeReplay {
-        /// The day streak of each every-day and certain-days habit.
+        /// The day streak of each habit, over the days it was every-day or
+        /// certain-days.
         var streaks: [UUID: Int] = [:]
         var banked = 0
     }
@@ -413,21 +422,20 @@ nonisolated struct HabitStats {
     /// day streaks and earning and spending freezes as described on the type.
     private func replayFreezes() -> FreezeReplay {
         var result = FreezeReplay()
-        let tracked = habits.filter {
-            if case .timesPerWeek = $0.schedule { return false }
-            return true
-        }
-        let starts = Dictionary(tracked.map { ($0.id, startDay(of: $0)) }, uniquingKeysWith: min)
+        let starts = Dictionary(habits.map { ($0.id, startDay(of: $0)) }, uniquingKeysWith: min)
         let today = clock.startOfDay(for: date)
         guard var day = starts.values.min() else { return result }
 
         while day <= today {
-            let started = tracked.filter { starts[$0.id].map { $0 <= day } ?? false }
+            let key = clock.dayKey(for: day)
+            let tracked = habits.filter { habit in
+                (starts[habit.id].map { $0 <= day } ?? false) && !habit.rule(on: key).isTimesPerWeek
+            }
             let due = DaySchedule.dueHabits(
-                started,
+                tracked,
                 on: day,
                 dayType: dayType(day),
-                weekCompletions: completionsByDay[clock.dayKey(for: day)] ?? [],
+                weekCompletions: completionsByDay[key] ?? [],
                 pauses: pauses,
                 clock: clock
             )
@@ -459,7 +467,19 @@ nonisolated struct HabitStats {
 
     // MARK: Helpers
 
-    /// Whether a daily or certain-days habit is due on `day`.
+    /// The rule `habit` had on the day `day` falls in.
+    private func rule(of habit: Habit, on day: Date) -> HabitRule {
+        habit.rule(on: clock.dayKey(for: day))
+    }
+
+    /// The weekly target `habit` had on `day`, or `present` for a day it was
+    /// not times-per-week.
+    private func target(of habit: Habit, on day: Date, present: Int) -> Int {
+        if case .timesPerWeek(let target) = rule(of: habit, on: day).schedule { return target }
+        return present
+    }
+
+    /// Whether `habit` is due on `day`, on which it is daily or certain-days.
     private func isDue(_ habit: Habit, on day: Date) -> Bool {
         !DaySchedule.dueHabits(
             [habit],

@@ -436,6 +436,45 @@ struct SyncApplyTests {
         #expect(try two.export() == one.export())
     }
 
+    @Test func aChangedScheduleReachesTheOtherPhoneWithTheRuleBeforeIt() async throws {
+        try fill(one.store)
+        try await syncBoth()
+        #expect(try two.store.habits().map(\.pastRules) == ["", ""])
+        func change(_ phone: Phone, to schedule: HabitSchedule, at now: Date) throws {
+            let habit = try #require(try phone.store.habits().first)
+            try phone.store.updateHabit(
+                habit, name: habit.name, why: habit.why, schedule: schedule, skipOnFreeDays: false,
+                anchor: habit.anchor, reminderMinutes: nil, secondChanceAnchor: nil, secondChanceMinutes: nil,
+                windowEndMinutes: nil, reminderLevel: .gentle, now: now
+            )
+        }
+
+        try change(one, to: .daily, at: date(20))
+        try await syncBoth()
+        let first = try #require(try two.store.habits().first)
+        #expect(try first.pastRules == one.store.habits().first?.pastRules)
+        #expect(first.rule(on: "2026-12-19") == HabitRule(schedule: .weekdays([2, 4, 6]), skipOnFreeDays: true))
+        #expect(first.rule(on: "2026-12-20") == HabitRule(schedule: .daily, skipOnFreeDays: false))
+
+        // A change on the other phone is kept after it, and goes back.
+        try change(two, to: .timesPerWeek(3), at: date(22))
+        clock.advance(minutes: 5)
+        try await two.sync()
+        try await one.sync()
+        #expect(try two.export() == one.export())
+        let back = try #require(try one.store.habits().first)
+        #expect(["2026-12-19", "2026-12-21", "2026-12-22"].map { back.rule(on: $0).schedule }
+            == [.weekdays([2, 4, 6]), .daily, .timesPerWeek(3)])
+    }
+
+    @Test func pastRulesOfALaterBuildAreTakenAndSentAsTheyAre() async throws {
+        let habit = try one.store.createHabit(name: "Stretch", now: date(1))
+        habit.pastRules = "of a later build"
+        try one.store.context.save()
+        try await syncBoth()
+        #expect(try two.store.habits().map(\.pastRules) == ["of a later build"])
+    }
+
     @Test func theLaterEditOfAHabitWinsOnBothPhones() async throws {
         try fill(one.store)
         try await syncBoth()

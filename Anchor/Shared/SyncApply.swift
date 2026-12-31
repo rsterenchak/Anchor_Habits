@@ -97,6 +97,7 @@ extension AnchorStore {
             habit.windowEndMinutes = row.windowEndMinutes
             habit.reminderLevelRaw = row.reminderLevel
             habit.routineOrder = row.routineOrder
+            habit.pastRules = row.pastRules
         }
 
         _ = try write(rows.completions, plan.completions, now: now) { row in

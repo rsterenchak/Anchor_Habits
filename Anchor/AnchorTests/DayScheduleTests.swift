@@ -136,6 +136,23 @@ struct DayScheduleTests {
         #expect(due.map(\.name) == ["LeetCode"])
     }
 
+    @Test func aDayFollowsTheRuleTheHabitHadOnIt() throws {
+        let store = try makeStore()
+        let workout = try store.createHabit(name: "Workout", schedule: .weekdays([2]), skipOnFreeDays: true, now: date(1))
+        try store.updateHabit(
+            workout, name: "Workout", why: nil, schedule: .daily, skipOnFreeDays: false, anchor: nil,
+            reminderMinutes: nil, secondChanceAnchor: nil, secondChanceMinutes: nil, windowEndMinutes: nil,
+            reminderLevel: .gentle, now: date(9)
+        )
+
+        // Mondays and no free days until Dec 8, every day from Dec 9.
+        #expect(try due(store, on: date(7)) == ["Workout"])
+        #expect(try due(store, on: date(7), .free).isEmpty)
+        #expect(try due(store, on: date(8)).isEmpty)
+        #expect(try due(store, on: date(9), .free) == ["Workout"])
+        #expect(try due(store, on: date(10)) == ["Workout"])
+    }
+
     @Test func skipOnFreeDaysHidesTheHabitOnAFreeDayOnly() throws {
         let store = try makeStore()
         try store.createHabit(name: "Vitamins", skipOnFreeDays: true)

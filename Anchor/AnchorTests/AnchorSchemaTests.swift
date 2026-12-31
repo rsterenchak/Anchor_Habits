@@ -88,7 +88,7 @@ struct AnchorSchemaTests {
                 row($0.id, $0.ownerID, $0.createdAt, $0.updatedAt, $0.deletedAt)
                     + row($0.name, $0.why, $0.scheduleKindRaw, $0.weekdays, $0.timesPerWeek, $0.skipOnFreeDays)
                     + row($0.anchor?.id, $0.reminderMinutes, $0.secondChanceAnchor?.id, $0.secondChanceMinutes)
-                    + row($0.windowEndMinutes, $0.reminderLevelRaw, $0.routineOrder)
+                    + row($0.windowEndMinutes, $0.reminderLevelRaw, $0.routineOrder, $0.pastRules)
             },
             "anchors": try store.allRecords(HabitAnchor.self).map {
                 row($0.id, $0.ownerID, $0.createdAt, $0.updatedAt, $0.deletedAt, $0.name, $0.sortOrder)
@@ -229,8 +229,9 @@ struct AnchorSchemaTests {
     }
 
     /// Additions still need no new version: a store written before
-    /// `Habit.routineOrder` and `HabitPause` were added opens under version 1
-    /// with its records in place and the new property at its default. That
+    /// `Habit.routineOrder`, `Habit.pastRules` and `HabitPause` were added
+    /// opens under version 1 with its records in place and the new properties
+    /// at their defaults, and keeps what is then written to them. That
     /// holds for a store written with a version and a plan as well as for one
     /// written without.
     @Test(arguments: [false, true])
@@ -266,6 +267,13 @@ struct AnchorSchemaTests {
                 #expect(habit.name == "Stretch")
                 #expect(habit.weekdays == [2, 4])
                 #expect(habit.routineOrder == 0)
+                #expect(habit.pastRules == "")
+                #expect(habit.rule(on: "2026-12-02") == HabitRule(schedule: .weekdays([2, 4]), skipOnFreeDays: false))
+                try store.updateHabit(
+                    habit, name: habit.name, why: nil, schedule: .daily, skipOnFreeDays: false, anchor: habit.anchor,
+                    reminderMinutes: nil, secondChanceAnchor: nil, secondChanceMinutes: nil, windowEndMinutes: nil,
+                    reminderLevel: .gentle, now: date(4)
+                )
                 #expect(habit.anchor?.name == "Before shower")
                 #expect(habit.completions.map(\.day) == ["2026-12-02"])
                 #expect(try store.dayOverride(for: "2026-12-05")?.dayType == .free)
@@ -281,6 +289,9 @@ struct AnchorSchemaTests {
             }
             try await withStore({ try AnchorPersistence.makeContainer(storeURL: url) }) { store throws in
                 #expect(try store.habits().map(\.id) == [habitID])
+                let habit = try #require(try store.habits().first)
+                #expect(habit.schedule == .daily)
+                #expect(habit.rule(on: "2026-12-03").schedule == .weekdays([2, 4]))
                 #expect(try store.context.fetchCount(FetchDescriptor<HabitPause>()) == 1)
             }
         }
@@ -326,8 +337,9 @@ struct AnchorSchemaTests {
     }
 }
 
-/// The schema as it was before `HabitSkip` was added. The five models have not
-/// changed since, so these are the live types.
+/// The schema as it was before `HabitSkip` was added, with the live types of
+/// the five models. `Habit` has gained `pastRules` since; `BeforeAdditions`
+/// covers a store without it.
 nonisolated enum BeforeSkips: VersionedSchema {
     static var versionIdentifier: Schema.Version { Schema.Version(1, 0, 0) }
 

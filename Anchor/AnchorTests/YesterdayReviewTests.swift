@@ -87,6 +87,30 @@ struct YesterdayReviewTests {
         #expect(try rows(store, on: date(9), dayType: .free).map(\.id) == [walk.id, fiber.id])
     }
 
+    @Test func followsTheRulesHabitsHadYesterday() throws {
+        let store = try makeStore()
+        func habit(
+            _ name: String, _ old: HabitSchedule, skipped: Bool = false, to new: HabitSchedule, skips: Bool = false
+        ) throws -> Habit {
+            let habit = try store.createHabit(name: name, schedule: old, skipOnFreeDays: skipped, now: date(1))
+            try store.updateHabit(
+                habit, name: name, why: nil, schedule: new, skipOnFreeDays: skips, anchor: nil, reminderMinutes: nil,
+                secondChanceAnchor: nil, secondChanceMinutes: nil, windowEndMinutes: nil, reminderLevel: .gentle,
+                now: date(10, 8)
+            )
+            return habit
+        }
+        // Yesterday, Dec 9, is a Wednesday. All were changed this morning.
+        let daily = try habit("Was daily", .daily, to: .weekdays([2]))
+        let counted = try habit("Is weekly now", .daily, to: .timesPerWeek(3))
+        _ = try habit("Was Mondays", .weekdays([2]), to: .daily)
+        _ = try habit("Was weekly", .timesPerWeek(3), to: .daily)
+        let skips = try habit("Skips free days now", .daily, to: .daily, skips: true)
+        _ = try habit("Skipped free days", .daily, skipped: true, to: .daily)
+
+        #expect(try rows(store, on: date(9), dayType: .free).map(\.name) == [daily.name, counted.name, skips.name])
+    }
+
     @Test func aHabitCreatedYesterdayIsListed() throws {
         let store = try makeStore()
         let late = try store.createHabit(name: "Late", now: date(9, 23))

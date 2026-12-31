@@ -32,12 +32,17 @@ struct SyncRowsTests {
         )
     }
 
+    /// `Habit.pastRules` with one rule, and that text inside a JSON string.
+    let pastRules = #"[{"before":"2026-12-05","kind":"daily","skipOnFreeDays":false,"weekdays":[]}]"#
+    var escapedPastRules: String { pastRules.replacingOccurrences(of: "\"", with: "\\\"") }
+
     func fullHabitRecord() -> DataExport.HabitRecord {
         DataExport.HabitRecord(
             id: id(1), ownerID: localOwnerID, createdAt: hour(1), updatedAt: hour(2), deletedAt: hour(3),
             name: "Stretch", why: "Back pain", scheduleKindRaw: "weekdays", weekdays: [2, 4, 6], timesPerWeek: 3,
             skipOnFreeDays: true, anchorID: id(2), reminderMinutes: 420, secondChanceAnchorID: id(3),
-            secondChanceMinutes: 540, windowEndMinutes: 1260, reminderLevelRaw: "persistent", routineOrder: 7
+            secondChanceMinutes: 540, windowEndMinutes: 1260, reminderLevelRaw: "persistent", routineOrder: 7,
+            pastRules: pastRules
         )
     }
 
@@ -46,7 +51,8 @@ struct SyncRowsTests {
             id: id(1), ownerID: localOwnerID, createdAt: hour(1), updatedAt: hour(2), deletedAt: nil,
             name: "Read", why: nil, scheduleKindRaw: "daily", weekdays: [], timesPerWeek: nil,
             skipOnFreeDays: false, anchorID: nil, reminderMinutes: nil, secondChanceAnchorID: nil,
-            secondChanceMinutes: nil, windowEndMinutes: nil, reminderLevelRaw: "logOnly", routineOrder: nil
+            secondChanceMinutes: nil, windowEndMinutes: nil, reminderLevelRaw: "logOnly", routineOrder: nil,
+            pastRules: nil
         )
     }
 
@@ -162,7 +168,8 @@ struct SyncRowsTests {
             "second_chance_minutes": 540,
             "window_end_minutes": 1260,
             "reminder_level": "persistent",
-            "routine_order": 7
+            "routine_order": 7,
+            "past_rules": "\(escapedPastRules)"
         }]
         """))
     }
@@ -188,7 +195,8 @@ struct SyncRowsTests {
             "second_chance_minutes": null,
             "window_end_minutes": null,
             "reminder_level": "logOnly",
-            "routine_order": 0
+            "routine_order": 0,
+            "past_rules": ""
         }]
         """))
     }
@@ -421,13 +429,13 @@ struct SyncRowsTests {
             "times_per_week": 3, "skip_on_free_days": true, "anchor_id": "00000000-0000-0000-0000-000000000002",
             "reminder_minutes": 420, "second_chance_anchor_id": "00000000-0000-0000-0000-000000000003",
             "second_chance_minutes": 540, "window_end_minutes": 1260, "reminder_level": "persistent",
-            "routine_order": 7
+            "routine_order": 7, "past_rules": "\(escapedPastRules)"
             """)) == [SyncHabitRow(fullHabitRecord(), accountID: accountID)])
         #expect(try SyncDownload.decode(serverRow(deletedAt: "null", """
             "name": "Read", "why": null, "schedule_kind": "daily", "weekdays": [], "times_per_week": null,
             "skip_on_free_days": false, "anchor_id": null, "reminder_minutes": null,
             "second_chance_anchor_id": null, "second_chance_minutes": null, "window_end_minutes": null,
-            "reminder_level": "logOnly", "routine_order": 0
+            "reminder_level": "logOnly", "routine_order": 0, "past_rules": ""
             """)) == [SyncHabitRow(emptyHabitRecord(), accountID: accountID)])
     }
 
