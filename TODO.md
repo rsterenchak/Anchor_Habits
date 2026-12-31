@@ -674,7 +674,7 @@
   - Unattended: yes
   <!-- id: cb47d5d7-3ce1-4e19-b31b-2a5d2db2044e -->
 
-- [ ] **[HIGH]** Sync skipped habits between phones
+- [x] **[HIGH]** Sync skipped habits between phones — Completed: 2026-12-31
   - Type: bug
   - Description: Hold for review: this adds a table to the sync, so leave the PR open whatever the tests say. The widget's skip button stores a skip as a `HabitSkip` and writes it to the export file, but nothing sends it. So a skip made on one phone stays there: the other phone still shows the habit and still reminds about it. Send skips to the account and take them from it, by the rules every other record follows. The table `skips` is already in the Anchor Supabase project, with the keys of point 1 and `synced_at`, and with the same row security, trigger and rights as `completions`.
   - Behavior:
