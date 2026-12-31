@@ -52,6 +52,16 @@ nonisolated final class Habit: SyncedRecord {
     /// anchor order; see `inRoutineOrder(_:)`.
     var routineOrder: Int = 0
 
+    /// The rules this habit was lived under before its schedule or "Skip on
+    /// free days" changed, as the JSON of a list of `PastRule`, oldest first.
+    /// Empty when neither ever changed. Read it through `rule(on:)`.
+    var pastRules: String = ""
+
+    /// `pastRules` as it was last read, with the text it was read from, so
+    /// the stats do not parse it again for every day. Not stored.
+    @Transient
+    private var readPastRules: (text: String, rules: [PastRule]?)? = nil
+
     @Relationship(deleteRule: .cascade, inverse: \Completion.habit)
     var completions: [Completion] = []
 
@@ -91,13 +101,7 @@ nonisolated final class Habit: SyncedRecord {
     }
 
     var schedule: HabitSchedule {
-        get {
-            switch ScheduleKind(rawValue: scheduleKindRaw) ?? .daily {
-            case .daily: .daily
-            case .weekdays: .weekdays(Set(weekdays))
-            case .timesPerWeek: .timesPerWeek(timesPerWeek ?? 1)
-            }
-        }
+        get { HabitSchedule(kindRaw: scheduleKindRaw, weekdays: weekdays, timesPerWeek: timesPerWeek) }
         set {
             switch newValue {
             case .daily:
@@ -115,6 +119,53 @@ nonisolated final class Habit: SyncedRecord {
             }
         }
     }
+
+    // MARK: Rules
+
+    /// The rule this habit follows on the day with this `DayKey` string: of
+    /// the kept rules that hold for the day, the one that ended first,
+    /// otherwise the present schedule and "Skip on free days".
+    func rule(on day: String) -> HabitRule {
+        // `DayKey` strings sort in date order.
+        let kept = keptRules?.filter { $0.before > day }.min { $0.before < $1.before }
+        return kept?.rule ?? HabitRule(schedule: schedule, skipOnFreeDays: skipOnFreeDays)
+    }
+
+    /// Keeps the rule the days before `today`, a `DayKey` string, were lived
+    /// under, so a change to `new` counts from `today` on. Call it before the
+    /// new values are set.
+    ///
+    /// Several changes in one day keep only the rule from before the first,
+    /// and changing back the same day keeps nothing. A `pastRules` that
+    /// cannot be read is left as it is.
+    func keepRule(before today: String, changingTo new: HabitRule) throws {
+        guard new != HabitRule(schedule: schedule, skipOnFreeDays: skipOnFreeDays), var kept = keptRules else { return }
+        // Yesterday's rule. One that ends after today can only come from a
+        // clock or a day start that has moved back since.
+        var past = kept.filter { $0.before >= today }.min { $0.before < $1.before } ?? PastRule(
+            before: today,
+            kind: scheduleKindRaw,
+            weekdays: weekdays,
+            timesPerWeek: timesPerWeek,
+            skipOnFreeDays: skipOnFreeDays
+        )
+        past.before = today
+        kept.removeAll { $0.before >= today }
+        if past.rule != new { kept.append(past) }
+        pastRules = try PastRule.text(for: kept)
+    }
+
+    /// The rules in `pastRules`, or nil when it cannot be read.
+    private var keptRules: [PastRule]? {
+        let text = pastRules
+        if text.isEmpty { return [] }
+        if let read = readPastRules, read.text == text { return read.rules }
+        let rules = PastRule.list(from: text)
+        readPastRules = (text, rules)
+        return rules
+    }
+
+    // MARK: Values
 
     /// The longest reason a habit keeps.
     static let whyLimit = 120
@@ -145,5 +196,62 @@ nonisolated final class Habit: SyncedRecord {
     var reminderLevel: ReminderLevel {
         get { ReminderLevel(rawValue: reminderLevelRaw) ?? .gentle }
         set { reminderLevelRaw = newValue.rawValue }
+    }
+}
+
+/// What decides the days a habit is due on.
+nonisolated struct HabitRule: Equatable, Sendable {
+    let schedule: HabitSchedule
+    let skipOnFreeDays: Bool
+
+    /// Whether the habit has a weekly target instead of days it is owed on.
+    var isTimesPerWeek: Bool {
+        if case .timesPerWeek = schedule { return true }
+        return false
+    }
+}
+
+/// A rule a habit no longer follows, as `Habit.pastRules` keeps it. The
+/// property names are the keys of the stored JSON.
+nonisolated struct PastRule: Codable, Equatable, Sendable {
+    /// The `DayKey` of the day the next rule began. This one holds for the
+    /// days before it, back to the `before` of the rule kept ahead of it.
+    var before: String
+    /// The raw value of a `ScheduleKind`, as `Habit.scheduleKindRaw` had it.
+    var kind: String
+    var weekdays: [Int]
+    var timesPerWeek: Int?
+    var skipOnFreeDays: Bool
+
+    var rule: HabitRule {
+        HabitRule(
+            schedule: HabitSchedule(kindRaw: kind, weekdays: weekdays, timesPerWeek: timesPerWeek),
+            skipOnFreeDays: skipOnFreeDays
+        )
+    }
+
+    /// `rules` as `Habit.pastRules` stores them: empty for none.
+    static func text(for rules: [PastRule]) throws -> String {
+        guard !rules.isEmpty else { return "" }
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = .sortedKeys
+        return String(decoding: try encoder.encode(rules), as: UTF8.self)
+    }
+
+    /// The rules `text(for:)` wrote, or nil when `text` is not such a list.
+    static func list(from text: String) -> [PastRule]? {
+        try? JSONDecoder().decode([PastRule].self, from: Data(text.utf8))
+    }
+}
+
+private nonisolated extension HabitSchedule {
+    /// The schedule in the flat fields `Habit` and `PastRule` store. A kind
+    /// this build does not know reads as every day.
+    init(kindRaw: String, weekdays: [Int], timesPerWeek: Int?) {
+        switch ScheduleKind(rawValue: kindRaw) ?? .daily {
+        case .daily: self = .daily
+        case .weekdays: self = .weekdays(Set(weekdays))
+        case .timesPerWeek: self = .timesPerWeek(timesPerWeek ?? 1)
+        }
     }
 }

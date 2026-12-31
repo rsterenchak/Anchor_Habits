@@ -56,6 +56,9 @@ nonisolated struct DataExport: Codable, Equatable, Sendable {
         /// Optional so a file written before the routine order existed still
         /// decodes; such a file has no value here.
         var routineOrder: Int? = nil
+        /// `Habit.pastRules` as it is stored. Files written before a changed
+        /// schedule was kept have no value here.
+        var pastRules: String? = nil
     }
 
     struct AnchorRecord: Codable, Equatable, Sendable {
@@ -213,7 +216,8 @@ extension AnchorStore {
                     secondChanceMinutes: $0.secondChanceMinutes,
                     windowEndMinutes: $0.windowEndMinutes,
                     reminderLevelRaw: $0.reminderLevelRaw,
-                    routineOrder: $0.routineOrder
+                    routineOrder: $0.routineOrder,
+                    pastRules: $0.pastRules
                 )
             },
             anchors: try allRecords(HabitAnchor.self).map {

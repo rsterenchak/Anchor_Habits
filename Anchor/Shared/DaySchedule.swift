@@ -7,7 +7,9 @@ import Foundation
 
 /// Decides which habits are due on a day.
 nonisolated enum DaySchedule {
-    /// The habits due on the day `date` falls in, in routine order.
+    /// The habits due on the day `date` falls in, in routine order. Each
+    /// follows the rule it has on that day, from `Habit.rule(on:)`, so a past
+    /// day is judged by the schedule it was lived under.
     ///
     /// - Every-day habits are always due.
     /// - Certain-days habits are due on their weekdays.
@@ -54,12 +56,13 @@ nonisolated enum DaySchedule {
         let todayPauses = pauses.filter { $0.deletedAt == nil && $0.contains(today) }
 
         let due = habits.filter { habit in
-            if habit.skipOnFreeDays && dayType == .free { return false }
+            let rule = habit.rule(on: today)
+            if rule.skipOnFreeDays && dayType == .free { return false }
             if !doneToday.contains(habit.id),
                todayPauses.contains(where: { $0.covers(habit.id, on: today) }) {
                 return false
             }
-            switch habit.schedule {
+            switch rule.schedule {
             case .daily:
                 return true
             case .weekdays(let days):

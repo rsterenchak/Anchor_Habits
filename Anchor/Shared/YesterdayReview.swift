@@ -50,7 +50,8 @@ nonisolated struct YesterdayReview: Equatable, Sendable {
     /// A habit is listed when it was due that day, by `dayType` and
     /// `DaySchedule.dueHabits`, and either has no live check-off that day or
     /// has one in the `loggedLater` slot. A habit checked off at the time is
-    /// left out, and so is a times-per-week habit, which no day is owed by.
+    /// left out, and so is a habit that was times-per-week that day, which no
+    /// day is owed by.
     /// Deleted habits and habits created after `day` are left out, and so is
     /// a habit paused that day with no check-off.
     ///
@@ -74,7 +75,7 @@ nonisolated struct YesterdayReview: Equatable, Sendable {
 
         let candidates = habits.filter { habit in
             if habit.deletedAt != nil { return false }
-            if case .timesPerWeek = habit.schedule { return false }
+            if habit.rule(on: key).isTimesPerWeek { return false }
             return clock.startOfDay(for: habit.createdAt) <= start
         }
         let due = DaySchedule.dueHabits(

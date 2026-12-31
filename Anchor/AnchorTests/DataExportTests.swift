@@ -173,6 +173,31 @@ struct DataExportTests {
         #expect(try DataExport.decoded(from: Data(old.utf8)).dayStartMinutes == nil)
     }
 
+    @Test func pastRulesAreWrittenAsStoredAndOptional() throws {
+        let store = try filledStore()
+        let stretch = try #require(try store.habits().first)
+        try store.updateHabit(
+            stretch, name: "Stretch", why: nil, schedule: .daily, skipOnFreeDays: false, anchor: nil,
+            reminderMinutes: nil, secondChanceAnchor: nil, secondChanceMinutes: nil, windowEndMinutes: nil,
+            reminderLevel: .gentle, now: date(4)
+        )
+
+        let export = try store.dataExport(at: date(5), workDays: [])
+        #expect(export.formatVersion == 1)
+        #expect(stretch.pastRules.contains("2026-12-04"))
+        #expect(export.habits.map(\.pastRules) == [stretch.pastRules, ""])
+        #expect(try DataExport.decoded(from: try export.encoded()) == export)
+
+        // A file written before past rules were kept has no such key.
+        var json = try #require(try JSONSerialization.jsonObject(with: try export.encoded()) as? [String: Any])
+        var habits = try #require(json["habits"] as? [[String: Any]])
+        for index in habits.indices { #expect(habits[index].removeValue(forKey: "pastRules") != nil) }
+        json["habits"] = habits
+        let old = try DataExport.decoded(from: try JSONSerialization.data(withJSONObject: json))
+        #expect(old.habits.map(\.pastRules) == [nil, nil])
+        #expect(old.habits.map(\.id) == export.habits.map(\.id))
+    }
+
     @Test func skipsAreWrittenAndOptional() throws {
         let store = try filledStore()
         let stretch = try #require(try store.habits().first)

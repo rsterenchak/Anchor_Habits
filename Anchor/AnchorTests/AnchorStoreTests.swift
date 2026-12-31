@@ -520,6 +520,131 @@ struct AnchorStoreTests {
         #expect(habit.timesPerWeek == nil)
     }
 
+    // MARK: Changed schedules
+
+    /// Saves `habit` with other values, as the habit editor does.
+    func change(
+        _ store: AnchorStore, _ habit: Habit, name: String? = nil, to schedule: HabitSchedule? = nil,
+        skipOnFreeDays: Bool? = nil, at now: Date
+    ) throws {
+        try store.updateHabit(
+            habit, name: name ?? habit.name, why: habit.why, schedule: schedule ?? habit.schedule,
+            skipOnFreeDays: skipOnFreeDays ?? habit.skipOnFreeDays, anchor: habit.anchor,
+            reminderMinutes: habit.reminderMinutes, secondChanceAnchor: habit.secondChanceAnchor,
+            secondChanceMinutes: habit.secondChanceMinutes, windowEndMinutes: habit.windowEndMinutes,
+            reminderLevel: habit.reminderLevel, now: now
+        )
+    }
+
+    /// The schedules `habit` has on the December days with these numbers.
+    func schedules(_ habit: Habit, _ days: Int...) -> [HabitSchedule] {
+        days.map { habit.rule(on: key($0)).schedule }
+    }
+
+    @Test(arguments: dayStarts)
+    func aChangedScheduleKeepsTheOldRuleForTheDaysBeforeToday(dayStart: Int) throws {
+        let store = try makeStore(dayStartMinutes: dayStart)
+        let habit = try store.createHabit(name: "Workout", schedule: .weekdays([6, 2, 4]), now: moment(1, in: store))
+        #expect(habit.pastRules == "")
+
+        try change(store, habit, to: .timesPerWeek(3), at: moment(10, in: store))
+
+        let fresh = AnchorStore(container: store.container, ownerID: owner, calendar: calendar)
+        let stored = try #require(try fresh.habits().first)
+        // The stored form, which files and the server hold too.
+        #expect(stored.pastRules
+            == #"[{"before":"2026-12-10","kind":"weekdays","skipOnFreeDays":false,"weekdays":[2,4,6]}]"#)
+        #expect(stored.schedule == .timesPerWeek(3))
+        #expect(schedules(stored, 1, 9, 10, 11)
+            == [.weekdays([2, 4, 6]), .weekdays([2, 4, 6]), .timesPerWeek(3), .timesPerWeek(3)])
+
+        // Later changes are kept after it, oldest first.
+        try change(store, habit, skipOnFreeDays: true, at: moment(12, in: store))
+        try change(store, habit, to: .daily, at: moment(15, in: store))
+        #expect(PastRule.list(from: habit.pastRules) == [
+            PastRule(before: key(10), kind: "weekdays", weekdays: [2, 4, 6], timesPerWeek: nil, skipOnFreeDays: false),
+            PastRule(before: key(12), kind: "timesPerWeek", weekdays: [], timesPerWeek: 3, skipOnFreeDays: false),
+            PastRule(before: key(15), kind: "timesPerWeek", weekdays: [], timesPerWeek: 3, skipOnFreeDays: true),
+        ])
+        #expect([9, 11, 12, 14, 15].map { habit.rule(on: key($0)) } == [
+            HabitRule(schedule: .weekdays([2, 4, 6]), skipOnFreeDays: false),
+            HabitRule(schedule: .timesPerWeek(3), skipOnFreeDays: false),
+            HabitRule(schedule: .timesPerWeek(3), skipOnFreeDays: true),
+            HabitRule(schedule: .timesPerWeek(3), skipOnFreeDays: true),
+            HabitRule(schedule: .daily, skipOnFreeDays: true),
+        ])
+    }
+
+    @Test(arguments: dayStarts)
+    func severalScheduleChangesInOneDayKeepOnlyTheFirstRule(dayStart: Int) throws {
+        let store = try makeStore(dayStartMinutes: dayStart)
+        let habit = try store.createHabit(name: "Workout", schedule: .weekdays([2, 4]), now: moment(1, in: store))
+        try change(store, habit, to: .weekdays([2, 4, 6]), at: moment(5, in: store))
+        let before = habit.pastRules
+
+        let now = try moment(10, in: store)
+        try change(store, habit, to: .daily, at: now)
+        let once = habit.pastRules
+        try change(store, habit, to: .timesPerWeek(2), at: now.addingTimeInterval(60))
+        try change(store, habit, skipOnFreeDays: true, at: now.addingTimeInterval(120))
+        #expect(habit.pastRules == once)
+        #expect(schedules(habit, 4, 5, 9, 10)
+            == [.weekdays([2, 4]), .weekdays([2, 4, 6]), .weekdays([2, 4, 6]), .timesPerWeek(2)])
+
+        // Back to what the day began with: only the earlier change is left.
+        try change(store, habit, to: .weekdays([2, 4, 6]), skipOnFreeDays: false, at: now.addingTimeInterval(180))
+        #expect(habit.pastRules == before)
+        // Back once more, on the next day, is a change like any other.
+        try change(store, habit, to: .weekdays([2, 4]), at: moment(11, in: store))
+        #expect(schedules(habit, 4, 5, 10, 11)
+            == [.weekdays([2, 4]), .weekdays([2, 4, 6]), .weekdays([2, 4, 6]), .weekdays([2, 4])])
+    }
+
+    @Test func changingBackTheSameDayLeavesNothingKept() throws {
+        let store = try makeStore(dayStartMinutes: 0)
+        let habit = try store.createHabit(name: "Workout", schedule: .weekdays([2, 4]), now: date(1, 8))
+        try change(store, habit, to: .daily, at: date(10, 8))
+        #expect(habit.pastRules != "")
+        try change(store, habit, to: .weekdays([2, 4]), at: date(10, 9))
+        #expect(habit.pastRules == "")
+    }
+
+    @Test func changingAnythingElseKeepsNoRule() throws {
+        let store = try makeStore(dayStartMinutes: 0)
+        let habit = try store.createHabit(name: "Workout", schedule: .weekdays([2, 4]), now: date(1, 8))
+        try store.updateHabit(
+            habit, name: "Gym", why: "Strength", schedule: .weekdays([4, 2]), skipOnFreeDays: false,
+            anchor: try store.createAnchor(name: "With coffee", sortOrder: 0), reminderMinutes: 480,
+            secondChanceAnchor: nil, secondChanceMinutes: 1200, windowEndMinutes: 1260,
+            reminderLevel: .persistent, now: date(10, 8)
+        )
+        #expect(habit.name == "Gym")
+        #expect(habit.pastRules == "")
+    }
+
+    @Test(arguments: ["not a list", #"[{"until":"2026-12-05"}]"#])
+    func pastRulesThatCannotBeReadCountAsNoneAndAreLeftAlone(text: String) throws {
+        let store = try makeStore(dayStartMinutes: 0)
+        let habit = try store.createHabit(name: "Workout", schedule: .weekdays([2, 4]), now: date(1, 8))
+        habit.pastRules = text
+        #expect(schedules(habit, 1, 10) == [.weekdays([2, 4]), .weekdays([2, 4])])
+
+        try change(store, habit, to: .daily, at: date(10, 8))
+        #expect(habit.pastRules == text)
+        #expect(schedules(habit, 1, 10) == [.daily, .daily])
+    }
+
+    @Test func aRuleKeptUnderALaterDayGivesWayToAChangeToday() throws {
+        let store = try makeStore(dayStartMinutes: 0)
+        let habit = try store.createHabit(name: "Workout", schedule: .weekdays([2, 4]), now: date(1, 8))
+        // Changed on Dec 11, then again after the clock went back to Dec 10.
+        try change(store, habit, to: .daily, at: date(11, 0))
+        try change(store, habit, to: .timesPerWeek(3), at: date(10, 23))
+
+        #expect(PastRule.list(from: habit.pastRules)?.map(\.before) == [key(10)])
+        #expect(schedules(habit, 9, 10, 11) == [.weekdays([2, 4]), .timesPerWeek(3), .timesPerWeek(3)])
+    }
+
     @Test func deleteHabitSoftDeletesAndDropsItFromReads() throws {
         let store = try makeStore()
         let vitamins = try store.createHabit(name: "Vitamins", now: date(7, 7))

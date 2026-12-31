@@ -657,7 +657,7 @@
   - Unattended: yes
   <!-- id: 8200816e-05c8-4f3a-bef2-8fd425f1ead8 -->
 
-- [ ] **[HIGH]** Count a habit's changed days from today on, and keep its past
+- [x] **[HIGH]** Count a habit's changed days from today on, and keep its past — Completed: 2026-12-31
   - Type: bug
   - Description: Hold for review: this adds a stored field and a synced column, so leave the PR open whatever the tests say. A habit stores one schedule and one "Skip on free days", and `HabitStats` judges every past day by them. So changing a habit from Mon, Wed and Fri to every day turns all its past Tuesdays into misses: in a check of the rules, its streak went from 13 to 2, the shared freezes from 2 to 0, and another habit that was never touched from 29 to 0. A change should count from today on, with each past day judged by the rule it was lived under.
   - Behavior:

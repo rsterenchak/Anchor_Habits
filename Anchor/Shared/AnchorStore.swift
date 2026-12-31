@@ -163,6 +163,9 @@ final class AnchorStore {
     /// Replaces every setting of `habit` with the given values, as the habit
     /// editor's Save does, and stamps `updatedAt`. Its completions and
     /// `createdAt` are kept.
+    ///
+    /// Another schedule or "Skip on free days" counts from the day `now`
+    /// falls in; the days before it keep the rule they had, in `pastRules`.
     func updateHabit(
         _ habit: Habit,
         name: String,
@@ -177,6 +180,10 @@ final class AnchorStore {
         reminderLevel: ReminderLevel,
         now: Date = .now
     ) throws {
+        try habit.keepRule(
+            before: dayClock.dayKey(for: now),
+            changingTo: HabitRule(schedule: schedule, skipOnFreeDays: skipOnFreeDays)
+        )
         habit.name = name
         habit.why = Habit.normalizedWhy(why)
         habit.schedule = schedule

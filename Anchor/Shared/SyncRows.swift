@@ -123,6 +123,9 @@ nonisolated struct SyncHabitRow: SyncRow {
     var reminderLevel: String
     /// 0 when the record has none, as in a file from before the routine order.
     var routineOrder: Int
+    /// `Habit.pastRules` as it is stored: empty, never null, when the record
+    /// has none, as in a file from before a changed schedule was kept.
+    var pastRules: String
 
     enum CodingKeys: String, CodingKey {
         case id
@@ -144,6 +147,7 @@ nonisolated struct SyncHabitRow: SyncRow {
         case windowEndMinutes = "window_end_minutes"
         case reminderLevel = "reminder_level"
         case routineOrder = "routine_order"
+        case pastRules = "past_rules"
     }
 
     init(_ record: DataExport.HabitRecord, accountID: UUID) {
@@ -166,6 +170,7 @@ nonisolated struct SyncHabitRow: SyncRow {
         windowEndMinutes = record.windowEndMinutes
         reminderLevel = record.reminderLevelRaw
         routineOrder = record.routineOrder ?? 0
+        pastRules = record.pastRules ?? ""
     }
 
     func encode(to encoder: Encoder) throws {
@@ -189,6 +194,7 @@ nonisolated struct SyncHabitRow: SyncRow {
         try container.encode(windowEndMinutes, forKey: .windowEndMinutes)
         try container.encode(reminderLevel, forKey: .reminderLevel)
         try container.encode(routineOrder, forKey: .routineOrder)
+        try container.encode(pastRules, forKey: .pastRules)
     }
 }
 

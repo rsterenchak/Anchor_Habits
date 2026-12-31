@@ -361,6 +361,7 @@ extension AnchorStore {
             habit.windowEndMinutes = record.windowEndMinutes
             habit.reminderLevelRaw = record.reminderLevelRaw
             habit.routineOrder = record.routineOrder ?? 0
+            habit.pastRules = record.pastRules ?? ""
             habit.createdAt = record.createdAt
             habit.updatedAt = record.updatedAt
             habit.deletedAt = record.deletedAt
