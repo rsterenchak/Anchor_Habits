@@ -556,7 +556,7 @@
   - Unattended: yes
   <!-- id: ad32402d-3b04-4466-ad9c-ec041d0367e6 -->
 
-- [ ] **[MEDIUM]** Keep a habit done when the small free-day widget is tapped twice
+- [x] **[MEDIUM]** Keep a habit done when the small free-day widget is tapped twice — Completed: 2026-12-31
   - Type: bug
   - Description: On a free day the small widget shows the next habit with an empty circle and says "Mark … done", but its button uses `ToggleCheckOffIntent`, which takes a check-off back when there is one. A second quick tap, or one tap on a face that has not been redrawn since the habit was done elsewhere, takes the check-off back, and the small widget has no Undo to show that it happened. Every other check button of the widget uses `CheckOffIntent`, which a second tap can't undo.
   - Behavior:
