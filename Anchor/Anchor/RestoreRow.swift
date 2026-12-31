@@ -19,8 +19,9 @@ struct RestoreRow: View {
     let store: AnchorStore
     /// Reads the Habits screen again after a restore.
     var onRestore: () -> Void = {}
-    /// Reopens the store, as a return to the foreground does, after a
-    /// restore that took the file's work days and day start.
+    /// Reopens the store, as a return to the foreground does, once the
+    /// message of a restore that took the file's work days and day start is
+    /// closed.
     var reloadStore: () -> Void = {}
 
     @State private var isPicking = false
@@ -57,6 +58,10 @@ struct RestoreRow: View {
                 // After the alert has closed, so the binding's reset does
                 // not clear the "Restore complete" alert.
                 Button("Restore") { Task { restore(file) } }
+            } else if case .completed(_, takesSettings: true) = shown {
+                // Reopening the store rebuilds the Habits tab and this row
+                // with it, so it waits until the message has been read.
+                Button("OK", role: .cancel) { Task { reloadStore() } }
             } else {
                 Button("OK", role: .cancel) {}
             }
@@ -99,18 +104,22 @@ struct RestoreRow: View {
     }
 
     /// Restores the file, then reloads the widget, the reminders and the
-    /// Habits screen, and reopens the store when the settings were taken.
+    /// Habits screen, and says what was added. When the settings were taken,
+    /// closing that message reopens the store.
     private func restore(_ file: DataExport) {
         do {
             let summary = try store.restore(file)
             WidgetCenter.shared.reloadAllTimelines()
-            ReminderScheduler.refresh(store: store)
+            // Answering the permission prompt makes the app active again, which
+            // reopens the store and would take the message away. When closing
+            // the message reopens it, that refresh asks instead.
+            ReminderScheduler.refresh(store: store, askPermission: !summary.takesSettings)
             AutoSync.shared.changed()
             onRestore()
-            if summary.takesSettings {
-                reloadStore()
-            }
-            alert = .completed(message: DataRestore.completedMessage(for: summary))
+            alert = .completed(
+                message: DataRestore.completedMessage(for: summary),
+                takesSettings: summary.takesSettings
+            )
         } catch {
             alert = .failed(title: "Restore failed", message: error.localizedDescription)
         }
@@ -122,7 +131,9 @@ private enum RestoreAlert {
     /// A file that adds something, waiting for Restore or Cancel.
     case confirm(DataExport, title: String, message: String)
     case nothingToAdd(title: String, message: String)
-    case completed(message: String)
+    /// `takesSettings` when the restore took the file's work days and day
+    /// start, so the store is opened again once the message is closed.
+    case completed(message: String, takesSettings: Bool)
     case failed(title: String, message: String)
 
     var title: String {
@@ -135,7 +146,7 @@ private enum RestoreAlert {
     var message: String {
         switch self {
         case .confirm(_, _, let message), .nothingToAdd(_, let message),
-             .completed(let message), .failed(_, let message): message
+             .completed(let message, _), .failed(_, let message): message
         }
     }
 }
