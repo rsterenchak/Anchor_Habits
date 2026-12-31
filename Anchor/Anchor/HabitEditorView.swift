@@ -95,6 +95,49 @@ struct HabitDraft: Equatable {
         !trimmedName.isEmpty && (scheduleKind != .weekdays || !weekdays.isEmpty)
     }
 
+    // MARK: Reading the habit again
+
+    /// This draft after its habit was read again. What still is as in
+    /// `lastRead`, the habit as the editor last read it, takes its value from
+    /// `latest`, and what was changed in the editor stays. The schedule moves
+    /// as one, and so does the second chance.
+    func updated(from lastRead: HabitDraft, to latest: HabitDraft) -> HabitDraft {
+        guard self != lastRead else { return latest }
+        var updated = self
+        func take<Value: Equatable>(_ setting: WritableKeyPath<HabitDraft, Value>) {
+            guard self[keyPath: setting] == lastRead[keyPath: setting] else { return }
+            updated[keyPath: setting] = latest[keyPath: setting]
+        }
+        take(\.name)
+        take(\.why)
+        take(\.skipOnFreeDays)
+        take(\.anchorID)
+        take(\.reminderMinutes)
+        take(\.windowEndMinutes)
+        take(\.reminderLevel)
+        // These two compare what Save would write. Days picked for a kind that
+        // was switched away from again are no change, and they are replaced
+        // only when there is something new to take.
+        if schedule == lastRead.schedule, latest.schedule != lastRead.schedule {
+            updated.scheduleKind = latest.scheduleKind
+            updated.weekdays = latest.weekdays
+            updated.timesPerWeek = latest.timesPerWeek
+        }
+        if hasSameSecondChance(as: lastRead), !latest.hasSameSecondChance(as: lastRead) {
+            updated.hasSecondChance = latest.hasSecondChance
+            updated.secondChanceAnchorID = latest.secondChanceAnchorID
+            updated.secondChanceMinutes = latest.secondChanceMinutes
+            updated.lastSuggestedSecondChance = latest.lastSuggestedSecondChance
+        }
+        return updated
+    }
+
+    /// Whether both have the second chance off, or on with one time and anchor.
+    private func hasSameSecondChance(as other: HabitDraft) -> Bool {
+        guard hasSecondChance, other.hasSecondChance else { return hasSecondChance == other.hasSecondChance }
+        return secondChanceMinutes == other.secondChanceMinutes && secondChanceAnchorID == other.secondChanceAnchorID
+    }
+
     // MARK: Anchors
 
     /// The chosen anchors as `store` holds them now, found by id. Nil for one
@@ -181,8 +224,9 @@ struct HabitEditorView: View {
 
     @Environment(\.dismiss) private var dismiss
     @State private var draft = HabitDraft()
-    /// The draft as `load()` left it, to tell whether anything was changed.
-    @State private var openedDraft = HabitDraft()
+    /// The habit as the editor last read it, to tell what was changed. For a
+    /// new habit, the empty draft.
+    @State private var lastReadDraft = HabitDraft()
     @State private var anchors: [AnchorChoice] = []
     @State private var hasLoaded = false
     @State private var isAddingAnchor = false
@@ -202,7 +246,7 @@ struct HabitEditorView: View {
     }
 
     /// Whether a tapped reminder closes the editor, so that Today shows. It
-    /// does while `draft` is still what the editor opened with and neither
+    /// does while `draft` is still what the editor last read and neither
     /// question is up. Otherwise the editor stays, and nothing entered is lost.
     static func closesForReminder(
         draft: HabitDraft,
@@ -246,12 +290,12 @@ struct HabitEditorView: View {
         .preferredColorScheme(.dark)
         .tint(EditorColor.accent)
         .onAppear(perform: load)
-        .onChange(of: ObjectIdentifier(store)) { readAnchorsAgain() }
+        .onChange(of: ObjectIdentifier(store)) { readAgain() }
         // A tapped reminder switches to Today behind the editor.
         .onReceive(NotificationCenter.default.publisher(for: ReminderActions.openToday)) { _ in
             if Self.closesForReminder(
                 draft: draft,
-                openedWith: openedDraft,
+                openedWith: lastReadDraft,
                 isAddingAnchor: isAddingAnchor,
                 isConfirmingDelete: isConfirmingDelete
             ) {
@@ -593,10 +637,9 @@ struct HabitEditorView: View {
         hasLoaded = true
         do {
             try readAnchors()
-            if let habitID, let habit = try store.habits().first(where: { $0.id == habitID }) {
-                let saved = HabitDraft(habit: habit)
+            if let saved = try readHabit() {
                 draft = saved
-                openedDraft = saved
+                lastReadDraft = saved
             }
         } catch {
             errorMessage = error.localizedDescription
@@ -607,11 +650,23 @@ struct HabitEditorView: View {
         anchors = try store.anchors().map { AnchorChoice(id: $0.id, name: $0.name) }
     }
 
-    /// Runs when the app has opened its store again. The draft is kept, and
-    /// with it the ids of the chosen anchors.
-    private func readAnchorsAgain() {
+    /// The habit as the store holds it now. Nil for a new habit, and for one
+    /// that is gone.
+    private func readHabit() throws -> HabitDraft? {
+        guard let habitID else { return nil }
+        return try store.habits().first { $0.id == habitID }.map { HabitDraft(habit: $0) }
+    }
+
+    /// Runs when the app has opened its store again. What was changed in the
+    /// editor is kept, and the rest takes what another phone changed. The
+    /// whole draft is kept for a new habit, or one that is gone.
+    private func readAgain() {
         do {
             try readAnchors()
+            if let latest = try readHabit() {
+                draft = draft.updated(from: lastReadDraft, to: latest)
+                lastReadDraft = latest
+            }
         } catch {
             errorMessage = error.localizedDescription
         }

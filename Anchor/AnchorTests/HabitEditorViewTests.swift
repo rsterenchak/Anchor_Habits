@@ -170,6 +170,158 @@ struct HabitEditorViewTests {
         #expect(!closesForReminder(HabitDraft(), openedWith: HabitDraft(), isAddingAnchor: true))
     }
 
+    // MARK: The habit changed by another phone while the editor is open
+
+    let shower = HabitAnchor(name: "Before shower", sortOrder: 0, ownerID: UUID())
+    let sleep = HabitAnchor(name: "Before sleep", sortOrder: 1, ownerID: UUID())
+
+    /// `savedHabit` with every setting changed.
+    var changedHabit: Habit {
+        Habit(
+            name: "Vitamin D",
+            why: "The doctor said so",
+            schedule: .timesPerWeek(5),
+            skipOnFreeDays: true,
+            anchor: shower,
+            reminderMinutes: 9 * 60,
+            secondChanceAnchor: sleep,
+            secondChanceMinutes: 21 * 60,
+            windowEndMinutes: 17 * 60,
+            reminderLevel: .persistent,
+            ownerID: UUID()
+        )
+    }
+
+    @Test func anUntouchedDraftBecomesTheHabitReadAgain() {
+        let opened = HabitDraft(habit: savedHabit)
+        let latest = HabitDraft(habit: changedHabit)
+        let draft = opened.updated(from: opened, to: latest)
+        #expect(draft == latest)
+        // So a tapped reminder still closes the editor.
+        #expect(closesForReminder(draft, openedWith: latest))
+    }
+
+    @Test func aChangedFieldKeepsTheDraftsValueAndTheRestTakesTheNewOne() {
+        let opened = HabitDraft(habit: savedHabit)
+        let latest = HabitDraft(habit: changedHabit)
+
+        /// Checks that `change` is all that is left of the draft.
+        func expectKept(_ change: (inout HabitDraft) -> Void, sourceLocation: SourceLocation = #_sourceLocation) {
+            var draft = opened
+            change(&draft)
+            var expected = latest
+            change(&expected)
+            #expect(draft.updated(from: opened, to: latest) == expected, sourceLocation: sourceLocation)
+        }
+        expectKept { $0.name = "Pills" }
+        expectKept { $0.why = "" }
+        expectKept { $0.anchorID = sleep.id }
+        expectKept { $0.reminderMinutes = nil }
+        expectKept { $0.windowEndMinutes = 12 * 60 }
+        expectKept { $0.reminderLevel = .logOnly }
+
+        // A switch has two values, so it stays apart only from an unchanged one.
+        var skips = opened
+        skips.skipOnFreeDays = true
+        #expect(skips.updated(from: opened, to: opened).skipOnFreeDays)
+    }
+
+    @Test func theScheduleMovesAsOne() {
+        let opened = HabitDraft(habit: savedHabit)
+        var days = opened
+        days.weekdays.insert(6)
+
+        // A day picked here keeps the kind and the days, whatever changed there.
+        let counted = days.updated(from: opened, to: HabitDraft(habit: changedHabit))
+        #expect(counted.schedule == .weekdays([2, 4, 6]))
+        #expect(counted.name == "Vitamin D")
+        let otherDays = Habit(name: "Vitamins", schedule: .weekdays([1, 7]), ownerID: UUID())
+        #expect(days.updated(from: opened, to: HabitDraft(habit: otherDays)).schedule == .weekdays([2, 4, 6]))
+
+        // A kind picked here keeps its count.
+        var count = opened
+        count.scheduleKind = .timesPerWeek
+        #expect(count.updated(from: opened, to: HabitDraft(habit: changedHabit)).schedule == .timesPerWeek(3))
+    }
+
+    @Test func theSecondChanceMovesAsOne() {
+        let opened = HabitDraft(habit: savedHabit)
+        let latest = HabitDraft(habit: changedHabit)
+
+        // A time picked here keeps the missing anchor.
+        var time = opened
+        time.secondChanceMinutes = 20 * 60
+        let picked = time.updated(from: opened, to: latest)
+        #expect(picked.hasSecondChance)
+        #expect(picked.secondChanceMinutes == 20 * 60)
+        #expect(picked.secondChanceAnchorID == nil)
+        #expect(picked.reminderMinutes == 9 * 60)
+
+        // Switched off here, it stays off with its own time.
+        var off = opened
+        off.setSecondChance(false, clock: midnight)
+        let switched = off.updated(from: opened, to: latest)
+        #expect(!switched.hasSecondChance)
+        #expect(switched.secondChanceMinutes == 22 * 60)
+        #expect(switched.secondChanceAnchorID == nil)
+    }
+
+    /// Whether the time was only suggested comes along with the time.
+    @Test func aSecondChanceReadAgainKeepsItsSavedTime() {
+        let none = HabitDraft(habit: Habit(name: "Vitamins", reminderMinutes: 8 * 60, ownerID: UUID()))
+        var renamed = none
+        renamed.name = "Pills"
+        var draft = renamed.updated(from: none, to: HabitDraft(habit: savedHabit))
+        #expect(draft.hasSecondChance)
+        draft.setSecondChance(false, clock: night)
+        draft.setSecondChance(true, clock: night)
+        #expect(draft.secondChanceMinutes == 22 * 60)
+    }
+
+    /// What was picked and put back no longer shows, so it is no change that
+    /// Save could write over the other phone's.
+    @Test func aScheduleOrSecondChancePutBackTakesTheNewOne() {
+        let opened = HabitDraft(habit: Habit(name: "Vitamins", reminderMinutes: 8 * 60, ownerID: UUID()))
+        var draft = opened
+        draft.scheduleKind = .weekdays
+        draft.weekdays = [3]
+        draft.scheduleKind = .daily
+        draft.setSecondChance(true, clock: night)
+        draft.setSecondChance(false, clock: night)
+
+        let latest = HabitDraft(habit: changedHabit)
+        #expect(draft.updated(from: opened, to: latest) == latest)
+
+        // With nothing new to take, the days picked are still there to go back to.
+        #expect(draft.updated(from: opened, to: opened) == draft)
+    }
+
+    @Test func aSecondReadIsComparedWithTheFirst() {
+        let opened = HabitDraft(habit: savedHabit)
+        var draft = opened
+        draft.name = "Pills"
+
+        let first = HabitDraft(habit: Habit(name: "Vitamins", reminderMinutes: 9 * 60, ownerID: UUID()))
+        draft = draft.updated(from: opened, to: first)
+        #expect(draft.name == "Pills")
+        #expect(draft.reminderMinutes == 9 * 60)
+        #expect(draft.schedule == .daily)
+
+        // 9:00 was read, not picked, so the next change replaces it too.
+        draft.reminderLevel = .persistent
+        let second = HabitDraft(habit: Habit(
+            name: "Vitamin D",
+            schedule: .weekdays([3]),
+            reminderMinutes: 10 * 60,
+            ownerID: UUID()
+        ))
+        draft = draft.updated(from: first, to: second)
+        #expect(draft.name == "Pills")
+        #expect(draft.reminderMinutes == 10 * 60)
+        #expect(draft.schedule == .weekdays([3]))
+        #expect(draft.reminderLevel == .persistent)
+    }
+
     // MARK: Times within the day
 
     let midnight = DayClock(dayStartMinutes: 0)
