@@ -555,3 +555,16 @@
   - File: `Anchor/Shared/WidgetLock.swift`, `Anchor/AnchorWidget/AnchorWidget.swift`, `Anchor/AnchorWidget/WidgetIntents.swift`, `Anchor/Anchor/HabitsView.swift`, `Anchor/AnchorTests/WidgetLockTests.swift`, `docs/mockups/widget.html`, `project.md`, `CLAUDE.md`
   - Unattended: yes
   <!-- id: ad32402d-3b04-4466-ad9c-ec041d0367e6 -->
+
+- [ ] **[MEDIUM]** Keep a habit done when the small free-day widget is tapped twice
+  - Type: bug
+  - Description: On a free day the small widget shows the next habit with an empty circle and says "Mark … done", but its button uses `ToggleCheckOffIntent`, which takes a check-off back when there is one. A second quick tap, or one tap on a face that has not been redrawn since the habit was done elsewhere, takes the check-off back, and the small widget has no Undo to show that it happened. Every other check button of the widget uses `CheckOffIntent`, which a second tap can't undo.
+  - Behavior:
+    1. The row on `FreeSmallFace` checks the habit off, and a second tap changes nothing.
+    2. Its look, its spoken label and the button lock stay as they are.
+  - Implementation notes: use `CheckOffIntent(habitID: next.id)` in `FreeSmallFace` in `AnchorWidget.swift`. Leave `ToggleCheckOffIntent` where it is in `WidgetIntents.swift`: a face drawn before the update can still call it, and that file holds other things that wait for a person's review.
+  - Tests: none reach the widget's faces, so say so in the pull request. The existing tests pass unchanged. Do not render the app during the run.
+  - Out of scope: `WidgetIntents.swift`, the medium widget, the Lock Screen widgets, and undoing from the small widget.
+  - File: `Anchor/AnchorWidget/AnchorWidget.swift`
+  - Unattended: yes
+  <!-- id: ab910acd-e625-4b78-8794-9f6397ae1952 -->
