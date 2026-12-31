@@ -584,7 +584,7 @@
   - Unattended: yes
   <!-- id: ee854cca-0792-4e11-bb41-2e7528eae126 -->
 
-- [ ] **[MEDIUM]** Keep another phone's changes when an open editor is saved
+- [x] **[MEDIUM]** Keep another phone's changes when an open editor is saved — Completed: 2026-12-31
   - Type: bug
   - Description: The habit editor reads its habit once and stays open while the app opens its store again. When another phone changes that habit in the meantime, the editor still shows the old values, and Save writes every field, so it puts the other phone's change back on both phones. For example: the editor is open here, the reminder moves from 8:00 to 9:00 on the other phone, and changing only the name here sets the reminder back to 8:00.
   - Behavior:
