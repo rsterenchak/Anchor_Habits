@@ -32,6 +32,10 @@
 //   - `content_holds`: text that holds a changed source file wherever it stands,
 //     before or after the change (a view's `import SwiftUI`, a stored type's
 //     `@Model`), so a file with an unlisted name is still caught.
+//     `content_holds_skip` names the files that are not read for it: ones the
+//     owner has opened although they already hold such text (a widget's
+//     intents, which call the store and the server on every tap). Every other
+//     rule still applies to them.
 //
 // It never fails a run. A pull request it could not judge stays open, which is
 // the safe side, and the reason is in the job summary.
@@ -124,6 +128,7 @@ function normalizeRules(raw) {
                 reason: typeof hold.reason === 'string' && hold.reason ? hold.reason : 'holds something the rules file keeps for a person',
             };
         }).filter(function (h) { return h.contains.length > 0; }),
+        contentHoldsSkip: list(r.content_holds_skip),
         waitMinutes: typeof checks.wait_minutes === 'number' && checks.wait_minutes > 0 ? checks.wait_minutes : 20,
         afterMerge: list(r.after_merge_workflows),
     };
@@ -493,6 +498,8 @@ async function contentReasons(deps, repo, sha, files, rules) {
         if (!path || f.status === 'removed' || fileKind(path, rules) !== 'source') continue;
         // Held already, whatever is in it.
         if (matchesAny(path, rules.never) || (rules.holdVisualFiles && matchesAny(path, rules.visualFiles))) continue;
+        // Opened by the rules file, whatever is in it.
+        if (matchesAny(path, rules.contentHoldsSkip)) continue;
         let before = '';
         if (f.status !== 'added') {
             try { before = deps.readFile(path); } catch (_) { before = null; }
