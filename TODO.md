@@ -553,4 +553,5 @@
   - Out of scope: the Lock Screen faces and how its check button takes taps, the reminders' Done and Snooze buttons, check-offs in the app, Face ID or a passcode, a setting for the minute's length, sending or exporting the setting, and anything in the SwiftData store.
   - PR: say that the widget's views and intents were compiled and not run, since the tests cannot reach the widget target, and that nothing was tried on a phone. Ask Robert to check on his phone: after the update both Home Screen widgets show the padlock; one tap unlocks and a second checks off; a minute later the padlock is back, and a tap then only unlocks; Skip, Undo, the day switch and a free-day row do the same; the Lock Screen's check still works with one tap; and with "Widget lock" off the widget works as before.
   - File: `Anchor/Shared/WidgetLock.swift`, `Anchor/AnchorWidget/AnchorWidget.swift`, `Anchor/AnchorWidget/WidgetIntents.swift`, `Anchor/Anchor/HabitsView.swift`, `Anchor/AnchorTests/WidgetLockTests.swift`, `docs/mockups/widget.html`, `project.md`, `CLAUDE.md`
+  - Unattended: yes
   <!-- id: ad32402d-3b04-4466-ad9c-ec041d0367e6 -->
