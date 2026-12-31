@@ -13,7 +13,7 @@ import SwiftData
 /// record rather than a `Completion`, because everything that reads
 /// completions counts them as done. Taking a skip back sets `deletedAt`.
 ///
-/// Skips stay on the phone they were made on. The sync does not send them.
+/// Skips sync like the other records.
 @Model
 nonisolated final class HabitSkip: SyncedRecord {
     @Attribute(.unique) var id: UUID

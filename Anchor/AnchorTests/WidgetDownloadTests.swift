@@ -14,7 +14,7 @@ import Testing
 private let config = SupabaseConfig(url: "https://sync.test", publishableKey: "test-key")
 private let userID = UUID(uuidString: "AAAAAAAA-0000-0000-0000-000000000001")!
 private let otherUserID = UUID(uuidString: "AAAAAAAA-0000-0000-0000-000000000002")!
-private let readOrder = ["completions", "habits", "anchors", "day_overrides", "pauses", "settings"]
+private let readOrder = ["completions", "skips", "habits", "anchors", "day_overrides", "pauses", "settings"]
 
 private let calendar: Calendar = {
     var calendar = Calendar(identifier: .gregorian)
@@ -272,9 +272,9 @@ struct WidgetDownloadTests {
         let second = await two.run()
         #expect(!second.changed)
         #expect(try two.export() == before)
-        // Everything was uploaded at 8:00:00.268546. Two tables are empty.
+        // Everything was uploaded at 8:00:00.268546. Three tables are empty.
         let filter = "gte.2026-12-24T07:59:00.269Z"
-        #expect(second.requests.map(\.syncedAtFilter) == [filter, filter, filter, nil, nil, filter])
+        #expect(second.requests.map(\.syncedAtFilter) == [filter, nil, filter, filter, nil, nil, filter])
     }
 
     @Test func anUndoARenameAndAPauseArrive() async throws {
@@ -297,6 +297,20 @@ struct WidgetDownloadTests {
         try one.store.setPause(firstDay: "2026-12-24", lastDay: "2026-12-26", coversAllHabits: true, now: date(24, hour: 8))
         #expect(await passOn())
         #expect(try two.store.pauses().map(\.lastDay) == ["2026-12-26"])
+    }
+
+    @Test func aSkipAndItsUnskipArrive() async throws {
+        try await fillAccount()
+        #expect(await passOn())
+        let habit = try #require(try one.store.habits().first)
+        let skip = try #require(try one.store.skip(habitID: habit.id, at: date(24, hour: 7)))
+        #expect(await passOn())
+        #expect(try two.store.skips(on: "2026-12-24").map(\.id) == [skip.id])
+        #expect(two.cursors?["skips"] != nil)
+
+        try one.store.unskip(skip, now: date(24, hour: 8))
+        #expect(await passOn())
+        #expect(try two.store.skips(on: "2026-12-24").isEmpty)
     }
 
     @Test func oneHabitCheckedOffOnBothPhonesLeavesOneCheckOff() async throws {
@@ -360,7 +374,8 @@ struct WidgetDownloadTests {
         clock.advance(minutes: 2)
         let run = await two.run()
         #expect(!run.changed)
-        #expect(run.requests.filter { $0.syncedAtFilter == nil }.map(\.table) == ["completions", "day_overrides", "pauses"])
+        #expect(run.requests.filter { $0.syncedAtFilter == nil }.map(\.table)
+            == ["completions", "skips", "day_overrides", "pauses"])
     }
 
     // MARK: When it reads
@@ -457,7 +472,7 @@ struct WidgetDownloadTests {
         let before = try two.export()
         let run = await two.run()
         #expect(!run.changed)
-        #expect(run.requests.map(\.table) == ["completions", "habits", "anchors"])
+        #expect(run.requests.map(\.table) == ["completions", "skips", "habits", "anchors"])
         #expect(try two.export() == before)
         #expect(two.cursors == nil)
     }

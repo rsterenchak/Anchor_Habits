@@ -143,7 +143,7 @@ struct WidgetUploadTests {
     /// The moment before the tap in these tests.
     let tap = date(20, hour: 9)
 
-    /// A store with records in every table, all from before the tap.
+    /// A store with records in every table but `skips`, all from before the tap.
     func filledStore() throws -> AnchorStore {
         let store = AnchorStore(
             container: try AnchorPersistence.makeContainer(inMemory: true),
@@ -207,6 +207,27 @@ struct WidgetUploadTests {
         #expect(sent.map(\.table) == ["pauses"])
         #expect(try sent.first?.rows.count == 1)
         #expect(try sent.first?.rows.first?["last_day"] as? String == "2026-12-19")
+    }
+
+    @Test func aSkipAndItsUnskipAreSentAsTheAppSendsThem() async throws {
+        let store = try filledStore()
+        let phone = try Phone()
+        _ = await phone.sync(store)
+
+        let skip = try #require(try store.skip(habitID: try habitIDs(store)[0], at: tap))
+        var sent = await phone.send(store, since: tap)
+        #expect(sent.map(\.table) == ["skips"])
+        #expect(try sent.first?.ids == [skip.id.uuidString])
+        #expect(phone.since == nil)
+        let fromApp = await phone.sync(store)
+        #expect(fromApp.map(\.url) == sent.map(\.url))
+        #expect(fromApp.map(\.httpBody) == sent.map(\.httpBody))
+
+        let later = date(20, hour: 10)
+        try store.unskip(skip, now: later)
+        sent = await phone.send(store, since: later)
+        #expect(sent.map(\.table) == ["skips"])
+        #expect(try sent.first?.rows.first?["deleted_at"] as? String == "2026-12-20T15:00:00.000Z")
     }
 
     @Test func aTapThatChangedNothingMakesNoRequest() async throws {

@@ -19,6 +19,7 @@ nonisolated enum SyncDownload {
         var completions: [SyncCompletionRow] = []
         var dayOverrides: [SyncDayOverrideRow] = []
         var pauses: [SyncPauseRow] = []
+        var skips: [SyncSkipRow] = []
         /// Nil until the account's first settings are uploaded.
         var settings: SyncSettingsRow?
     }
@@ -65,10 +66,12 @@ nonisolated extension SyncDownload {
         let send: @Sendable (URLRequest) async throws -> Data
 
         /// Children first, the reverse of the upload's order: the habit a
-        /// check-off names was already on the server when `habits` is read.
+        /// check-off or a skip names was already on the server when `habits`
+        /// is read.
         func read() async throws -> Reading {
             var reading = Reading()
             reading.rows.completions = try await records(&reading.cursors)
+            reading.rows.skips = try await records(&reading.cursors)
             reading.rows.habits = try await records(&reading.cursors)
             reading.rows.anchors = try await records(&reading.cursors)
             reading.rows.dayOverrides = try await records(&reading.cursors)
@@ -234,7 +237,7 @@ nonisolated extension SyncDownload {
         var retired: Set<UUID> = []
         /// Rows whose record the store has as new or newer.
         var held = 0
-        /// Check-offs whose habit is nowhere to be found.
+        /// Check-offs and skips whose habit is nowhere to be found.
         var skipped = 0
     }
 
@@ -245,10 +248,11 @@ nonisolated extension SyncDownload {
         var completions = TablePlan()
         var dayOverrides = TablePlan()
         var pauses = TablePlan()
+        var skips = TablePlan()
         /// The account's work days and day start, when the phone takes them.
         var settings: SyncLedger.Settings?
 
-        private var tables: [TablePlan] { [anchors, habits, completions, dayOverrides, pauses] }
+        private var tables: [TablePlan] { [anchors, habits, completions, dayOverrides, pauses, skips] }
         var totalAdded: Int { tables.reduce(0) { $0 + $1.added.count } }
         var totalChanged: Int { tables.reduce(0) { $0 + $1.changed.count } }
         var totalRetired: Int { tables.reduce(0) { $0 + $1.retired.count } }
@@ -280,9 +284,16 @@ nonisolated extension SyncDownload {
         plan.completions = compare(rows.completions, with: store.completions.map { ($0.id, $0.updatedAt) }) { row in
             row.habitID.map(knownHabits.contains) ?? false
         }
+        let storeSkips = store.skips ?? []
+        plan.skips = compare(rows.skips, with: storeSkips.map { ($0.id, $0.updatedAt) }) { row in
+            knownHabits.contains(row.habitID)
+        }
 
         plan.completions.retired = duplicateCompletions(
             merged(rows.completions, over: store.completions.map { SyncCompletionRow($0, accountID: $0.ownerID) }, plan.completions)
+        )
+        plan.skips.retired = duplicateSkips(
+            merged(rows.skips, over: storeSkips.map { SyncSkipRow($0, accountID: $0.ownerID) }, plan.skips)
         )
         plan.dayOverrides.retired = duplicateDayOverrides(
             merged(rows.dayOverrides, over: store.dayOverrides.map { SyncDayOverrideRow($0, accountID: $0.ownerID) }, plan.dayOverrides)
@@ -338,16 +349,26 @@ nonisolated extension SyncDownload {
 
     // MARK: One live record
 
+    private struct HabitDay: Hashable {
+        var habitID: UUID
+        var day: String
+    }
+
     /// Of the check-offs of one habit on one day, all but the earliest.
     private static func duplicateCompletions(_ live: [SyncCompletionRow]) -> Set<UUID> {
-        struct HabitDay: Hashable {
-            var habitID: UUID
-            var day: String
-        }
         var seen: Set<HabitDay> = []
         return Set(live.sorted { first($0, $1, by: \.completedAt, <) }.filter { row in
             guard let habitID = row.habitID else { return false }
             return !seen.insert(HabitDay(habitID: habitID, day: row.day)).inserted
+        }.map(\.id))
+    }
+
+    /// Of the skips of one habit on one day, all but the earliest. A check-off
+    /// of that habit and day is no duplicate of a skip.
+    private static func duplicateSkips(_ live: [SyncSkipRow]) -> Set<UUID> {
+        var seen: Set<HabitDay> = []
+        return Set(live.sorted { first($0, $1, by: \.skippedAt, <) }.filter { row in
+            !seen.insert(HabitDay(habitID: row.habitID, day: row.day)).inserted
         }.map(\.id))
     }
 

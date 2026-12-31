@@ -150,8 +150,7 @@ struct SkipHabitIntent: AppIntent {
         WidgetCenter.shared.reloadAllTimelines()
         await ReminderScheduler.clearDelivered(habitID: id, day: store.dayKey(for: now))
         await ReminderScheduler.refreshAndWait(store: store, askPermission: false)
-        // The skip itself is not sent. This sends what an earlier tap could
-        // not.
+        // Sends the skip, and what an earlier tap could not send.
         await WidgetUpload.shared.send(from: store, changedSince: now)
         return .result()
     }

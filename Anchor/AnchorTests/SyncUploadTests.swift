@@ -29,8 +29,11 @@ private actor StubTransport: AuthTransport {
     /// What every read of a table finds, by the table, and their status.
     private var stored: [String: Data] = [:]
     private var readStatus = 200
+    /// A table the server does not have: 404 for its reads and its uploads.
+    private var missing: String?
 
     func setStored(_ body: Data, in table: String) { stored[table] = body }
+    func setMissing(_ table: String?) { missing = table }
     func setReadStatus(_ status: Int) { readStatus = status }
 
     init(_ answers: [Answer] = [], isHolding: Bool = false) {
@@ -39,8 +42,12 @@ private actor StubTransport: AuthTransport {
     }
 
     func send(_ request: URLRequest) async throws -> (body: Data, status: Int) {
-        if request.httpMethod == "GET" { return (stored[request.table] ?? Data("[]".utf8), readStatus) }
+        if request.httpMethod == "GET" {
+            if request.table == missing { return (Data("{}".utf8), 404) }
+            return (stored[request.table] ?? Data("[]".utf8), readStatus)
+        }
         requests.append(request)
+        if request.table == missing { return (Data(), 404) }
         let answer = answers.isEmpty ? .status(201) : answers.removeFirst()
         arrivals.forEach { $0.resume() }
         arrivals = []
@@ -176,8 +183,8 @@ struct SyncUploadTests {
         )
     }
 
-    /// A store with records in every table, one soft-deleted in each but
-    /// `anchors` and `pauses`.
+    /// A store with records in every table but `skips`, one soft-deleted in
+    /// each but `anchors` and `pauses`.
     func filledStore() throws -> AnchorStore {
         let store = try makeStore()
         let shower = try store.createAnchor(name: "Before shower", sortOrder: 0, now: date(1, hour: 8))
@@ -572,6 +579,90 @@ struct SyncUploadTests {
         await phone.uploader.syncAfterChange(from: store, within: SyncUploader.backgroundLimit)
         #expect(await phone.transport.requests.isEmpty)
         #expect(phone.state.status == SyncStatus())
+    }
+
+    // MARK: Skips
+
+    /// Uploads phone one's changes, has phone two's server hold just those
+    /// rows, and syncs phone two. Returns what each phone sent.
+    private func passOn(
+        from one: Phone, _ store: AnchorStore, to two: Phone, _ other: AnchorStore
+    ) async throws -> (one: [URLRequest], two: [URLRequest]) {
+        let sent = await one.upload(store)
+        for request in sent {
+            let rows = try request.rows.map { row in
+                row.merging(["synced_at": "2026-12-24T13:14:00.268546+00:00"]) { $1 }
+            }
+            await two.transport.setStored(try JSONSerialization.data(withJSONObject: rows), in: request.table)
+        }
+        return (sent, await two.upload(other))
+    }
+
+    @Test func aSkipAndItsUnskipReachTheOtherPhone() async throws {
+        let store = try filledStore()
+        let other = try makeStore()
+        let (one, two) = (try Phone(), try Phone())
+        let habit = try #require(try store.habits().first)
+        _ = try await passOn(from: one, store, to: two, other)
+        #expect(try other.habits().map(\.id) == [habit.id])
+
+        let skip = try #require(try store.skip(habitID: habit.id, at: date(20)))
+        var sent = try await passOn(from: one, store, to: two, other)
+        #expect(sent.one.map(\.table) == ["skips"])
+        // What phone two took is not sent back.
+        #expect(sent.two.isEmpty)
+        let taken = try #require(try other.skips(on: "2026-12-20").first)
+        #expect(taken.id == skip.id && taken.habitID == habit.id && taken.skippedAt == date(20))
+        #expect(taken.ownerID == store.ownerID)
+
+        try store.unskip(skip, now: date(20, hour: 13))
+        sent = try await passOn(from: one, store, to: two, other)
+        #expect(sent.one.map(\.table) == ["skips"])
+        #expect(try sent.one.first?.rows.first?["deleted_at"] as? String == "2026-12-20T18:00:00.000Z")
+        #expect(sent.two.isEmpty)
+        #expect(try other.skips(on: "2026-12-20").isEmpty)
+        #expect(try other.dataExport().skips?.map(\.id) == [skip.id])
+    }
+
+    @Test func aSkipFromBeforeTheFirstSyncIsSentAfterThePauses() async throws {
+        let store = try filledStore()
+        let habit = try #require(try store.habits().first)
+        let skip = try #require(try store.skip(habitID: habit.id, at: date(4)))
+        let phone = try Phone()
+        let requests = await phone.upload(store)
+        #expect(requests.map(\.table) == ["anchors", "habits", "completions", "day_overrides", "pauses", "skips", "settings"])
+        #expect(try requests.first { $0.table == "skips" }?.ids == [skip.id.uuidString])
+        #expect(await phone.upload(store).isEmpty)
+    }
+
+    @Test func withNoSkipsTableTheSyncFailsAndTheOtherRowsStillGo() async throws {
+        let store = try filledStore()
+        let habit = try #require(try store.habits().first)
+        try store.skip(habitID: habit.id, at: date(4))
+        let phone = try Phone()
+        await phone.transport.setMissing("skips")
+        let row = SyncAnchorRow(
+            DataExport.AnchorRecord(
+                id: UUID(), ownerID: UUID(), createdAt: date(1), updatedAt: date(1), deletedAt: nil,
+                name: "With coffee", sortOrder: 1
+            ),
+            accountID: userID
+        )
+        let body = String(decoding: try SyncAnchorRow.requestBody(for: [row]), as: UTF8.self)
+            .replacingOccurrences(of: "}]", with: #","synced_at":"2026-12-20T09:26:12.5+00:00"}]"#)
+        await phone.transport.setStored(Data(body.utf8), in: "anchors")
+
+        #expect(await phone.upload(store).map(\.table)
+            == ["anchors", "habits", "completions", "day_overrides", "pauses", "skips"])
+        #expect(phone.state.status == SyncStatus(lastFinished: nil, failure: "Server error 404"))
+        #expect(try store.anchors().map(\.name) == ["Before shower"])
+        #expect(phone.state.begin(for: userID).ledger.cursors == nil)
+
+        // With the table there, only what is left goes.
+        await phone.transport.setMissing(nil)
+        #expect(await phone.upload(store).map(\.table) == ["skips", "settings"])
+        #expect(try store.anchors().map(\.name) == ["Before shower", "With coffee"])
+        #expect(phone.state.status == SyncStatus(lastFinished: uploadTime, failure: nil))
     }
 
     // MARK: The widget

@@ -23,6 +23,7 @@ nonisolated extension SyncHabitRow: SyncRecordRow {}
 nonisolated extension SyncCompletionRow: SyncRecordRow {}
 nonisolated extension SyncDayOverrideRow: SyncRecordRow {}
 nonisolated extension SyncPauseRow: SyncRecordRow {}
+nonisolated extension SyncSkipRow: SyncRecordRow {}
 
 /// What the server already has for one account, by what was last sent.
 nonisolated struct SyncLedger: Codable, Equatable, Sendable {
@@ -76,6 +77,7 @@ nonisolated struct SyncLedger: Codable, Equatable, Sendable {
         record(rows.completions, heldIn: store.completions.map { ($0.id, $0.updatedAt) }, except: plan.completions.retired)
         record(rows.dayOverrides, heldIn: store.dayOverrides.map { ($0.id, $0.updatedAt) }, except: plan.dayOverrides.retired)
         record(rows.pauses, heldIn: store.pauses.map { ($0.id, $0.updatedAt) }, except: plan.pauses.retired)
+        record(rows.skips, heldIn: (store.skips ?? []).map { ($0.id, $0.updatedAt) }, except: plan.skips.retired)
         if let row = rows.settings {
             let account = Settings(workDays: row.workDays, dayStartMinutes: row.dayStartMinutes)
             if plan.settings == account || account == Settings(store) { settings = account }

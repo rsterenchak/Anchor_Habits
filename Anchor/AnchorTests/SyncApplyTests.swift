@@ -13,7 +13,7 @@ import Testing
 
 private let config = SupabaseConfig(url: "https://sync.test", publishableKey: "test-key")
 private let userID = UUID(uuidString: "AAAAAAAA-0000-0000-0000-000000000001")!
-private let recordTables = ["anchors", "habits", "completions", "day_overrides", "pauses"]
+private let recordTables = ["anchors", "habits", "completions", "day_overrides", "pauses", "skips"]
 
 private let calendar: Calendar = {
     var calendar = Calendar(identifier: .gregorian)
@@ -252,6 +252,14 @@ private final class Phone {
             export.pauses[index].updatedAt = sent(export.pauses[index].updatedAt)
             export.pauses[index].deletedAt = export.pauses[index].deletedAt.map(sent)
         }
+        export.skips = export.skips?.map { skip in
+            var skip = skip
+            skip.createdAt = sent(skip.createdAt)
+            skip.updatedAt = sent(skip.updatedAt)
+            skip.deletedAt = skip.deletedAt.map(sent)
+            skip.skippedAt = sent(skip.skippedAt)
+            return skip
+        }
         return export
     }
 
@@ -286,7 +294,7 @@ private final class Phone {
         let export = try store.dataExport(at: date(5))
         return [
             export.anchors.map(\.id), export.habits.map(\.id), export.completions.map(\.id),
-            export.dayOverrides.map(\.id), export.pauses.map(\.id),
+            export.dayOverrides.map(\.id), export.pauses.map(\.id), (export.skips ?? []).map(\.id),
         ]
     }
 }
@@ -324,7 +332,7 @@ struct SyncApplyTests {
         two = try Phone(server, clock)
     }
 
-    /// Records in every table, some soft-deleted, and times finer than a
+    /// Records in every table but `skips`, some soft-deleted, and times finer than a
     /// millisecond.
     func fill(_ store: AnchorStore) throws {
         func fine(_ day: Int, _ fraction: Double) -> Date { date(day).addingTimeInterval(fraction) }
@@ -472,6 +480,29 @@ struct SyncApplyTests {
         #expect(try await two.sync().uploads.isEmpty)
     }
 
+    @Test func oneHabitSkippedOnBothPhonesLeavesOneSkip() async throws {
+        try fill(one.store)
+        try await syncBoth()
+        func skip(_ phone: Phone, hour: Int) throws -> UUID {
+            let habit = try #require(try phone.store.habits().first)
+            return try #require(try phone.store.skip(habitID: habit.id, at: date(20, hour: hour))).id
+        }
+        let late = try skip(one, hour: 9)
+        let early = try skip(two, hour: 8)
+        clock.advance(minutes: 5)
+        try await one.sync()
+        // Phone two retires phone one's skip, and sends that.
+        #expect(try await two.sync().uploads == ["skips"])
+        try await one.sync()
+        for phone in [one, two] {
+            #expect(try phone.store.skips(on: "2026-12-20").map(\.id) == [early])
+            #expect(try phone.export().skips?.first { $0.id == late }?.deletedAt != nil)
+        }
+        #expect(try two.export() == one.export())
+        #expect(try await one.sync().uploads.isEmpty)
+        #expect(try await two.sync().uploads.isEmpty)
+    }
+
     // MARK: Settings
 
     @Test func changedWorkDaysReachTheOtherPhone() async throws {
@@ -543,6 +574,8 @@ struct SyncApplyTests {
 
     @Test func aCursorReadsFromOneMinuteBeforeIt() async throws {
         try fill(one.store)
+        // So that no table is empty.
+        try one.store.skip(habitID: try #require(try one.store.habits().first).id, at: date(4))
         #expect(try await one.sync().filters.allSatisfy(\.isEmpty))
         // The first sync found an empty account.
         #expect(try await one.sync().filters.allSatisfy(\.isEmpty))
@@ -552,6 +585,7 @@ struct SyncApplyTests {
             "completions": server.column("synced_at", of: "completions").values.max(),
             "day_overrides": server.column("synced_at", of: "day_overrides").values.max(),
             "pauses": server.column("synced_at", of: "pauses").values.max(),
+            "skips": server.column("synced_at", of: "skips").values.max(),
             "settings": server.column("synced_at", of: "settings").values.max(),
         ].compactMapValues { $0 })
 
@@ -560,16 +594,16 @@ struct SyncApplyTests {
         try await one.sync()
         #expect(one.ledger.cursors?["habits"] == "2026-12-24T20:00:00.268546+00:00")
         let requests = try await one.sync()
-        #expect(requests.reads.count == 6)
+        #expect(requests.reads.count == 7)
         #expect(requests.filters.allSatisfy { !$0.isEmpty })
-        #expect(requests.filters[1] == "gte.2026-12-24T19:59:00.269Z")
+        #expect(requests.filters[2] == "gte.2026-12-24T19:59:00.269Z")
         #expect(requests.first { $0.url?.lastPathComponent == "habits" }?.url?.absoluteString
             == "https://sync.test/rest/v1/habits?select=*&synced_at=gte.2026-12-24T19:59:00.269Z"
             + "&order=synced_at.desc,id.desc&limit=500&offset=0")
 
         _ = await server.takeRequests()
         let outcome = await one.uploader.syncNow(from: one.store)
-        #expect(await server.takeRequests().filters == ["", "", "", "", "", ""])
+        #expect(await server.takeRequests().filters == ["", "", "", "", "", "", ""])
         #expect(outcome?.lines == [
             "On your account: 2 habits and 1 check-off.", "The download changed nothing on this phone.",
         ])
@@ -633,7 +667,7 @@ struct SyncApplyTests {
         await server.setReadStatus(503)
         let requests = try await one.sync()
         #expect(requests.reads == ["completions"])
-        #expect(requests.uploads == recordTables)
+        #expect(requests.uploads == recordTables.filter { $0 != "skips" })
         #expect(one.state.status == SyncStatus(lastFinished: nil, failure: "Server error 503"))
         #expect(one.ledger.cursors == nil)
         #expect(try await one.syncNow()?.lines == ["Could not download: Server error 503"])
@@ -711,6 +745,7 @@ struct SyncApplyTests {
             completions: export.completions.map { SyncCompletionRow($0, accountID: userID) },
             dayOverrides: export.dayOverrides.map { SyncDayOverrideRow($0, accountID: userID) },
             pauses: export.pauses.map { SyncPauseRow($0, accountID: userID) },
+            skips: (export.skips ?? []).map { SyncSkipRow($0, accountID: userID) },
             settings: SyncSettingsRow(export, accountID: userID, updatedAt: date(5))
         )
     }
@@ -732,6 +767,55 @@ struct SyncApplyTests {
         #expect(try two.export() == before)
         #expect(mine.name == "Mine")
         #expect(two.settings.workDays == WorkDays.standard.sorted())
+    }
+
+    @Test func aSkipIsAddedAndItsUnskipTaken() throws {
+        try fill(one.store)
+        try two.store.applyDownload(try rows(of: one), lastSent: nil, now: date(24), settings: two.defaults)
+        let habit = try #require(try one.store.habits().first)
+        let skip = try #require(try one.store.skip(habitID: habit.id, at: date(20)))
+        let saves = SaveCounter(two.store)
+
+        // Nothing but the skip.
+        func download() throws -> SyncDownload.Plan {
+            try two.store.applyDownload(
+                SyncDownload.Rows(skips: try rows(of: one).skips), lastSent: nil, now: date(24), settings: two.defaults
+            )
+        }
+        let added = try download()
+        #expect(added == SyncDownload.Plan(skips: .init(added: [skip.id])))
+        #expect(added.changesAnything)
+        #expect(saves.count == 1 && !two.store.context.hasChanges)
+        let taken = try #require(try two.store.skips(on: "2026-12-20").first)
+        #expect(taken.id == skip.id && taken.habitID == habit.id && taken.skippedAt == date(20))
+        #expect(taken.ownerID == one.store.ownerID && taken.createdAt == date(20))
+
+        try one.store.unskip(skip, now: date(20, hour: 13))
+        #expect(try download() == SyncDownload.Plan(skips: .init(changed: [skip.id])))
+        #expect(saves.count == 2)
+        #expect(try two.store.skips(on: "2026-12-20").isEmpty)
+        #expect(try two.export() == one.export())
+    }
+
+    @Test func aSkipIsRolledBackWithTheRest() throws {
+        struct Stop: Error {}
+        try fill(one.store)
+        try two.store.applyDownload(try rows(of: one), lastSent: nil, now: date(24), settings: two.defaults)
+        let habits = try one.store.habits().map(\.id)
+        let mine = try #require(try two.store.skip(habitID: habits[0], at: date(20, hour: 9)))
+        try one.store.skip(habitID: habits[0], at: date(20, hour: 8))
+        try one.store.skip(habitID: habits[1], at: date(20, hour: 8))
+        let before = try two.export()
+        // Adds two skips and retires the phone's own.
+        #expect(throws: Stop.self) {
+            try two.store.applyDownload(try rows(of: one), lastSent: nil, now: date(24), settings: two.defaults) {
+                #expect(mine.deletedAt != nil)
+                throw Stop()
+            }
+        }
+        #expect(!two.store.context.hasChanges)
+        #expect(try two.export() == before)
+        #expect(try two.store.skips(on: "2026-12-20").map(\.id) == [mine.id])
     }
 
     @Test func aChangedRecordKeepsItsOwnerAndItsCreationDate() throws {
