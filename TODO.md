@@ -721,3 +721,19 @@
   - File: `Anchor/Anchor/TodayView.swift`, `Anchor/Shared/TodayStatus.swift`, `Anchor/AnchorTests/TodayStatusTests.swift`
   - Unattended: yes
   <!-- id: e8a3aaf3-cd7a-421b-a3a9-52877a214922 -->
+
+- [ ] **[HIGH]** Keep a good backup when its folder is picked on an empty phone
+  - Type: bug
+  - Description: On a new or reinstalled phone with no habits, picking the iCloud backup folder writes a backup at once. The file is named by the day only, so if the old phone already backed up today, its good file is replaced by one with no habits, and everything since yesterday's is lost. The row sits above "Restore from backup", so this order is likely. `BackupFolder.backUp` never checks whether there is anything to save. If nothing is restored, later empty files push out the good ones too, since seven are kept.
+  - Behavior:
+    1. A store that holds no record at all, deleted ones included, writes no backup and removes none.
+    2. The row then says that there is no backup yet, and the next opening with a habit in the store writes one.
+    3. A store with any record backs up as now, also when every habit in it was deleted.
+    4. The folder is remembered, and "Restore from backup" opens in it as now.
+  - Implementation notes: one small pure function in `BackupFolder.swift` that says whether an export is worth writing, asked before the file's name is made.
+  - Tests: in `BackupFolderTests.swift`: no records, one habit, and only deleted records. The existing tests pass unchanged. Do not render the app during the run.
+  - Out of scope: the file's name and format, how many are kept, the restore, and a phone that was set up with other habits before the folder was picked.
+  - PR: this file is on the gate's list, so leave the pull request open.
+  - File: `Anchor/Anchor/BackupFolder.swift`, `Anchor/AnchorTests/BackupFolderTests.swift`
+  - Unattended: yes
+  <!-- id: 29f5007d-cf2a-4823-87e4-81e269a369e1 -->
