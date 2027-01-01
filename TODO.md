@@ -738,7 +738,7 @@
   - Unattended: yes
   <!-- id: 29f5007d-cf2a-4823-87e4-81e269a369e1 -->
 
-- [ ] **[HIGH]** Keep Anchor open when a reminder is answered from the background
+- [x] **[HIGH]** Keep Anchor open when a reminder is answered from the background — Completed: 2027-01-01
   - Type: bug
   - Description: Answering a reminder while Anchor is closed or in the background crashes the app. It happened four times out of four in the simulator: two taps with the app in the background, one from a cold start, and one Snooze. After a tap the app closes instead of showing Today. All four crash reports stop inside `NotificationDelegate.userNotificationCenter(_:didReceive:)` in `AnchorApp.swift`. That method is `nonisolated` and `async`, so when it returns, Swift calls the system's completion handler from a background thread. With the app in the background, UIKit takes its screenshot in that handler and requires the main thread. With the app in front it doesn't, which is why a tap there works.
   - Behavior:
