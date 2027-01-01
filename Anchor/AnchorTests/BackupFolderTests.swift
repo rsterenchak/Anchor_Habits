@@ -124,6 +124,142 @@ struct BackupFolderTests {
     }
 }
 
+/// The whole backup, from a store to a picked folder. Serialized because the
+/// folder is kept in the App Group's UserDefaults; each test puts back what
+/// was there.
+@MainActor
+@Suite(.serialized)
+struct BackupFolderStoreTests {
+    let calendar: Calendar = {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(identifier: "America/New_York")!
+        return calendar
+    }()
+
+    /// A time on a day of December 2026.
+    func date(_ day: Int, hour: Int = 12) -> Date {
+        calendar.date(from: DateComponents(year: 2026, month: 12, day: day, hour: hour))!
+    }
+
+    func makeStore() throws -> AnchorStore {
+        AnchorStore(
+            container: try AnchorPersistence.makeContainer(inMemory: true),
+            ownerID: UUID(),
+            calendar: calendar
+        )
+    }
+
+    /// Runs `body` with a new folder picked that holds `files`, then deletes
+    /// the folder and puts the backup settings back.
+    func withPickedFolder(holding files: [String: Data], _ body: (URL) async throws -> Void) async throws {
+        let defaults = try #require(UserDefaults(suiteName: OwnerID.appGroup))
+        let keys = ["backupFolderBookmark", "backupFolderName", "lastBackupDate", "lastBackupError"]
+        let saved = keys.map { ($0, defaults.object(forKey: $0)) }
+        let folder = FileManager.default.temporaryDirectory
+            .appendingPathComponent("BackupFolderStoreTests-\(UUID().uuidString)", isDirectory: true)
+        defer {
+            for (key, value) in saved { defaults.set(value, forKey: key) }
+            try? FileManager.default.removeItem(at: folder)
+        }
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        for (name, data) in files {
+            try data.write(to: folder.appendingPathComponent(name))
+        }
+        try BackupFolder.choose(folder)
+        try await body(folder)
+    }
+
+    func contents(of folder: URL) throws -> [String: Data] {
+        let names = try FileManager.default.contentsOfDirectory(atPath: folder.path)
+        return try Dictionary(uniqueKeysWithValues: names.map { ($0, try Data(contentsOf: folder.appendingPathComponent($0))) })
+    }
+
+    // MARK: Worth writing
+
+    @Test func anExportWithNoRecordsIsNotWorthWriting() throws {
+        var export = try makeStore().dataExport(at: date(12), workDays: [2, 3, 4, 5, 6])
+        #expect(!BackupFolder.isWorthWriting(export))
+        // As in a file written before the skip button existed.
+        export.skips = nil
+        #expect(!BackupFolder.isWorthWriting(export))
+    }
+
+    @Test func anExportWithOneHabitIsWorthWriting() throws {
+        let store = try makeStore()
+        try store.createHabit(name: "Vitamins", now: date(11))
+        #expect(BackupFolder.isWorthWriting(try store.dataExport(at: date(12), workDays: [])))
+    }
+
+    @Test func anExportWithOnlyDeletedRecordsIsWorthWriting() throws {
+        let store = try makeStore()
+        let habit = try store.createHabit(name: "Vitamins", now: date(10))
+        try store.deleteHabit(habit, now: date(11))
+        #expect(try store.habits().isEmpty)
+        #expect(BackupFolder.isWorthWriting(try store.dataExport(at: date(12), workDays: [])))
+    }
+
+    /// One record of any single kind is enough.
+    @Test func anExportWithOneRecordOfAnyKindIsWorthWriting() throws {
+        let empty = try makeStore().dataExport(at: date(12), workDays: [])
+        let id = UUID()
+        let now = date(11)
+
+        var anchor = empty
+        anchor.anchors = [.init(id: id, ownerID: id, createdAt: now, updatedAt: now, name: "With coffee", sortOrder: 0)]
+        #expect(BackupFolder.isWorthWriting(anchor))
+
+        var completion = empty
+        completion.completions = [.init(id: id, ownerID: id, createdAt: now, updatedAt: now, completedAt: now, day: "2026-12-11", slotRaw: "primary")]
+        #expect(BackupFolder.isWorthWriting(completion))
+
+        var dayOverride = empty
+        dayOverride.dayOverrides = [.init(id: id, ownerID: id, createdAt: now, updatedAt: now, day: "2026-12-11", dayTypeRaw: "free")]
+        #expect(BackupFolder.isWorthWriting(dayOverride))
+
+        var pause = empty
+        pause.pauses = [.init(id: id, ownerID: id, createdAt: now, updatedAt: now, firstDay: "2026-12-11", lastDay: "2026-12-12", coversAllHabits: true, habitIDs: [])]
+        #expect(BackupFolder.isWorthWriting(pause))
+
+        var skip = empty
+        skip.skips = [.init(id: id, ownerID: id, createdAt: now, updatedAt: now, habitID: id, day: "2026-12-11", skippedAt: now)]
+        #expect(BackupFolder.isWorthWriting(skip))
+    }
+
+    // MARK: Backing up
+
+    @Test func anEmptyStoreLeavesTheFolderAsItIs() async throws {
+        // Eight backups, one more than is kept, the newest from today.
+        let files = Dictionary(uniqueKeysWithValues: (5...12).map {
+            (BackupFolder.fileName(for: date($0), calendar: calendar), Data("good \($0)".utf8))
+        })
+        try await withPickedFolder(holding: files) { folder in
+            let store = try makeStore()
+            await BackupFolder.backUp(store: store, now: date(12))
+
+            #expect(try contents(of: folder) == files)
+            #expect(BackupFolder.bookmark != nil)
+            #expect(BackupFolder.lastBackup == nil)
+            #expect(BackupFolder.rowText(now: date(12), calendar: calendar) == "\(folder.lastPathComponent) · no backup yet")
+        }
+    }
+
+    @Test func theNextOpeningWithAHabitWritesABackup() async throws {
+        try await withPickedFolder(holding: [:]) { folder in
+            let store = try makeStore()
+            await BackupFolder.backUpIfDue(store: store, now: date(12, hour: 9))
+            #expect(try contents(of: folder).isEmpty)
+
+            try store.createHabit(name: "Vitamins", now: date(12, hour: 10))
+            await BackupFolder.backUpIfDue(store: store, now: date(12, hour: 11))
+
+            let data = try #require(try contents(of: folder)["Anchor backup 2026-12-12.json"])
+            #expect(try DataExport.decoded(from: data).habits.map(\.name) == ["Vitamins"])
+            #expect(BackupFolder.lastBackup == date(12, hour: 11))
+            #expect(BackupFolder.rowText(now: date(12), calendar: calendar) == "\(folder.lastPathComponent) · today")
+        }
+    }
+}
+
 /// The file work, against a folder in the temporary directory.
 struct BackupWriterTests {
     func makeFolder() throws -> URL {
