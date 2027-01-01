@@ -690,3 +690,19 @@
   - File: `Anchor/Shared/HabitSkip.swift`, `Anchor/Shared/SyncRows.swift`, `Anchor/Shared/SyncLedger.swift`, `Anchor/Shared/SyncDownload.swift`, `Anchor/Shared/SyncApply.swift`, `Anchor/Shared/WidgetUpload.swift`, `Anchor/AnchorWidget/WidgetIntents.swift`, `Anchor/Anchor/SyncUpload.swift`, `Anchor/AnchorTests/SyncRowsTests.swift`, `Anchor/AnchorTests/SyncDownloadTests.swift`, `Anchor/AnchorTests/SyncApplyTests.swift`, `Anchor/AnchorTests/SyncUploadTests.swift`, `Anchor/AnchorTests/WidgetUploadTests.swift`, `Anchor/AnchorTests/WidgetDownloadTests.swift`, `CLAUDE.md`, `project.md`
   - Unattended: yes
   <!-- id: 2582fd10-0b91-4d77-b0b2-37e2e2a49e1e -->
+
+- [ ] **[HIGH]** Bring the reminders back after a pause of a week or more, without opening the app
+  - Type: bug
+  - Description: Reminders are planned seven days ahead (`ReminderScheduler.days`), and only the app, a widget button or a reminder's own button plans again. A pause of a week covers all seven days, so nothing is planned for the day the habits come back: "Habits resume tomorrow" comes, and then no reminder at all until the app is opened. Without a pause the same happens after seven days with no tap. `project.md` says a pause "comes back on its own on a day chosen when the pause starts" and that "the widget and the reminders keep working when the app itself has not been opened for two weeks."
+  - Behavior:
+    1. While a pause is live or still to come, reminders are planned up to seven days after its last day. The first ones are for the day the habits come back.
+    2. Each ordinary reload of the widget, which iOS does through the day, plans the reminders again, also when nothing came down from the account and when no one is signed in. It never asks for permission.
+    3. A reload that only shows a tap does not plan a second time, since the tap's own code did.
+    4. Without a pause the plan from the app stays seven days long. The cap on pending reminders stays, with the earliest kept, and so does the notice on a pause's last day.
+  - Implementation notes: work the number of days out in `ReminderScheduler.plan(store:now:workDays:)`, in days of the store's `dayClock`, and pass it on; `ReminderPlan` need not change. In `AnchorWidget.swift`, `syncWithAccount` already stops while the reads are held off after a tap; `refreshAndWait(store:askPermission: false)` belongs in both of its paths after that, once per reload.
+  - Tests: in `ReminderSchedulerTests.swift`, with a pause of 1, 7, 14 and 30 days: the first reminder after the pause is on the day the habits come back, and the plan reaches seven days past the last paused day; a pause of some habits leaves the others' reminders as they are; no pause gives seven days. Days that start at 7:30 PM too. The existing tests pass unchanged. Do not render the app during the run.
+  - Out of scope: a background task, the words of any reminder, the cap's number, and what a pause does to streaks.
+  - PR: this file is on the gate's list, so leave the pull request open. Say that the widget's part was not tried on a phone.
+  - File: `Anchor/Shared/ReminderScheduler.swift`, `Anchor/AnchorWidget/AnchorWidget.swift`, `Anchor/AnchorTests/ReminderSchedulerTests.swift`
+  - Unattended: yes
+  <!-- id: 1c69156b-719d-4b93-a6d0-d9aad2adddd6 -->
