@@ -737,3 +737,19 @@
   - File: `Anchor/Anchor/BackupFolder.swift`, `Anchor/AnchorTests/BackupFolderTests.swift`
   - Unattended: yes
   <!-- id: 29f5007d-cf2a-4823-87e4-81e269a369e1 -->
+
+- [ ] **[HIGH]** Keep Anchor open when a reminder is answered from the background
+  - Type: bug
+  - Description: Answering a reminder while Anchor is closed or in the background crashes the app. It happened four times out of four in the simulator: two taps with the app in the background, one from a cold start, and one Snooze. After a tap the app closes instead of showing Today. All four crash reports stop inside `NotificationDelegate.userNotificationCenter(_:didReceive:)` in `AnchorApp.swift`. That method is `nonisolated` and `async`, so when it returns, Swift calls the system's completion handler from a background thread. With the app in the background, UIKit takes its screenshot in that handler and requires the main thread. With the app in front it doesn't, which is why a tap there works.
+  - Behavior:
+    1. A tap with Anchor in the background, or closed, opens it on Today.
+    2. Done, Snooze and the pause reminder's button work as now from the background, with no crash.
+    3. The handler is still called only after the action and what follows it have finished: the reminder refresh, the day's backup and the sync. It is called once, on the main thread, for every kind of answer, an ignored one included.
+    4. A tap with Anchor in front works as now.
+  - Implementation notes: write `didReceive` in its completion handler form, `userNotificationCenter(_:didReceive:withCompletionHandler:)`, in place of the `async` one. Read the action and the user info first, as now, then do the work in a main actor task and call the handler at its end. Only taking `nonisolated` off the `async` form is not enough to rely on, because the generated wrapper still makes the call. Put "do the work, then call the handler on the main thread" in one small function that a test can call. Leave `willPresent`, the delegate's setup in `init` and `ReminderResponder` as they are. Say in the method's comment why it uses this form, so it isn't turned back into `async`.
+  - Tests: in a new `NotificationDelegateTests.swift`, for that small function: the handler is called once, on the main thread, and only after work that waits has finished. Do not render the app during the run.
+  - Out of scope: what each button does, the reminders' text and times, and the widgets.
+  - PR: `AnchorApp.swift` is on the gate's list, so leave the pull request open.
+  - File: `Anchor/Anchor/AnchorApp.swift`, `Anchor/AnchorTests/NotificationDelegateTests.swift`
+  - Unattended: yes
+  <!-- id: cb244d13-a7cc-40e2-8ec5-806457c37f59 -->
