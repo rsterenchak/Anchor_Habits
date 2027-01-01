@@ -880,4 +880,114 @@ struct ReminderSchedulerTests {
         #expect(try store.livePause(at: date(11, 20)) == nil)
         #expect(try store.pauses().map(\.lastDay) == [key(10)])
     }
+
+    // MARK: How far the plan reaches
+
+    /// Every day is a routine day, so nothing but the habits is planned.
+    let everyDay = Set(1...7)
+
+    func makeStore(dayStartMinutes: Int) throws -> AnchorStore {
+        AnchorStore(
+            container: try AnchorPersistence.makeContainer(inMemory: true),
+            ownerID: UUID(),
+            calendar: calendar,
+            dayStartMinutes: dayStartMinutes
+        )
+    }
+
+    /// The days of a habit's planned reminders, in time order.
+    func plannedDays(_ habit: Habit, in store: AnchorStore, now: Date) throws -> [String] {
+        try ReminderScheduler.plan(store: store, now: now, workDays: everyDay)
+            .filter { $0.habitID == habit.id }
+            .map(\.day)
+    }
+
+    @Test(arguments: [1, 7, 14, 30], [0, 19 * 60 + 30])
+    func thePlanReachesSevenDaysPastAPause(length: Int, dayStart: Int) throws {
+        let store = try makeStore(dayStartMinutes: dayStart)
+        let fiber = try store.createHabit(name: "Fiber", reminderMinutes: 7 * 60, now: date(1))
+        // Both are in Dec 10, which a 7:30 PM start begins on Dec 9.
+        let now = dayStart == 0 ? date(10, 6) : date(9, 20)
+        let last = 10 + length - 1
+        try store.setPause(firstDay: key(10), lastDay: key(last), coversAllHabits: true, now: now)
+
+        let plan = try ReminderScheduler.plan(store: store, now: now, workDays: everyDay)
+        #expect(plan.filter { $0.kind == .pauseEnding }.map(\.day) == [key(last)])
+        let back = plan.filter { $0.kind != .pauseEnding }
+        #expect(back.first?.day == key(last + 1))
+        #expect(back.first?.date == date(last + 1, 7))
+        #expect(back.map(\.day) == (1...7).map { key(last + $0) })
+        #expect(back.allSatisfy { $0.habitID == fiber.id })
+    }
+
+    @Test func aPauseStillToComeIsPlannedPastToo() throws {
+        let store = try makeStore()
+        let fiber = try store.createHabit(name: "Fiber", reminderMinutes: 7 * 60, now: date(1))
+        try store.setPause(firstDay: key(13), lastDay: key(19), coversAllHabits: true, now: date(10, 6))
+        #expect(try plannedDays(fiber, in: store, now: date(10, 6)) == (Array(10...12) + Array(20...26)).map(key))
+    }
+
+    @Test(arguments: [1, 7, 14, 30])
+    func aPauseOfSomeHabitsLeavesTheOthersReminders(length: Int) throws {
+        let store = try makeStore()
+        let fiber = try store.createHabit(name: "Fiber", reminderMinutes: 7 * 60, now: date(1))
+        let workout = try store.createHabit(name: "Workout", reminderMinutes: 18 * 60, now: date(1))
+        let now = date(10, 6)
+        let before = try ReminderScheduler.requests(store: store, now: now, workDays: everyDay)
+            .filter { $0.habitID == fiber.id }
+        #expect(before.count == 7)
+
+        let last = 10 + length - 1
+        try store.setPause(
+            firstDay: key(10), lastDay: key(last), coversAllHabits: false, habitIDs: [workout.id], now: now
+        )
+        let after = try ReminderScheduler.requests(store: store, now: now, workDays: everyDay)
+        #expect(Array(after.filter { $0.habitID == fiber.id }.prefix(7)) == before)
+        #expect(try plannedDays(fiber, in: store, now: now) == (10...(last + 7)).map(key))
+        #expect(try plannedDays(workout, in: store, now: now) == (1...7).map { key(last + $0) })
+    }
+
+    @Test(arguments: [0, 19 * 60 + 30])
+    func withoutAPauseThePlanIsSevenDays(dayStart: Int) throws {
+        let store = try makeStore(dayStartMinutes: dayStart)
+        let fiber = try store.createHabit(name: "Fiber", reminderMinutes: 7 * 60, now: date(1))
+        let now = dayStart == 0 ? date(10, 6) : date(9, 20)
+        let sevenDays = (10...16).map(key)
+        #expect(try plannedDays(fiber, in: store, now: now) == sevenDays)
+
+        // A pause that ended yesterday is none.
+        try store.setPause(firstDay: key(5), lastDay: key(9), coversAllHabits: true, now: date(5, 6))
+        #expect(try plannedDays(fiber, in: store, now: now) == sevenDays)
+    }
+
+    @Test func aPauseWhoseHabitsWereDeletedDoesNotLengthenThePlan() throws {
+        let store = try makeStore()
+        let fiber = try store.createHabit(name: "Fiber", reminderMinutes: 7 * 60, now: date(1))
+        let workout = try store.createHabit(name: "Workout", reminderMinutes: 18 * 60, now: date(1))
+        try store.setPause(
+            firstDay: key(10), lastDay: key(23), coversAllHabits: false, habitIDs: [workout.id], now: date(10, 6)
+        )
+        try store.deleteHabit(workout)
+        #expect(try plannedDays(fiber, in: store, now: date(10, 6)) == (10...16).map(key))
+    }
+
+    @Test func theLongerPlanNeverCrowdsOutThePausesEnding() throws {
+        let store = try makeStore()
+        // Three reminders a day each, so the limit is reached on the tenth day.
+        for name in ["Fiber", "Vitamins"] {
+            _ = try store.createHabit(name: name, reminderMinutes: 7 * 60, reminderLevel: .persistent, now: date(1))
+        }
+        let workout = try store.createHabit(name: "Workout", reminderMinutes: 18 * 60, now: date(1))
+        try store.setPause(
+            firstDay: key(10), lastDay: key(30), coversAllHabits: false, habitIDs: [workout.id], now: date(10, 6)
+        )
+
+        let plan = try ReminderScheduler.plan(store: store, now: date(10, 6), workDays: everyDay)
+        #expect(plan.count == ReminderPlan.maxReminders)
+        #expect(plan.last?.kind == .pauseEnding)
+        #expect(plan.last?.date == date(30, 13))
+        // The rest are the earliest: nine whole days of 6, then 5 of the 6.
+        #expect(plan.dropLast().filter { $0.day <= key(18) }.count == 54)
+        #expect(plan.dropLast().filter { $0.day == key(19) }.count == 5)
+    }
 }

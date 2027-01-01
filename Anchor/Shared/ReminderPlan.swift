@@ -103,7 +103,9 @@ nonisolated enum ReminderPlan {
     /// The live pause, the one whose last day is `now`'s day or later, gets
     /// a reminder at 1:00 PM on its last day when it covers a live habit.
     /// It is planned even when the last day is beyond `days` days, because
-    /// the app may not be opened while the habits are paused.
+    /// the app may not be opened while the habits are paused. For the same
+    /// reason it takes the last place when earlier reminders fill
+    /// `maxReminders`.
     static func reminders(
         habits: [Habit],
         completions: [Completion],
@@ -224,11 +226,13 @@ nonisolated enum ReminderPlan {
             }
         }
 
-        return plan
+        let ordered = plan
             .filter { $0.date > now }
             .sorted { $0.date != $1.date ? $0.date < $1.date : $0.identifier < $1.identifier }
-            .prefix(maxReminders)
-            .map { $0 }
+        if let ending = ordered.dropFirst(maxReminders).first(where: { $0.kind == .pauseEnding }) {
+            return ordered.prefix(maxReminders - 1) + [ending]
+        }
+        return Array(ordered.prefix(maxReminders))
     }
 
     /// `reminders(habits:completions:pauses:skips:dayType:now:days:clock:)`

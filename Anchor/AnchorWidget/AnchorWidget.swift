@@ -65,18 +65,21 @@ struct Provider: TimelineProvider {
         }
     }
 
-    /// Takes what changed on the account into the store, and sends what a tap
-    /// could not. Does nothing while the reads are held off, so the reload
-    /// that shows a tap never waits on the network; that tap's own intent
-    /// sends what is left.
+    /// Takes what changed on the account into the store, plans the reminders
+    /// again, and sends what a tap could not. Does nothing while the reads are
+    /// held off, so the reload that shows a tap never waits on the network;
+    /// that tap's own intent plans the reminders and sends what is left.
     @MainActor
     private static func syncWithAccount() async {
         guard !WidgetDownload.shared.isHeldOff,
               let store = try? AnchorStore(container: AnchorPersistence.makeContainer())
         else { return }
         let start = Date.now
-        if await WidgetDownload.shared.run(in: store) {
-            await ReminderScheduler.refreshAndWait(store: store, askPermission: false)
+        let changedRecords = await WidgetDownload.shared.run(in: store)
+        // Also when nothing came down or no one is signed in: the plan reaches
+        // only some days ahead, and the app may stay closed for longer.
+        await ReminderScheduler.refreshAndWait(store: store, askPermission: false)
+        if changedRecords {
             // For the other faces. They find the reads held off.
             WidgetCenter.shared.reloadAllTimelines()
             // A duplicate the download retired is soft-deleted, which the
