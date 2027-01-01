@@ -134,7 +134,8 @@ nonisolated struct TodayStatus: Equatable, Sendable {
     var undoesSkip = false
     /// Freezes banked in the shared pool, from `HabitStats.bankedFreezes`.
     var bankedFreezes: Int = 0
-    /// The pause that covers today, or nil when no pause does.
+    /// The pause that covers today, or nil when no pause does or every habit
+    /// it covers was deleted.
     var pause: TodayPause? = nil
 
     /// Whether the widget shows its paused face: no habit is due today and
@@ -233,6 +234,16 @@ nonisolated struct FreeDayGrid: Equatable, Sendable {
     }
 }
 
+extension HabitPause {
+    /// Whether the pause covers at least one of `habits`, the live ones. The
+    /// Today screen and the widget show no pause that covers none, such as
+    /// one whose habits were all deleted. It stays in the store, where
+    /// `AnchorStore.setPause` takes it over for the next pause.
+    nonisolated func coversAny(of habits: [Habit]) -> Bool {
+        habits.contains { coversAllHabits || habitIDs.contains($0.id) }
+    }
+}
+
 extension AnchorStore {
     /// Today's day type, due habits and undo target, for the day `date` falls in.
     ///
@@ -285,7 +296,7 @@ extension AnchorStore {
         }
 
         var todayPause: TodayPause?
-        if let pause = allPauses.first(where: { $0.contains(today) }) {
+        if let pause = allPauses.first(where: { $0.contains(today) }), pause.coversAny(of: allHabits) {
             todayPause = TodayPause(
                 habitCount: allHabits.filter { pause.covers($0.id, on: today) }.count,
                 coversAllHabits: pause.coversAllHabits,

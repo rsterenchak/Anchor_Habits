@@ -37,7 +37,8 @@ struct TodayView: View {
     @State private var isYesterdayOpen = false
     /// Every live habit, which the pause sheet and banner list.
     @State private var habits: [Habit] = []
-    /// The live pause, whose last day is today or later, or nil.
+    /// The live pause, whose last day is today or later, or nil when there is
+    /// none or every habit it covers was deleted.
     @State private var pause: HabitPause?
     @State private var isPauseSheetShown = false
     @State private var errorMessage: String?
@@ -194,7 +195,7 @@ struct TodayView: View {
         now = .now
         do {
             habits = try store.habits()
-            pause = try store.livePause()
+            pause = try store.livePause().flatMap { $0.coversAny(of: habits) ? $0 : nil }
             status = try store.todayStatus()
             let review = try store.yesterdayReview()
             yesterday = review.hasRows && !YesterdayReview.isHidden(review.day) ? review : nil

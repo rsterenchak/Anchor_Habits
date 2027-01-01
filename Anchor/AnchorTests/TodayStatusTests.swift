@@ -359,6 +359,55 @@ struct TodayStatusTests {
         #expect(status.habits.map(\.name) == ["Fiber"])
     }
 
+    @Test func aPauseOfOnlyADeletedHabitIsNotShown() throws {
+        let store = try makeStore()
+        let workout = try store.createHabit(name: "Workout", now: date(6, 1))
+        // Mondays only, so nothing is due on Thursday.
+        let fiber = try store.createHabit(name: "Fiber", schedule: .weekdays([2]), now: date(6, 2))
+        let leftover = try store.setPause(firstDay: "2026-12-10", lastDay: "2026-12-12", coversAllHabits: false, habitIDs: [workout.id], now: date(10, 8))
+        try store.deleteHabit(workout, now: date(10, 9))
+
+        let status = try store.todayStatus(at: date(10))
+        #expect(status.habits.isEmpty)
+        #expect(status.pause == nil)
+        #expect(!status.showsPausedFace)
+
+        // The leftover stays in the store, and the next pause takes it over.
+        #expect(try store.livePause(at: date(10))?.id == leftover.id)
+        let next = try store.setPause(firstDay: "2026-12-10", lastDay: "2026-12-11", coversAllHabits: false, habitIDs: [fiber.id], now: date(10, 13))
+        #expect(next.id == leftover.id)
+        #expect(try store.todayStatus(at: date(10, 14)).pause
+            == TodayPause(habitCount: 1, coversAllHabits: false, reason: nil, lastDay: "2026-12-11"))
+    }
+
+    @Test func aPauseOfTwoHabitsWithOneDeletedCountsOne() throws {
+        let store = try makeStore()
+        let workout = try store.createHabit(name: "Workout", now: date(6, 1))
+        let fiber = try store.createHabit(name: "Fiber", now: date(6, 2))
+        try store.setPause(firstDay: "2026-12-10", lastDay: "2026-12-12", coversAllHabits: false, habitIDs: [workout.id, fiber.id], now: date(10, 8))
+        try store.deleteHabit(workout, now: date(10, 9))
+
+        let status = try store.todayStatus(at: date(10))
+        #expect(status.pause == TodayPause(habitCount: 1, coversAllHabits: false, reason: nil, lastDay: "2026-12-12"))
+        #expect(status.showsPausedFace)
+    }
+
+    @Test func aPauseOfEveryHabitIsNotShownWhileThereIsNoHabit() throws {
+        let store = try makeStore()
+        let workout = try store.createHabit(name: "Workout", now: date(6, 1))
+        try store.setPause(firstDay: "2026-12-10", lastDay: "2026-12-12", coversAllHabits: true, now: date(10, 8))
+        try store.deleteHabit(workout, now: date(10, 9))
+        let empty = try store.todayStatus(at: date(10))
+        #expect(empty.pause == nil)
+        #expect(!empty.showsPausedFace)
+
+        // It covers a habit added while it runs, so it shows again.
+        try store.createHabit(name: "Fiber", now: date(10, 13))
+        let status = try store.todayStatus(at: date(10, 14))
+        #expect(status.pause == TodayPause(habitCount: 1, coversAllHabits: true, reason: nil, lastDay: "2026-12-12"))
+        #expect(status.showsPausedFace)
+    }
+
     // MARK: Progress bars and the empty face
 
     /// A routine day with these habits, `done` and `skipped` by position.
