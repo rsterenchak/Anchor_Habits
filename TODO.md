@@ -707,7 +707,7 @@
   - Unattended: yes
   <!-- id: 1c69156b-719d-4b93-a6d0-d9aad2adddd6 -->
 
-- [ ] **[LOW]** Show no pause once the habits it covered are deleted
+- [x] **[LOW]** Show no pause once the habits it covered are deleted — Completed: 2027-01-01
   - Type: bug
   - Description: Pause only Workout, then delete Workout. Today keeps a banner that says "0 habits paused" with "Add a day" and "End pause now" for the rest of the pause, the day menu offers "Edit pause…" with nothing ticked, and on a day with nothing due the widget shows the paused face with "0 habits paused. Streaks are held." The reminders already leave such a pause out.
   - Behavior:
