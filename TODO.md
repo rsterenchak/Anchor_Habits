@@ -691,7 +691,7 @@
   - Unattended: yes
   <!-- id: 2582fd10-0b91-4d77-b0b2-37e2e2a49e1e -->
 
-- [ ] **[HIGH]** Bring the reminders back after a pause of a week or more, without opening the app
+- [x] **[HIGH]** Bring the reminders back after a pause of a week or more, without opening the app — Completed: 2027-01-01
   - Type: bug
   - Description: Reminders are planned seven days ahead (`ReminderScheduler.days`), and only the app, a widget button or a reminder's own button plans again. A pause of a week covers all seven days, so nothing is planned for the day the habits come back: "Habits resume tomorrow" comes, and then no reminder at all until the app is opened. Without a pause the same happens after seven days with no tap. `project.md` says a pause "comes back on its own on a day chosen when the pause starts" and that "the widget and the reminders keep working when the app itself has not been opened for two weeks."
   - Behavior:
