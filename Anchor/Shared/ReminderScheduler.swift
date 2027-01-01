@@ -231,14 +231,16 @@ nonisolated enum ReminderText {
 }
 
 /// Keeps the pending local notifications matching `ReminderPlan` for the
-/// next `days` days.
+/// next `days` days, or longer during a pause (`planDays`).
 ///
 /// The app calls it after launch, on each return to the foreground and after
-/// each write. The widget's buttons call it after each write too, with
-/// `askPermission` false so the widget never shows the permission prompt.
+/// each write. The widget calls it after each of its buttons' writes and on
+/// each ordinary reload, with `askPermission` false so it never shows the
+/// permission prompt.
 @MainActor
 enum ReminderScheduler {
-    static let days = 7
+    /// How many days are planned, `now`'s day included, without a pause.
+    nonisolated static let days = 7
 
     /// Posted on the main actor once the notification permission prompt has
     /// been answered, so a screen showing the permission can read it again.
@@ -319,19 +321,35 @@ enum ReminderScheduler {
         return stats.streak(for: habit)
     }
 
+    /// How many days to plan, `now`'s day included: `days`, or up to `days`
+    /// days after the live pause's last day, so the habits it covers have
+    /// reminders once they are back even if the app is not opened meanwhile.
+    /// A pause still to come counts; one that covers none of `habits` does
+    /// not.
+    nonisolated static func planDays(habits: [Habit], pauses: [HabitPause], now: Date, clock: DayClock) -> Int {
+        let today = clock.dayKey(for: now)
+        guard let pause = pauses.first(where: { $0.deletedAt == nil && $0.lastDay >= today }),
+              pause.coversAny(of: habits),
+              let untilLastDay = PauseSummary.days(from: today, to: pause.lastDay, calendar: clock.calendar)
+        else { return days }
+        return untilLastDay + 1 + days
+    }
+
     // MARK: From the store
 
-    /// The plan for the next `days` days starting with `now`'s day, from the
-    /// live habits, completions, pauses and skips and each day's type.
+    /// The plan for the next `planDays` days starting with `now`'s day, from
+    /// the live habits, completions, pauses and skips and each day's type.
     static func plan(store: AnchorStore, now: Date = .now, workDays: Set<Int> = WorkDays.current()) throws -> [PlannedReminder] {
-        ReminderPlan.reminders(
-            habits: try store.habits(),
+        let habits = try store.habits()
+        let pauses = try store.pauses()
+        return ReminderPlan.reminders(
+            habits: habits,
             completions: try store.liveCompletions(),
-            pauses: try store.pauses(),
+            pauses: pauses,
             skips: try store.liveSkips(),
             dayType: try store.dayTypeLookup(workDays: workDays),
             now: now,
-            days: days,
+            days: planDays(habits: habits, pauses: pauses, now: now, clock: store.dayClock),
             clock: store.dayClock
         )
     }
