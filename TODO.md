@@ -754,7 +754,7 @@
   - Unattended: yes
   <!-- id: cb244d13-a7cc-40e2-8ec5-806457c37f59 -->
 
-- [ ] **[MEDIUM]** Give a missed day's last freeze to the longest streak, so a new habit order leaves past streaks alone
+- [x] **[MEDIUM]** Give a missed day's last freeze to the longest streak, so a new habit order leaves past streaks alone — Completed: 2027-01-01
   - Type: bug
   - Description: Moving a habit up or down can change streaks and banked freezes from weeks ago. When two habits are missed on one day and only one freeze is banked, the habit listed first gets it. `replayFreezes()` in `HabitStats.swift` works every past day out again with today's order, because `DaySchedule.dueHabits` returns the habits in routine order. So after a reorder, the freeze of a day long past goes to the other habit, and one streak comes back while the other breaks. Renaming or moving the anchor they hang on can do the same.
   - Behavior:

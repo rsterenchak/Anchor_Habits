@@ -65,9 +65,10 @@ nonisolated enum DayMark: Equatable, Sendable {
 /// - When a day ends with such a habit due and not done, a banked freeze is
 ///   spent on it and its streak holds without growing, but only when there is
 ///   a streak to hold: a habit whose streak is 0 spends none. The habits
-///   missed that day draw on the pool in `DaySchedule.dueHabits` order, after
-///   that day's check-offs have added theirs. With the pool empty the streak
-///   breaks.
+///   missed that day draw on the pool after that day's check-offs have added
+///   theirs, the longest streak first and, in a tie, the habit made first.
+///   The order the habits are listed in plays no part, so a new order leaves
+///   past streaks as they were. With the pool empty the streak breaks.
 /// - A habit neither earns nor uses freezes on days it was times-per-week.
 ///   Those days neither add to its day streak nor break it.
 ///
@@ -450,6 +451,12 @@ nonisolated struct HabitStats {
                 } else if day != today {
                     missed.append(habit)
                 }
+            }
+            missed.sort { lhs, rhs in
+                let left = result.streaks[lhs.id, default: 0]
+                let right = result.streaks[rhs.id, default: 0]
+                if left != right { return left > right }
+                return (lhs.createdAt, lhs.id.uuidString) < (rhs.createdAt, rhs.id.uuidString)
             }
             for habit in missed where result.streaks[habit.id, default: 0] > 0 {
                 if result.banked > 0 {

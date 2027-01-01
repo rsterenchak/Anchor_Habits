@@ -182,23 +182,70 @@ struct HabitStatsTests {
         #expect(HabitStats.maxFreezes == 3)
     }
 
-    @Test func freezesAreSharedAndSpentInDueOrder() throws {
+    @Test(arguments: [true, false])
+    func freezesAreSharedAndTheLongestStreakSpendsFirst(shorterComesFirst: Bool) throws {
         let store = try makeStore()
-        let coffee = try store.createAnchor(name: "With coffee", sortOrder: 0)
-        let sleep = try store.createAnchor(name: "Before sleep", sortOrder: 1)
-        // Fiber earns the only freeze. Vitamins is created later but comes
-        // first in the routine, so it is first in line on Dec 8.
-        let fiber = try store.createHabit(name: "Fiber", anchor: sleep, now: date(1))
-        let vitamins = try store.createHabit(name: "Vitamins", anchor: coffee, now: date(7))
-        try store.setRoutineOrder([vitamins.id, fiber.id])
+        // Fiber earns the only freeze. Vitamins was made first, but its
+        // streak is the shorter one on Dec 8.
+        let vitamins = try store.createHabit(name: "Vitamins", now: date(1, hour: 8))
+        let fiber = try store.createHabit(name: "Fiber", now: date(1))
+        try store.setRoutineOrder(shorterComesFirst ? [vitamins.id, fiber.id] : [fiber.id, vitamins.id])
         let done = try checkOff(store, fiber, 1...7) + checkOff(store, vitamins, [7])
             // Both missed Dec 8, both done Dec 9.
             + checkOff(store, fiber, [9]) + checkOff(store, vitamins, [9])
 
         let stats = try stats(store, done, at: date(10))
-        #expect(stats.streak(for: vitamins) == 2)
-        #expect(stats.streak(for: fiber) == 1)
+        #expect(stats.streak(for: fiber) == 8)
+        #expect(stats.streak(for: vitamins) == 1)
         #expect(stats.bankedFreezes == 0)
+    }
+
+    /// Made at the same moment, the habit with the lower id goes first.
+    @Test(arguments: [true, false], [true, false])
+    func equalStreaksGiveTheFreezeToTheHabitMadeFirst(firstMadeComesFirst: Bool, sameMoment: Bool) throws {
+        let store = try makeStore()
+        // Walk banks the only freeze on Dec 7 and is never missed.
+        let walk = try store.createHabit(name: "Walk", now: date(1))
+        var pair = [
+            try store.createHabit(name: "Fiber", now: date(6, hour: 7)),
+            try store.createHabit(name: "Vitamins", now: date(6, hour: sameMoment ? 7 : 8)),
+        ]
+        if sameMoment { pair.sort { $0.id.uuidString < $1.id.uuidString } }
+        let (first, second) = (pair[0], pair[1])
+        try store.setRoutineOrder([walk.id] + (firstMadeComesFirst ? [first.id, second.id] : [second.id, first.id]))
+        // Both have a streak of 2 when they are missed on Dec 8.
+        let done = try checkOff(store, walk, 1...8) + checkOff(store, first, 6...7) + checkOff(store, second, 6...7)
+
+        let stats = try stats(store, done, at: date(9))
+        #expect(stats.streak(for: first) == 2)
+        #expect(stats.streak(for: second) == 0)
+        #expect(stats.streak(for: walk) == 8)
+        #expect(stats.bankedFreezes == 0)
+    }
+
+    @Test(arguments: [[0, 1, 2], [0, 2, 1], [1, 0, 2], [1, 2, 0], [2, 0, 1], [2, 1, 0]])
+    func everyOrderOfTheHabitsGivesTheSameStreaksAndBank(order: [Int]) throws {
+        let store = try makeStore()
+        let fiber = try store.createHabit(name: "Fiber", now: date(1, month: 11))
+        let vitamins = try store.createHabit(name: "Vitamins", now: date(4, month: 11))
+        let reading = try store.createHabit(name: "Reading", now: date(6, month: 11))
+        // The days left out are the misses. The pool is too small for those of
+        // Nov 9, where only Fiber's streak of 8 holds, and of Nov 21, where
+        // Vitamins' 11 goes before Reading's 10.
+        let done = try checkOff(store, fiber, (1...30).filter { ![9, 18, 28].contains($0) }, month: 11)
+            + checkOff(store, fiber, (1...9).filter { $0 != 6 })
+            + checkOff(store, vitamins, (4...30).filter { ![9, 21, 28].contains($0) }, month: 11)
+            + checkOff(store, vitamins, (1...9).filter { $0 != 3 })
+            + checkOff(store, reading, (6...30).filter { ![9, 18, 21].contains($0) }, month: 11)
+            + checkOff(store, reading, (1...9).filter { $0 != 6 })
+
+        let habits = [fiber, vitamins, reading]
+        try store.setRoutineOrder(order.map { habits[$0].id })
+
+        let stats = try stats(store, done, at: date(10))
+        #expect(habits.map { stats.streak(for: $0) } == [35, 27, 17])
+        #expect(stats.bankedFreezes == 2)
+        #expect(habits.map { stats.thirtyDayPercentage(for: $0) } == [26.0 / 29.0, 26.0 / 29.0, 26.0 / 29.0])
     }
 
     @Test func aMissWithAnEmptyPoolBreaksTheStreak() throws {
