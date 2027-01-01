@@ -753,3 +753,19 @@
   - File: `Anchor/Anchor/AnchorApp.swift`, `Anchor/AnchorTests/NotificationDelegateTests.swift`
   - Unattended: yes
   <!-- id: cb244d13-a7cc-40e2-8ec5-806457c37f59 -->
+
+- [ ] **[MEDIUM]** Give a missed day's last freeze to the longest streak, so a new habit order leaves past streaks alone
+  - Type: bug
+  - Description: Moving a habit up or down can change streaks and banked freezes from weeks ago. When two habits are missed on one day and only one freeze is banked, the habit listed first gets it. `replayFreezes()` in `HabitStats.swift` works every past day out again with today's order, because `DaySchedule.dueHabits` returns the habits in routine order. So after a reorder, the freeze of a day long past goes to the other habit, and one streak comes back while the other breaks. Renaming or moving the anchor they hang on can do the same.
+  - Behavior:
+    1. The habits missed on a day draw on the pool by the streak they had that day, the longest first. In a tie the habit made first goes first.
+    2. Streaks, banked freezes and percentages are the same for any order of the habits, and on both phones.
+    3. Everything else about freezes stays: check-offs add theirs first, a streak of 0 spends none, the pool holds at most 3, and with the pool empty the streak breaks.
+    4. Streaks are still worked out from the records and nothing new is stored. A few past streaks can change once with this version; that is accepted.
+  - Implementation notes: sort `missed` in `replayFreezes()` by streak, then `createdAt`, then `id`, so the order is always settled. Leave `DaySchedule.dueHabits` and the order on the screens, the widget and the reminders as they are. Update the type's comment in `HabitStats.swift`. In `project.md`, in the bullet about freezes, replace only "in the order the habits are listed for that day" with "the longest streak first and, in a tie, the habit made first".
+  - Tests: in `HabitStatsTests.swift`: two habits missed with one freeze, and the longer streak holds whichever is listed first; equal streaks go to the older habit; over some weeks of misses, every order of three habits gives the same streaks and bank. `freezesAreSharedAndSpentInDueOrder` expects the old rule, so change it and say so in the pull request. The other existing tests pass unchanged. Do not render the app during the run.
+  - Out of scope: how freezes are earned, their limit, showing which day was frozen, and times-per-week habits.
+  - PR: `project.md` is on the gate's list, so leave the pull request open.
+  - File: `Anchor/Shared/HabitStats.swift`, `Anchor/AnchorTests/HabitStatsTests.swift`, `project.md`
+  - Unattended: yes
+  <!-- id: 869388df-2b81-428b-894e-01c0f715e786 -->
