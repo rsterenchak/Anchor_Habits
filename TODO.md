@@ -706,3 +706,18 @@
   - File: `Anchor/Shared/ReminderScheduler.swift`, `Anchor/AnchorWidget/AnchorWidget.swift`, `Anchor/AnchorTests/ReminderSchedulerTests.swift`
   - Unattended: yes
   <!-- id: 1c69156b-719d-4b93-a6d0-d9aad2adddd6 -->
+
+- [ ] **[LOW]** Show no pause once the habits it covered are deleted
+  - Type: bug
+  - Description: Pause only Workout, then delete Workout. Today keeps a banner that says "0 habits paused" with "Add a day" and "End pause now" for the rest of the pause, the day menu offers "Edit pause…" with nothing ticked, and on a day with nothing due the widget shows the paused face with "0 habits paused. Streaks are held." The reminders already leave such a pause out.
+  - Behavior:
+    1. A pause that covers no live habit shows no banner on Today and no paused face on the widget, and the day menu offers a new pause.
+    2. Saving a new pause then works as if there were none.
+    3. A pause of all habits with no habit left shows nothing either. Once a habit it covers exists again, it shows as now.
+    4. A pause that still covers one live habit shows with the right count.
+  - Implementation notes: `TodayView.load()` and the `todayPause` part of `AnchorStore.todayStatus` in `TodayStatus.swift` are the two places. The leftover record stays in the store; `setPause` takes it over for the next pause. Keep the rule in one small function that both use.
+  - Tests: in `TodayStatusTests.swift`, a pause of one habit that is then deleted gives no pause, one of two habits with one deleted counts one, and a pause of all habits with none left gives none. The existing tests pass unchanged. Do not render the app during the run.
+  - Out of scope: deleting or changing the stored pause, streaks, and the reminders.
+  - File: `Anchor/Anchor/TodayView.swift`, `Anchor/Shared/TodayStatus.swift`, `Anchor/AnchorTests/TodayStatusTests.swift`
+  - Unattended: yes
+  <!-- id: e8a3aaf3-cd7a-421b-a3a9-52877a214922 -->
