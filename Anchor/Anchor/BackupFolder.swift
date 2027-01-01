@@ -9,7 +9,8 @@
 //  The folder is kept as a security-scoped bookmark in the App Group's
 //  UserDefaults. Files are written through file coordination so an iCloud
 //  Drive folder works. A failed backup is recorded for the row to show and
-//  never stops the app.
+//  never stops the app. A store with no record in it is not backed up, so a
+//  new phone never replaces a good backup with an empty one.
 //
 //  Writing to the folder from a background launch, as a reminder's Done
 //  button does, has not been confirmed to work.
@@ -30,6 +31,18 @@ enum BackupFolder {
         guard hasFolder else { return false }
         guard let lastBackup else { return true }
         return !calendar.isDate(lastBackup, inSameDayAs: now)
+    }
+
+    /// Whether an export holds any record, soft-deleted ones included. One
+    /// with none is not worth writing: it would replace the day's good backup
+    /// from another phone, and in time push the other good ones out.
+    nonisolated static func isWorthWriting(_ export: DataExport) -> Bool {
+        !(export.habits.isEmpty
+            && export.anchors.isEmpty
+            && export.completions.isEmpty
+            && export.dayOverrides.isEmpty
+            && export.pauses.isEmpty
+            && (export.skips ?? []).isEmpty)
     }
 
     /// "Anchor backup 2026-12-12.json", with the local day of `date`.
@@ -163,7 +176,8 @@ enum BackupFolder {
 
     /// Writes a backup now, due or not, then deletes the app's backups beyond
     /// the newest seven. The outcome is recorded for the row; nothing is
-    /// thrown. Call only with a store that opened.
+    /// thrown. A store with no record writes, deletes and records nothing, so
+    /// a backup stays due. Call only with a store that opened.
     static func backUp(store: AnchorStore, now: Date = .now) async {
         guard let bookmark, !isBackingUp else { return }
         isBackingUp = true
@@ -172,7 +186,9 @@ enum BackupFolder {
             NotificationCenter.default.post(name: didChange, object: nil)
         }
         do {
-            let data = try store.exportData(at: now)
+            let export = try store.dataExport(at: now)
+            guard isWorthWriting(export) else { return }
+            let data = try export.encoded()
             let name = fileName(for: now, calendar: store.calendar)
             // File coordination can wait on iCloud, so it runs off the main actor.
             let refreshed = try await Task.detached(priority: .utility) {
