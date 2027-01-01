@@ -722,7 +722,7 @@
   - Unattended: yes
   <!-- id: e8a3aaf3-cd7a-421b-a3a9-52877a214922 -->
 
-- [ ] **[HIGH]** Keep a good backup when its folder is picked on an empty phone
+- [x] **[HIGH]** Keep a good backup when its folder is picked on an empty phone — Completed: 2027-01-01
   - Type: bug
   - Description: On a new or reinstalled phone with no habits, picking the iCloud backup folder writes a backup at once. The file is named by the day only, so if the old phone already backed up today, its good file is replaced by one with no habits, and everything since yesterday's is lost. The row sits above "Restore from backup", so this order is likely. `BackupFolder.backUp` never checks whether there is anything to save. If nothing is restored, later empty files push out the good ones too, since seven are kept.
   - Behavior:
