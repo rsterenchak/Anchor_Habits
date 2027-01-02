@@ -198,15 +198,16 @@ struct BackupFolderStoreTests {
         #expect(BackupFolder.isWorthWriting(try store.dataExport(at: date(12), workDays: [])))
     }
 
-    /// One record of any single kind is enough.
-    @Test func anExportWithOneRecordOfAnyKindIsWorthWriting() throws {
+    /// A check-off alone is enough; a record of any other kind without a
+    /// habit is not.
+    @Test func withoutAHabitOnlyACheckOffIsWorthWriting() throws {
         let empty = try makeStore().dataExport(at: date(12), workDays: [])
         let id = UUID()
         let now = date(11)
 
         var anchor = empty
         anchor.anchors = [.init(id: id, ownerID: id, createdAt: now, updatedAt: now, name: "With coffee", sortOrder: 0)]
-        #expect(BackupFolder.isWorthWriting(anchor))
+        #expect(!BackupFolder.isWorthWriting(anchor))
 
         var completion = empty
         completion.completions = [.init(id: id, ownerID: id, createdAt: now, updatedAt: now, completedAt: now, day: "2026-12-11", slotRaw: "primary")]
@@ -214,15 +215,15 @@ struct BackupFolderStoreTests {
 
         var dayOverride = empty
         dayOverride.dayOverrides = [.init(id: id, ownerID: id, createdAt: now, updatedAt: now, day: "2026-12-11", dayTypeRaw: "free")]
-        #expect(BackupFolder.isWorthWriting(dayOverride))
+        #expect(!BackupFolder.isWorthWriting(dayOverride))
 
         var pause = empty
         pause.pauses = [.init(id: id, ownerID: id, createdAt: now, updatedAt: now, firstDay: "2026-12-11", lastDay: "2026-12-12", coversAllHabits: true, habitIDs: [])]
-        #expect(BackupFolder.isWorthWriting(pause))
+        #expect(!BackupFolder.isWorthWriting(pause))
 
         var skip = empty
         skip.skips = [.init(id: id, ownerID: id, createdAt: now, updatedAt: now, habitID: id, day: "2026-12-11", skippedAt: now)]
-        #expect(BackupFolder.isWorthWriting(skip))
+        #expect(!BackupFolder.isWorthWriting(skip))
     }
 
     // MARK: Backing up
@@ -240,6 +241,33 @@ struct BackupFolderStoreTests {
             #expect(BackupFolder.bookmark != nil)
             #expect(BackupFolder.lastBackup == nil)
             #expect(BackupFolder.rowText(now: date(12), calendar: calendar) == "\(folder.lastPathComponent) · no backup yet")
+        }
+    }
+
+    @Test func aStoreWithOnlyADayOverrideLeavesTheFolderAsItIs() async throws {
+        // Eight backups, one more than is kept, the newest from today.
+        let files = Dictionary(uniqueKeysWithValues: (5...12).map {
+            (BackupFolder.fileName(for: date($0), calendar: calendar), Data("good \($0)".utf8))
+        })
+        try await withPickedFolder(holding: files) { folder in
+            let store = try makeStore()
+            try store.setDayType(.free, for: "2026-12-12", now: date(12, hour: 8))
+            await BackupFolder.backUpIfDue(store: store, now: date(12, hour: 9))
+
+            #expect(try contents(of: folder) == files)
+            #expect(BackupFolder.lastBackup == nil)
+            #expect(BackupFolder.lastError == nil)
+            #expect(BackupFolder.rowText(now: date(12), calendar: calendar) == "\(folder.lastPathComponent) · no backup yet")
+
+            // The backup stayed due, so the next opening with a habit writes it.
+            try store.createHabit(name: "Vitamins", now: date(12, hour: 10))
+            await BackupFolder.backUpIfDue(store: store, now: date(12, hour: 11))
+
+            let data = try #require(try contents(of: folder)["Anchor backup 2026-12-12.json"])
+            let export = try DataExport.decoded(from: data)
+            #expect(export.habits.map(\.name) == ["Vitamins"])
+            #expect(export.dayOverrides.map(\.day) == ["2026-12-12"])
+            #expect(BackupFolder.lastBackup == date(12, hour: 11))
         }
     }
 
