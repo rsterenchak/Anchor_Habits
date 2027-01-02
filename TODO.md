@@ -799,3 +799,16 @@
   - File: `Anchor/AnchorWidget/WidgetIntents.swift`, `Anchor/AnchorWidget/AnchorWidget.swift`, `Anchor/Shared/TodayStatus.swift`, `Anchor/Shared/AnchorStore.swift`, `Anchor/AnchorTests/HabitSkipTests.swift`, `Anchor/AnchorTests/TodayStatusTests.swift`
   - Unattended: yes
   <!-- id: a5d8aa78-ebf2-4160-bdb9-e27fadb05da5 -->
+
+- [ ] **[LOW]** Keep Stats quick when the history is long
+  - Type: bug
+  - Description: Stats gets slower with every month of use. For each habit and each of up to 56 days, `isDueGivenEarlierDays` in `HabitStats.swift` goes through every check-off ever made to find those up to that day, and `dailyScore(on:)` does it again for each day it scores. `DaySchedule.dueHabits` then throws away all but that day's own week. With ten habits and a year of check-offs that is millions of steps each time Stats opens.
+  - Behavior:
+    1. Every number, circle, bar and streak on Stats, Habits, Today and the widget is the same as before.
+    2. The work for one day depends on that week's check-offs, not on the whole history.
+  - Implementation notes: both places can take the check-offs from `completionsByDay`, which the type already builds, for the days of that day's week up to the day itself. `DayClock.weekDayKeys(of:)` names them, and a `DayKey` compares in date order. One private helper serves both. Keep the comments on why later days are left out.
+  - Tests: in `HabitStatsTests.swift`: for a times-per-week habit with check-offs in several weeks, and with a day that starts at 3 AM and at 8 PM, the week's pattern and the daily score match the numbers worked out by hand, also for a past week whose target was met after the day asked about. The existing tests pass unchanged. Add no test that measures time. Do not render the app during the run.
+  - Out of scope: loading the tab in the background, and any change to what counts as due.
+  - File: `Anchor/Shared/HabitStats.swift`, `Anchor/AnchorTests/HabitStatsTests.swift`
+  - Unattended: yes
+  <!-- id: 62cb7ed3-7866-4edb-97b9-d00f7055e365 -->
