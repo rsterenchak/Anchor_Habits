@@ -62,6 +62,10 @@
   "content_holds_skip": [
     "Anchor/Anchor/HabitsView.swift",
     "Anchor/Anchor/BackupFolder.swift",
+    "Anchor/Shared/DayClock.swift",
+    "Anchor/Shared/DayTypeResolver.swift",
+    "Anchor/Shared/YesterdayReview.swift",
+    "Anchor/Shared/WidgetLock.swift",
     "Anchor/AnchorWidget/AnchorWidget.swift",
     "Anchor/AnchorWidget/AnchorWidgetBundle.swift",
     "Anchor/AnchorWidget/WidgetIntents.swift"
