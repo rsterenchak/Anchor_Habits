@@ -947,6 +947,67 @@ struct HabitStatsTests {
         #expect(WeekdayPatternRow.shade(for: 0) == 0.15)
     }
 
+    // MARK: Days judged by their own week
+
+    /// Worked out by hand for a habit due twice a week. Its days start at 3 AM
+    /// and it is checked off half an hour before they end, or at 8 PM and it is
+    /// checked off half an hour in: both on another calendar date than the day's.
+    @Test(arguments: [(180, 1410), (1200, 30)])
+    func aTimesPerWeekDayCountsOnlyTheEarlierCheckOffsOfItsWeek(dayStart: Int, minutesIn: Int) throws {
+        let store = AnchorStore(
+            container: try AnchorPersistence.makeContainer(inMemory: true),
+            ownerID: UUID(),
+            calendar: calendar,
+            dayStartMinutes: dayStart
+        )
+        func moment(_ day: Int, month: Int = 12) throws -> Date {
+            let key = DayKey.string(for: date(day, month: month), calendar: calendar)
+            return try #require(store.dayClock.start(ofDay: key)).addingTimeInterval(Double(minutesIn) * 60)
+        }
+        let workout = try store.createHabit(name: "Workout", schedule: .timesPerWeek(2), now: moment(15, month: 11))
+        // Nov 15 to 21: met on Wednesday. Nov 22 to 28: met on Saturday.
+        // Nov 29 to Dec 5: met on Monday, and done once more on Friday.
+        // Dec 6 to 12: once so far.
+        for day in [16, 18, 27, 28, 29, 30] {
+            try store.recordCompletion(of: workout, slot: .primary, at: moment(day, month: 11))
+        }
+        for day in [4, 8] {
+            try store.recordCompletion(of: workout, slot: .primary, at: moment(day))
+        }
+
+        let stats = try store.habitStats(at: moment(10), workDays: WorkDays.standard)
+        // Sunday first: 1 of 4, 2 of 4, 1 of 3, 1 of 3, 0 of 1, 1 of 1, 1 of 1.
+        #expect(stats.weekdayPattern(for: workout) == [0.25, 0.5, 1.0 / 3.0, 1.0 / 3.0, 0, 1, 1])
+
+        let missed = DailyScore(done: 0, due: 1)
+        let done = DailyScore(done: 1, due: 1)
+        let notDue = DailyScore(done: 0, due: 0)
+        #expect(try stats.weekDailyScores(inWeekOf: moment(18, month: 11))
+            == [missed, done, missed, done, notDue, notDue, notDue])
+        // Friday and Saturday met the target only after these days.
+        #expect(try stats.weekDailyScores(inWeekOf: moment(25, month: 11))
+            == [missed, missed, missed, missed, missed, done, done])
+        #expect(try stats.weekDailyScores(inWeekOf: moment(2))
+            == [done, done, notDue, notDue, notDue, notDue, notDue])
+        #expect(try stats.weekDailyScores(inWeekOf: moment(10))
+            == [missed, missed, done, missed, missed, nil, nil])
+    }
+
+    @Test func historyStartsOnTheEarliestLiveCheckOffBeforeTheHabitWasMade() throws {
+        let store = try makeStore()
+        let fiber = try store.createHabit(name: "Fiber", now: date(8))
+        // Recorded out of order; the one of Dec 3 is undone.
+        let done = try checkOff(store, fiber, [9, 5, 7, 3])
+        try store.undo(try #require(done.last))
+
+        let stats = try stats(store, done, at: date(10))
+        #expect(stats.dailyScore(on: date(3)) == DailyScore(done: 0, due: 0))
+        #expect(stats.dailyScore(on: date(4)) == DailyScore(done: 0, due: 0))
+        #expect(stats.dailyScore(on: date(5)) == DailyScore(done: 1, due: 1))
+        #expect(stats.dailyScore(on: date(6)) == DailyScore(done: 0, due: 1))
+        #expect(stats.thirtyDayPercentage(for: fiber) == 3.0 / 5.0)
+    }
+
     // MARK: On time or rescued
 
     @Test func onTimeOrRescuedSplitsDueRoutineDaysBySlot() throws {

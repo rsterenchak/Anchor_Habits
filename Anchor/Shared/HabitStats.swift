@@ -92,15 +92,16 @@ nonisolated struct HabitStats {
     /// The day type of the day a date falls in.
     let dayType: (Date) -> DayType
 
-    /// The live completions, for working out which habits are due on a day.
-    private let completions: [Completion]
-    /// The live completions by their `DayKey` string.
+    /// The live completions by their `DayKey` string, for working out which
+    /// habits are due on a day.
     private let completionsByDay: [String: [Completion]]
     /// For each habit, the `DayKey` strings of the days it was checked off.
     private let doneDays: [UUID: Set<String>]
     /// For each habit and `DayKey` string, the slot of that day's earliest
     /// check-off.
     private let doneSlots: [UUID: [String: CompletionSlot]]
+    /// For each habit, the moment of its earliest check-off.
+    private let firstDone: [UUID: Date]
     /// Streaks and the freeze pool after replaying every day up to `date`.
     private var replay = FreezeReplay()
 
@@ -119,19 +120,21 @@ nonisolated struct HabitStats {
         self.dayType = dayType
 
         let live = completions.filter { $0.deletedAt == nil }
-        self.completions = live
         self.completionsByDay = Dictionary(grouping: live, by: \.day)
         var doneDays: [UUID: Set<String>] = [:]
         var doneSlots: [UUID: [String: CompletionSlot]] = [:]
+        var firstDone: [UUID: Date] = [:]
         for completion in live.sorted(by: { $0.completedAt < $1.completedAt }) {
             guard let id = completion.habit?.id else { continue }
             doneDays[id, default: []].insert(completion.day)
+            if firstDone[id] == nil { firstDone[id] = completion.completedAt }
             if doneSlots[id]?[completion.day] == nil {
                 doneSlots[id, default: [:]][completion.day] = completion.slot
             }
         }
         self.doneDays = doneDays
         self.doneSlots = doneSlots
+        self.firstDone = firstDone
         self.replay = replayFreezes()
     }
 
@@ -262,15 +265,11 @@ nonisolated struct HabitStats {
     func dailyScore(on day: Date? = nil) -> DailyScore {
         let day = day ?? date
         let start = clock.startOfDay(for: day)
-        let key = clock.dayKey(for: day)
-        // Only the days up to this one count toward its week's target, and
-        // `DaySchedule` leaves this day's own out; it would also count later
-        // days of a past week.
         let due = DaySchedule.dueHabits(
             habits.filter { startDay(of: $0) <= start },
             on: day,
             dayType: dayType(day),
-            weekCompletions: completions.filter { $0.day <= key },
+            weekCompletions: weekCompletions(upTo: day),
             pauses: pauses,
             clock: clock
         )
@@ -499,19 +498,30 @@ nonisolated struct HabitStats {
     }
 
     /// Whether `habit` is due on `day`, counting only the days before it
-    /// toward a times-per-week target; `DaySchedule` alone would also count
-    /// later days of a past week. `day`'s own completions are passed so a
-    /// paused day that was checked off stays due.
+    /// toward a times-per-week target.
     private func isDueGivenEarlierDays(_ habit: Habit, on day: Date) -> Bool {
-        let key = clock.dayKey(for: day)
-        return !DaySchedule.dueHabits(
+        !DaySchedule.dueHabits(
             [habit],
             on: day,
             dayType: dayType(day),
-            weekCompletions: completions.filter { $0.day <= key },
+            weekCompletions: weekCompletions(upTo: day),
             pauses: pauses,
             clock: clock
         ).isEmpty
+    }
+
+    /// The live completions of the week of the day `day` falls in, up to and
+    /// including that day.
+    ///
+    /// Only the days up to this one count toward its week's target;
+    /// `DaySchedule` alone would also count later days of a past week. It
+    /// leaves the day's own out of the target, but needs them so a paused day
+    /// that was checked off stays due.
+    private func weekCompletions(upTo day: Date) -> [Completion] {
+        let key = clock.dayKey(for: day)
+        return clock.weekDayKeys(of: day)
+            .filter { $0 <= key }
+            .flatMap { completionsByDay[$0] ?? [] }
     }
 
     /// Whether a pause covers `habit` on `day`.
@@ -538,10 +548,7 @@ nonisolated struct HabitStats {
     /// it was created and the day of its first completion.
     private func startDay(of habit: Habit) -> Date {
         let created = clock.startOfDay(for: habit.createdAt)
-        let firstDone = completions
-            .filter { $0.habit?.id == habit.id }
-            .map { clock.startOfDay(for: $0.completedAt) }
-            .min()
-        return min(created, firstDone ?? created)
+        guard let firstDone = firstDone[habit.id] else { return created }
+        return min(created, clock.startOfDay(for: firstDone))
     }
 }
