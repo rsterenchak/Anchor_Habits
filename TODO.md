@@ -785,7 +785,7 @@
   - Unattended: yes
   <!-- id: b57319f0-d24a-45c3-b146-f6d35857c191 -->
 
-- [ ] **[MEDIUM]** Make a second quick tap on the widget's Undo take nothing more back
+- [x] **[MEDIUM]** Make a second quick tap on the widget's Undo take nothing more back — Completed: 2027-01-02
   - Type: bug
   - Description: Check off Fiber and then Vitamins, and tap "Undo Vitamins" on the widget twice, as one does when the first tap seems to do nothing. Both are taken back: the first tap undoes Vitamins, and the second, made while the chip still says "Undo Vitamins", undoes Fiber. `UndoCheckOffIntent` in `WidgetIntents.swift` carries no record of what its chip named, and `undoLatestAct` takes back whatever is latest when it runs.
   - Behavior:
