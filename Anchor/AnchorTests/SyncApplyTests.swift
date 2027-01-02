@@ -542,6 +542,44 @@ struct SyncApplyTests {
         #expect(try await two.sync().uploads.isEmpty)
     }
 
+    // Monday is the 21st, and the syncs are on Thursday the 24th.
+    @Test(arguments: [true, false])
+    func aPauseOnEachPhoneKeepsTheDaysBeforeTheLaterOne(mondaysPhoneSyncsFirst: Bool) async throws {
+        let monday = try one.store.setPause(
+            firstDay: "2026-12-21", lastDay: "2026-12-27", reason: .sick, coversAllHabits: true, now: date(21)
+        ).id
+        let thursday = try two.store.setPause(
+            firstDay: "2026-12-24", lastDay: "2026-12-26", coversAllHabits: true, now: date(24, hour: 7)
+        ).id
+        let (first, second) = mondaysPhoneSyncsFirst ? (one, two) : (two, one)
+        try await first.sync()
+        clock.advance(minutes: 5)
+        // The second phone shortens Monday's pause, and sends that.
+        #expect(try await second.sync().uploads == ["pauses"])
+        #expect(await server.column("last_day", of: "pauses")[monday.uuidString.lowercased()] == "2026-12-23")
+        clock.advance(minutes: 5)
+        #expect(try await first.sync().uploads.isEmpty)
+
+        for phone in [one, two] {
+            let pauses = try phone.store.pauses()
+            #expect(pauses.map(\.id) == [monday, thursday])
+            #expect(pauses.map(\.firstDay) == ["2026-12-21", "2026-12-24"])
+            #expect(pauses.map(\.lastDay) == ["2026-12-23", "2026-12-26"])
+            #expect(pauses.map(\.reason) == [.sick, nil])
+            #expect(pauses.last?.updatedAt == date(24, hour: 7))
+        }
+        #expect(try two.export() == one.export())
+
+        for phone in [one, two] {
+            clock.advance(minutes: 5)
+            let (before, shown) = (try phone.export(), phone.timesShown)
+            #expect(try await phone.sync().uploads.isEmpty)
+            #expect(try await phone.syncNow()?.lines.last == "The download changed nothing on this phone.")
+            #expect(try phone.export() == before)
+            #expect(phone.timesShown == shown)
+        }
+    }
+
     // MARK: Settings
 
     @Test func changedWorkDaysReachTheOtherPhone() async throws {
@@ -855,6 +893,36 @@ struct SyncApplyTests {
         #expect(!two.store.context.hasChanges)
         #expect(try two.export() == before)
         #expect(try two.store.skips(on: "2026-12-20").map(\.id) == [mine.id])
+    }
+
+    @Test func aShortenedPauseIsStoredAndASecondDownloadChangesNothing() throws {
+        let monday = try one.store.setPause(
+            firstDay: "2026-12-21", lastDay: "2026-12-27", reason: .sick, coversAllHabits: true, now: date(21)
+        )
+        try two.store.setPause(firstDay: "2026-12-24", lastDay: "2026-12-26", coversAllHabits: true, now: date(24, hour: 7))
+        let rows = try rows(of: one)
+        let saves = SaveCounter(two.store)
+        func download(at now: Date) throws -> SyncDownload.Plan {
+            try two.store.applyDownload(rows, lastSent: nil, now: now, settings: two.defaults)
+        }
+
+        let plan = try download(at: date(24))
+        #expect(plan.pauses == .init(added: [monday.id], shortened: [monday.id: "2026-12-23"]))
+        let found = try #require(try two.store.pauses().first)
+        #expect(found.id == monday.id && found.firstDay == "2026-12-21" && found.lastDay == "2026-12-23")
+        #expect(found.updatedAt == date(24) && found.createdAt == date(21) && found.deletedAt == nil)
+        #expect(found.reason == .sick && found.ownerID == one.store.ownerID)
+        // The row is not taken as sent, even when its time is the same.
+        var ledger = SyncLedger(userID: userID)
+        var sameTime = rows
+        sameTime.pauses[0].updatedAt = date(24)
+        ledger.record(sameTime, heldIn: try two.store.dataExport(), plan: plan)
+        #expect(!ledger.holds(sameTime.pauses[0]))
+
+        // The server still has the pause as it was.
+        #expect(try download(at: date(24, hour: 13)) == SyncDownload.Plan(pauses: .init(held: 1)))
+        #expect(saves.count == 1)
+        #expect(try two.store.pauses().map(\.lastDay) == ["2026-12-23", "2026-12-26"])
     }
 
     @Test func aChangedRecordKeepsItsOwnerAndItsCreationDate() throws {

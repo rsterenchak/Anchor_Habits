@@ -675,21 +675,21 @@ struct SyncDownloadTests {
         #expect(plan(tie, into: phone).dayOverrides == .init(added: [id(9), id(11)], retired: [id(10), id(11)]))
     }
 
-    @Test func thePauseUpdatedLastStaysAndOnlyWhatOverlapsItGoes() {
+    @Test func thePauseUpdatedLastStaysAndWhatOverlapsItIsShortened() {
         let phone = export(pauses: [pause(10, "2026-12-10", "2026-12-14", updated: date(5))])
         let server = export(pauses: [
-            // Shares its first day with the end of 10, so 10 goes.
+            // Shares its first day with the end of 10, so 10 ends a day earlier.
             pause(11, "2026-12-14", "2026-12-16", updated: date(6)),
-            // Overlaps only 10, which does not stay.
+            // Overlaps only 10, on a day it keeps.
             pause(12, "2026-12-08", "2026-12-10", updated: date(4)),
             pause(13, "2026-12-17", "2026-12-18", updated: date(3)),
             pause(14, "2026-12-01", "2026-12-31", updated: date(7), deleted: date(7)),
         ])
         #expect(plan(server, into: phone).pauses == .init(
-            added: [id(11), id(12), id(13), id(14)], retired: [id(10)]
+            added: [id(11), id(12), id(13), id(14)], shortened: [id(10): "2026-12-13", id(12): "2026-12-09"]
         ))
         let tie = export(pauses: [pause(9, "2026-12-12", "2026-12-20", updated: date(5))])
-        #expect(plan(tie, into: phone).pauses == .init(added: [id(9)], retired: [id(10)]))
+        #expect(plan(tie, into: phone).pauses == .init(added: [id(9)], shortened: [id(10): "2026-12-11"]))
     }
 
     // The phone's export is made on 2026-12-05.
@@ -704,12 +704,64 @@ struct SyncDownloadTests {
         #expect(plan(export(), into: export(pauses: [endedLater, next])).pauses == .init())
     }
 
-    @Test func overlappingPausesThatHaveNotEndedLeaveOne() {
+    @Test func overlappingPausesThatHaveNotEndedLeaveNoDayInBoth() {
         let newer = pause(11, "2026-12-04", "2026-12-10", updated: date(5))
         for lastDay in ["2026-12-05", "2026-12-06"] {
             let older = pause(10, "2026-12-01", lastDay, updated: date(4))
-            #expect(plan(export(), into: export(pauses: [older, newer])).pauses == .init(retired: [id(10)]), "\(lastDay)")
+            #expect(
+                plan(export(), into: export(pauses: [older, newer])).pauses == .init(shortened: [id(10): "2026-12-03"]),
+                "\(lastDay)"
+            )
         }
+    }
+
+    // Monday is the 7th and Thursday the 10th.
+
+    @Test func theDaysBeforeThePauseUpdatedLastStayWhicheverPhoneHasIt() {
+        let monday = pause(10, "2026-12-07", "2026-12-13", updated: date(7))
+        let thursday = pause(11, "2026-12-10", "2026-12-12", updated: date(10))
+        func on(_ day: Int, _ record: DataExport.PauseRecord) -> DataExport {
+            var phone = export(pauses: [record])
+            phone.exportedAt = date(day)
+            return phone
+        }
+        let onMondaysPhone = plan(export(pauses: [thursday]), into: on(10, monday))
+        #expect(onMondaysPhone.pauses == .init(added: [id(11)], shortened: [id(10): "2026-12-09"]))
+        #expect(onMondaysPhone.totalAdded == 1 && onMondaysPhone.totalChanged == 1 && onMondaysPhone.totalRetired == 0)
+        let onThursdaysPhone = plan(export(pauses: [monday]), into: on(10, thursday))
+        #expect(onThursdaysPhone.pauses == .init(added: [id(10)], shortened: [id(10): "2026-12-09"]))
+        // One record, counted once.
+        #expect(onThursdaysPhone.totalAdded == 1 && onThursdaysPhone.totalChanged == 0)
+    }
+
+    @Test func aPauseInsideAnotherIsRetiredOnlyWhenItIsTheOlderOne() {
+        let outer = pause(10, "2026-12-07", "2026-12-13", updated: date(4))
+        func found(_ first: String, _ last: String, updated: Date) -> SyncDownload.TablePlan {
+            plan(export(), into: export(pauses: [outer, pause(11, first, last, updated: updated)])).pauses
+        }
+        #expect(found("2026-12-09", "2026-12-10", updated: date(3)) == .init(retired: [id(11)]))
+        // The days after the inner pause are dropped.
+        #expect(found("2026-12-09", "2026-12-10", updated: date(5)) == .init(shortened: [id(10): "2026-12-08"]))
+        // From the first day on, none of the outer one's days lie before.
+        #expect(found("2026-12-07", "2026-12-10", updated: date(5)) == .init(retired: [id(10)]))
+        #expect(found("2026-12-08", "2026-12-10", updated: date(5)) == .init(shortened: [id(10): "2026-12-07"]))
+    }
+
+    @Test func aShortenedPauseCanEndInTheMonthBefore() {
+        let older = pause(10, "2026-11-28", "2026-12-06", updated: date(1))
+        let newer = pause(11, "2026-12-01", "2026-12-06", updated: date(2))
+        #expect(plan(export(), into: export(pauses: [older, newer])).pauses == .init(shortened: [id(10): "2026-11-30"]))
+    }
+
+    @Test func ofThreePausesThatOverlapEachKeepsTheDaysBeforeTheLaterOnes() {
+        let last = pause(10, "2026-12-10", "2026-12-13", updated: date(5))
+        let middle = pause(11, "2026-12-08", "2026-12-12", updated: date(4))
+        func found(_ first: String, _ end: String) -> SyncDownload.TablePlan {
+            plan(export(), into: export(pauses: [pause(12, first, end, updated: date(3)), middle, last])).pauses
+        }
+        // The oldest ends before both others, not only before the last one.
+        #expect(found("2026-12-07", "2026-12-14") == .init(shortened: [id(11): "2026-12-09", id(12): "2026-12-07"]))
+        #expect(found("2026-12-08", "2026-12-14") == .init(retired: [id(12)], shortened: [id(11): "2026-12-09"]))
     }
 
     @Test func whetherAPauseHasEndedFollowsTheDayStart() {
@@ -718,7 +770,7 @@ struct SyncDownloadTests {
         // At 2 AM on the 5th it is still the 4th until 4 AM.
         var phone = export(pauses: [older, newer], dayStart: 240)
         phone.exportedAt = date(5, hour: 2)
-        #expect(plan(export(), into: phone).pauses == .init(retired: [id(10)]))
+        #expect(plan(export(), into: phone).pauses == .init(shortened: [id(10): "2026-12-03"]))
         phone.exportedAt = date(5, hour: 4)
         #expect(plan(export(), into: phone).pauses == .init())
     }

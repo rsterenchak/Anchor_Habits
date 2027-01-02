@@ -842,7 +842,7 @@
   - Unattended: yes
   <!-- id: c0d601f0-00b3-4511-8804-ee76fc307440 -->
 
-- [ ] **[MEDIUM]** Keep the days already paused when two phones each have a pause and they overlap
+- [x] **[MEDIUM]** Keep the days already paused when two phones each have a pause and they overlap — Completed: 2027-01-02
   - Type: bug
   - Description: Pause from Monday on one phone. On another that hasn't synced yet, start a pause on Thursday. At the next sync only the pause changed last stays and the other one is deleted whole (`overlappingPauses` in `SyncDownload.swift`), so Monday to Wednesday are no longer paused: they turn into missed days, and streaks break or spend freezes.
   - Behavior:
