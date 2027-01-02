@@ -800,7 +800,7 @@
   - Unattended: yes
   <!-- id: a5d8aa78-ebf2-4160-bdb9-e27fadb05da5 -->
 
-- [ ] **[LOW]** Keep Stats quick when the history is long
+- [x] **[LOW]** Keep Stats quick when the history is long — Completed: 2027-01-02
   - Type: bug
   - Description: Stats gets slower with every month of use. For each habit and each of up to 56 days, `isDueGivenEarlierDays` in `HabitStats.swift` goes through every check-off ever made to find those up to that day, and `dailyScore(on:)` does it again for each day it scores. `DaySchedule.dueHabits` then throws away all but that day's own week. With ten habits and a year of check-offs that is millions of steps each time Stats opens.
   - Behavior:
