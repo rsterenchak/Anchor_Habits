@@ -826,3 +826,33 @@
   - File: `Anchor/Shared/DayClock.swift`, `Anchor/AnchorTests/DayClockTests.swift`
   - Unattended: yes
   <!-- id: da182d46-0ba5-47cc-9158-9d1462150197 -->
+
+- [ ] **[HIGH]** Keep the other habits' streaks when a habit is deleted
+  - Type: bug
+  - Description: Freezes are shared by all habits: every seventh day of any streak banks one, and a missed day spends one. `replayFreezes` in `HabitStats.swift` works them out afresh each time from the habits that still exist. Delete a habit whose streak banked a freeze that later saved another habit's missed day, and that other habit's streak breaks in the past, perhaps from 40 days to 3. It goes the other way too: deleting a habit that spent freezes can hand them to others.
+  - Behavior:
+    1. Deleting a habit changes no other habit's streak and not the number of freezes banked.
+    2. The deleted habit counts in the replay up to the day it was deleted, with its own check-offs, and not after. It shows nowhere else: not in the scores, the heatmaps, the lists or the widget.
+    3. A restore from an export, and a second phone after a sync, give the same streaks and freezes as the phone where the habit was deleted.
+    4. Streaks that an earlier delete already changed can move once after the update, back to what they were before that delete.
+  - Implementation notes: hand `HabitStats` the soft-deleted habits separately, and use them in `replayFreezes` alone, due only on days before the day of `deletedAt`. Their check-offs are still stored; check that deleting a habit, the export, the restore and the sync all keep them. Nothing new is stored and no sync code changes.
+  - Tests: in `HabitStatsTests.swift`: one habit banks a freeze that saves another; deleting the first leaves the second's streak and the freezes as they were, on that day and a month later. The same with a habit that spent freezes. The deleted habit is in no score. The existing tests pass unchanged. Do not render the app during the run.
+  - Out of scope: how freezes are earned and spent, and bringing a deleted habit back.
+  - File: `Anchor/Shared/HabitStats.swift`, `Anchor/Shared/TodayStatus.swift`, `Anchor/Shared/AnchorStore.swift`, `Anchor/AnchorTests/HabitStatsTests.swift`, `Anchor/AnchorTests/AnchorStoreTests.swift`
+  - Unattended: yes
+  <!-- id: c0d601f0-00b3-4511-8804-ee76fc307440 -->
+
+- [ ] **[MEDIUM]** Keep the days already paused when two phones each have a pause and they overlap
+  - Type: bug
+  - Description: Pause from Monday on one phone. On another that hasn't synced yet, start a pause on Thursday. At the next sync only the pause changed last stays and the other one is deleted whole (`overlappingPauses` in `SyncDownload.swift`), so Monday to Wednesday are no longer paused: they turn into missed days, and streaks break or spend freezes.
+  - Behavior:
+    1. Of two pauses that overlap, the one changed last stays as it is. The other keeps its days from before that one starts, and ends the day before it.
+    2. When none of its days lie before, it is deleted as now.
+    3. Both phones end up with the same pauses, whichever syncs first, and a second sync changes nothing.
+    4. Pauses that don't overlap, and ones that have ended, stay as they are.
+  - Implementation notes: the plan needs a way to shorten a pause next to deleting one; the phone applies it and sends it as its own change, as it does for a deletion. No new column and no new table. Days of the shortened pause that lie after the kept one ends are dropped, since the app keeps one coming pause.
+  - Tests: in `SyncDownloadTests.swift`: the Monday and Thursday case in both orders, one pause inside another, and three that overlap. In `SyncApplyTests.swift`: the shortened pause is stored and sent, and a second download changes nothing. A test that expects the older pause to be deleted whole expects the old rule; change it and say so in the pull request. The other existing tests pass unchanged. Do not render the app during the run.
+  - Out of scope: pauses on one phone, which can't overlap, and which habits a pause covers.
+  - File: `Anchor/Shared/SyncDownload.swift`, `Anchor/Shared/SyncApply.swift`, `Anchor/Shared/SyncLedger.swift`, `Anchor/AnchorTests/SyncDownloadTests.swift`, `Anchor/AnchorTests/SyncApplyTests.swift`
+  - Unattended: yes
+  <!-- id: ef19a0ff-f901-439d-ae02-e46518dde1f9 -->
