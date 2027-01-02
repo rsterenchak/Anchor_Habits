@@ -20,7 +20,7 @@
 // to its own gate. The backlog file may change by exactly this entry's own tick
 // and the date it was completed.
 //
-// Three more rules are off unless the rules file asks for them:
+// Four more rules are off unless the rules file asks for them:
 //   - `checks.start`: a workflow to start on the pull request's branch, for a
 //     repo whose own checks skip a run's pull request (an iOS repo's Test does,
 //     to save a Mac). Its result is then the one that counts, not the routine's
@@ -36,6 +36,12 @@
 //     owner has opened although they already hold such text (a widget's
 //     intents, which call the store and the server on every tap). Every other
 //     rule still applies to them.
+//   - `allowed_files`: single files outside the allowed folders that a run may
+//     edit when the entry's File line names them (CLAUDE.md, for an entry that
+//     asks for a line there to change). Such a file is not counted with the
+//     source files: it has a limit of its own, `limits.allowed_file_lines`,
+//     which a visual entry does not lift. It may not be deleted or moved, and
+//     the never list still comes first.
 //
 // It never fails a run. A pull request it could not judge stays open, which is
 // the safe side, and the reason is in the job summary.
@@ -86,9 +92,10 @@ function matchesAny(path, globs) {
 
 // The rules with every list and number present, so the checks below never
 // read an undefined. What a rules file leaves out falls on the side that
-// holds: no allowed folder, a limit of zero, the first five runs held. (A
-// never list left out forbids nothing by itself, but a file must still be in
-// an allowed folder and named by the entry.)
+// holds: no allowed folder, no allowed file, a limit of zero, the first five
+// runs held. (A never list left out forbids nothing by itself, but a file must
+// still be in an allowed folder, or on the allowed files list, and named by the
+// entry.)
 function normalizeRules(raw) {
     const r = raw && typeof raw === 'object' ? raw : {};
     const visual = r.visual && typeof r.visual === 'object' ? r.visual : {};
@@ -112,11 +119,13 @@ function normalizeRules(raw) {
         visualSkipsLimits: visual.skip_limits === true,
         visualFiles: list(visual.files),
         allowedRoots: list(r.allowed_roots),
+        allowedFiles: list(r.allowed_files),
         tests: list(r.tests),
         bookkeeping: list(r.bookkeeping),
         never: list(r.never),
         maxSourceFiles: count(limits.source_files),
         maxChangedLines: count(limits.changed_lines),
+        maxAllowedFileLines: count(limits.allowed_file_lines),
         requiredChecks: list(checks.required),
         startCheck: typeof checks.start === 'string' ? checks.start : '',
         // null is the rule switched off; an empty list allows no change at all.
@@ -221,6 +230,13 @@ function fileKind(path, rules) {
     return 'source';
 }
 
+// Whether a path is one of the rules file's allowed files: a single file
+// outside the allowed folders that a run may edit when the entry names it.
+function isAllowedFile(path, rules) {
+    const inRoot = rules.allowedRoots.some(function (root) { return path.indexOf(root) === 0; });
+    return !inRoot && matchesAny(path, rules.allowedFiles);
+}
+
 // Hold a pull request's files against the rules. `files` is the pull request
 // files list ({ filename, status, additions, deletions, previous_filename,
 // patch }). Returns { reasons, facts }: every rule it breaks, in plain words,
@@ -232,6 +248,7 @@ function judgeChange(entryBlock, files, rawRules) {
     const list = Array.isArray(files) ? files : [];
     let sourceFiles = 0;
     let changedLines = 0;
+    let allowedFileLines = 0;
     let backlogSeen = false;
 
     if (rules.holdVerify && hasVerifyLine(entryBlock)) {
@@ -268,8 +285,19 @@ function judgeChange(entryBlock, files, rawRules) {
         }
         if (kind === 'test' || kind === 'bookkeeping') return;
         const inRoot = rules.allowedRoots.some(function (root) { return path.indexOf(root) === 0; });
-        if (!inRoot) { reasons.push(tick + ' is outside the folders a run may change alone'); return; }
+        const allowedFile = isAllowedFile(path, rules);
+        if (!inRoot && !allowedFile) { reasons.push(tick + ' is outside the folders a run may change alone'); return; }
         if (named.indexOf(path) === -1) { reasons.push(tick + ' is not a file the entry named'); return; }
+        // An allowed file is judged by itself: it is not one of the source
+        // files, and its own limit holds whatever kind of entry this is.
+        if (allowedFile) {
+            const lines = (Number(f.additions) || 0) + (Number(f.deletions) || 0);
+            allowedFileLines += lines;
+            if (lines > rules.maxAllowedFileLines) {
+                reasons.push(tick + ' changes by ' + plural(lines, 'line') + ', and the limit for a file like it is ' + rules.maxAllowedFileLines);
+            }
+            return;
+        }
         sourceFiles += 1;
         changedLines += (Number(f.additions) || 0) + (Number(f.deletions) || 0);
     });
@@ -288,6 +316,7 @@ function judgeChange(entryBlock, files, rawRules) {
         reasons: reasons,
         facts: {
             sourceFiles: sourceFiles, changedLines: changedLines, files: list.length, limitsLifted: limitsLifted,
+            allowedFileLines: allowedFileLines,
         },
     };
 }
@@ -498,6 +527,9 @@ async function contentReasons(deps, repo, sha, files, rules) {
         if (!path || f.status === 'removed' || fileKind(path, rules) !== 'source') continue;
         // Held already, whatever is in it.
         if (matchesAny(path, rules.never) || (rules.holdVisualFiles && matchesAny(path, rules.visualFiles))) continue;
+        // Not app code: an allowed file is words about the app, and may name
+        // the very things a hold looks for.
+        if (isAllowedFile(path, rules)) continue;
         // Opened by the rules file, whatever is in it.
         if (matchesAny(path, rules.contentHoldsSkip)) continue;
         let before = '';
@@ -774,6 +806,7 @@ module.exports = {
     isVisualEntry,
     backlogChangeProblem,
     fileKind,
+    isAllowedFile,
     judgeChange,
     contentProblem,
     checksState,

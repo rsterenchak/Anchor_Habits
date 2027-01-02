@@ -60,6 +60,8 @@
     }
   ],
   "content_holds_skip": [
+    "Anchor/Anchor/HabitsView.swift",
+    "Anchor/Anchor/BackupFolder.swift",
     "Anchor/AnchorWidget/AnchorWidget.swift",
     "Anchor/AnchorWidget/AnchorWidgetBundle.swift",
     "Anchor/AnchorWidget/WidgetIntents.swift"
@@ -68,6 +70,10 @@
     "Anchor/Anchor/",
     "Anchor/Shared/",
     "Anchor/AnchorWidget/"
+  ],
+  "allowed_files": [
+    "CLAUDE.md",
+    "project.md"
   ],
   "tests": [
     "Anchor/AnchorTests/**"
@@ -79,8 +85,6 @@
     ".github/**",
     ".claude/**",
     "scripts/**",
-    "CLAUDE.md",
-    "project.md",
     "**/*.xcodeproj/**",
     "**/*.xcworkspace/**",
     "**/*.xctestplan",
@@ -94,11 +98,7 @@
     "**/Podfile",
     "**/Podfile.lock",
     "Anchor/AnchorUITests/**",
-    "Anchor/Anchor/AnchorApp.swift",
-    "Anchor/Anchor/ContentView.swift",
     "Anchor/Anchor/AccountSheet.swift",
-    "Anchor/Anchor/RestoreRow.swift",
-    "Anchor/Anchor/BackupFolder.swift",
     "Anchor/Anchor/AutoSync.swift",
     "Anchor/Anchor/AuthClient+App.swift",
     "Anchor/Anchor/SyncUpload.swift",
@@ -123,12 +123,12 @@
     "Anchor/Shared/WidgetUpload.swift",
     "Anchor/Shared/DataExport.swift",
     "Anchor/Shared/DataRestore.swift",
-    "Anchor/Shared/DayKey.swift",
-    "Anchor/Shared/ReminderScheduler.swift"
+    "Anchor/Shared/DayKey.swift"
   ],
   "limits": {
     "source_files": 6,
-    "changed_lines": 300
+    "changed_lines": 300,
+    "allowed_file_lines": 20
   },
   "checks": {
     "required": [
