@@ -812,3 +812,17 @@
   - File: `Anchor/Shared/HabitStats.swift`, `Anchor/AnchorTests/HabitStatsTests.swift`
   - Unattended: yes
   <!-- id: 62cb7ed3-7866-4edb-97b9-d00f7055e365 -->
+
+- [ ] **[LOW]** Keep days right where the clocks change at midnight
+  - Type: bug
+  - Description: In some places, such as Cuba, Chile, Lebanon and Egypt, the clocks go forward at midnight, so one day a year starts at 1:00. Counting on from that day, `adding(_:to:)` in `DayClock.swift` gives 1:00 on the next day too, where the day starts at 0:00. So the day before the one asked about seems to end an hour late, and with a later day start the same hour can land in the wrong day. `weekNamedDates(of:)` counts on from the week's first day in the same way.
+  - Behavior:
+    1. Counting days on or back always gives the real start of the calendar date, whatever day it starts from, so each day ends exactly when the next one starts.
+    2. Every moment belongs to one day, and that day's start and end lie around it, on the days around such a change too, with the day starting at midnight, at 3 AM and at 8 PM.
+    3. Where the clocks change at 2:00, as in the US and most of Europe, and where they never change, nothing is different.
+  - Implementation notes: take the calendar's own start of day of the date that counting gives, in both places. Change no stored day name.
+  - Tests: in `DayClockTests.swift`, in `America/Santiago` around Sep 5, 2027 and in `America/Havana` around Mar 10, 2024, when each goes forward at midnight: the end of each day equals the start of the next for the week around it, seven different days make up that week, and a moment at 0:30 on the day after belongs to that day. The same checks in `America/New_York` give today's results. The existing tests pass unchanged. Do not render the app during the run.
+  - Out of scope: days already stored, and travelling between time zones.
+  - File: `Anchor/Shared/DayClock.swift`, `Anchor/AnchorTests/DayClockTests.swift`
+  - Unattended: yes
+  <!-- id: da182d46-0ba5-47cc-9158-9d1462150197 -->
