@@ -155,6 +155,78 @@ struct HabitSkipTests {
         #expect(try status(store, date(10, 11)).habits.allSatisfy { !$0.isDone && !$0.isSkipped })
     }
 
+    @Test func aSecondTapOnTheSameUndoChipTakesNothingMoreBack() throws {
+        let store = try makeStore()
+        let habits = try addHabits(to: store)
+        try store.checkOff(habitID: habits.fiber.id, at: date(10, 8), workDays: everyDay)
+        let vitamins = try #require(
+            try store.checkOff(habitID: habits.vitamins.id, at: date(10, 9), workDays: everyDay)
+        )
+
+        #expect(try store.undoLatestAct(vitamins.id, at: date(10, 10), workDays: everyDay)?.id == vitamins.id)
+        #expect(try store.undoLatestAct(vitamins.id, at: date(10, 10, 1), workDays: everyDay) == nil)
+        #expect(vitamins.deletedAt == date(10, 10))
+        #expect(try status(store, date(10, 11)).habits.map(\.isDone) == [true, false, false])
+
+        // The chip drawn afterwards names Fiber and takes it back.
+        let redrawn = try status(store, date(10, 11))
+        #expect(redrawn.undoLabel == "Undo Fiber")
+        #expect(try store.undoLatestAct(redrawn.undoID, at: date(10, 11), workDays: everyDay) != nil)
+        #expect(try status(store, date(10, 12)).doneCount == 0)
+    }
+
+    @Test func aSecondTapOnTheSameUnskipChipTakesNothingMoreBack() throws {
+        let store = try makeStore()
+        let habits = try addHabits(to: store)
+        try store.checkOff(habitID: habits.fiber.id, at: date(10, 8), workDays: everyDay)
+        let skip = try #require(try store.skip(habitID: habits.vitamins.id, at: date(10, 9)))
+
+        #expect(try store.undoLatestAct(skip.id, at: date(10, 10), workDays: everyDay)?.id == skip.id)
+        #expect(try store.undoLatestAct(skip.id, at: date(10, 10, 1), workDays: everyDay) == nil)
+        let after = try status(store, date(10, 11))
+        #expect(after.habits.map(\.isDone) == [true, false, false])
+        #expect(after.skippedCount == 0)
+        #expect(after.undoLabel == "Undo Fiber")
+    }
+
+    @Test func anUndoChipOlderThanTheLatestActTakesNothingBack() throws {
+        let store = try makeStore()
+        let habits = try addHabits(to: store)
+        let fiber = try #require(
+            try store.checkOff(habitID: habits.fiber.id, at: date(10, 8), workDays: everyDay)
+        )
+        try store.checkOff(habitID: habits.vitamins.id, at: date(10, 9), workDays: everyDay)
+
+        #expect(try store.undoLatestAct(fiber.id, at: date(10, 10), workDays: everyDay) == nil)
+        #expect(try status(store, date(10, 11)).doneCount == 2)
+    }
+
+    @Test func aSecondTapOnAFreeDaysUndoChipTakesNothingMoreBack() throws {
+        let store = try makeStore()
+        let habits = try addHabits(to: store)
+        try store.setDayType(.free, for: "2026-12-10")
+        try store.checkOff(habitID: habits.fiber.id, at: date(10, 8), workDays: everyDay)
+        let vitamins = try #require(
+            try store.checkOff(habitID: habits.vitamins.id, at: date(10, 9), workDays: everyDay)
+        )
+        #expect(try status(store, date(10, 10)).undoID == vitamins.id)
+
+        #expect(try store.undoLatestAct(vitamins.id, at: date(10, 10), workDays: everyDay) != nil)
+        #expect(try store.undoLatestAct(vitamins.id, at: date(10, 10, 1), workDays: everyDay) == nil)
+        #expect(try status(store, date(10, 11)).undoLabel == "Undo Fiber")
+    }
+
+    @Test func undoWithoutAnIDStepsBackOnEveryTap() throws {
+        let store = try makeStore()
+        let habits = try addHabits(to: store)
+        try store.checkOff(habitID: habits.fiber.id, at: date(10, 8), workDays: everyDay)
+        try store.checkOff(habitID: habits.vitamins.id, at: date(10, 9), workDays: everyDay)
+
+        #expect(try store.undoLatestAct(at: date(10, 10), workDays: everyDay) != nil)
+        #expect(try store.undoLatestAct(at: date(10, 10, 1), workDays: everyDay) != nil)
+        #expect(try status(store, date(10, 11)).doneCount == 0)
+    }
+
     @Test func aTieGoesToTheCheckOff() throws {
         let store = try makeStore()
         let habits = try addHabits(to: store)

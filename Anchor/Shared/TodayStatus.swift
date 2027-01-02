@@ -132,6 +132,9 @@ nonisolated struct TodayStatus: Equatable, Sendable {
     let undoName: String?
     /// Whether what undo would take back is a skip. Never on a free day.
     var undoesSkip = false
+    /// The id of the check-off or skip that `undoName` names, which the chip
+    /// hands to its intent. Nil when there is nothing to undo.
+    var undoID: UUID? = nil
     /// Freezes banked in the shared pool, from `HabitStats.bankedFreezes`.
     var bankedFreezes: Int = 0
     /// The pause that covers today, or nil when no pause does or every habit
@@ -307,7 +310,8 @@ extension AnchorStore {
 
         var undoName: String?
         var undoesSkip = false
-        switch try latestAct(at: date, workDays: workDays) {
+        let undoable = try latestAct(at: date, workDays: workDays)
+        switch undoable {
         case .checkOff(let completion):
             undoName = completion.habit?.name
         case .skip(_, let habitName):
@@ -322,6 +326,7 @@ extension AnchorStore {
             habits: habits,
             undoName: undoName,
             undoesSkip: undoesSkip,
+            undoID: undoName == nil ? nil : undoable?.id,
             bankedFreezes: stats.bankedFreezes,
             pause: todayPause
         )

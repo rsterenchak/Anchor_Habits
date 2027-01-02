@@ -37,6 +37,14 @@ nonisolated enum AnchorPersistence {
 nonisolated enum TodayAct {
     case checkOff(Completion)
     case skip(HabitSkip, habitName: String)
+
+    /// The id of the check-off or the skip.
+    var id: UUID {
+        switch self {
+        case .checkOff(let completion): completion.id
+        case .skip(let skip, _): skip.id
+        }
+    }
 }
 
 /// Reads and writes Anchor's records. Every write stamps `ownerID` and
@@ -416,9 +424,18 @@ final class AnchorStore {
     /// Takes back the latest act of the day `now` falls in, from
     /// `latestAct(at:workDays:)`, and returns it, or nil if there was none.
     /// Calling it repeatedly steps back through the day.
+    ///
+    /// With an `actID`, the one the tapped chip named, it takes back that act
+    /// only: when another is the latest by now, it writes nothing and returns
+    /// nil.
     @discardableResult
-    func undoLatestAct(at now: Date = .now, workDays: Set<Int> = WorkDays.current()) throws -> TodayAct? {
+    func undoLatestAct(
+        _ actID: UUID? = nil,
+        at now: Date = .now,
+        workDays: Set<Int> = WorkDays.current()
+    ) throws -> TodayAct? {
         let act = try latestAct(at: now, workDays: workDays)
+        if let actID, act?.id != actID { return nil }
         switch act {
         case .checkOff(let completion): try undo(completion, now: now)
         case .skip(let skip, _): try unskip(skip, now: now)

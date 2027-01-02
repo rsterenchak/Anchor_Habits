@@ -257,13 +257,15 @@ private struct DaySwitch: View {
 private struct UndoChip: View {
     /// "Undo Fiber" or "Unskip Vitamins".
     let label: String
+    /// The id of the act the label names, the only one a tap takes back.
+    let actID: UUID?
     /// Whether the chip fills the width offered, as a grid cell does.
     var fillsWidth = false
 
     @Environment(\.isLocked) private var isLocked
 
     var body: some View {
-        FaceButton(intent: UndoCheckOffIntent()) {
+        FaceButton(intent: UndoCheckOffIntent(actID: actID)) {
             Label(label, systemImage: "arrow.uturn.backward")
                 .font(.system(size: 12, weight: .semibold))
                 .foregroundStyle(isLocked ? Palette.secondary : Palette.text)
@@ -383,7 +385,7 @@ private struct RoutineMediumFace: View {
 
             HStack(spacing: 8) {
                 if let undoLabel = status.undoLabel {
-                    UndoChip(label: undoLabel)
+                    UndoChip(label: undoLabel, actID: status.undoID)
                 }
                 Spacer(minLength: 0)
                 DaySwitch(today: .routine)
@@ -524,7 +526,7 @@ private struct FreeMediumFace: View {
         case .habit(let habit):
             FreeDayRow(habit: habit)
         case .undo(let habitName):
-            UndoChip(label: "Undo \(habitName)", fillsWidth: true)
+            UndoChip(label: "Undo \(habitName)", actID: status.undoID, fillsWidth: true)
         case .daySwitch:
             DaySwitch(today: .free)
         case .empty:

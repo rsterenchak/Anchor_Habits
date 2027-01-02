@@ -157,10 +157,23 @@ struct SkipHabitIntent: AppIntent {
 }
 
 /// The Undo button: takes back today's most recent check-off, or on a routine
-/// day the most recent skip when that is later.
+/// day the most recent skip when that is later. It takes back only the one its
+/// chip named, so a second tap before the widget has redrawn takes back
+/// nothing more.
 struct UndoCheckOffIntent: AppIntent {
     static var title: LocalizedStringResource { "Undo Last Check-Off" }
     static var isDiscoverable: Bool { false }
+
+    /// The check-off or skip the chip named when it was tapped. Empty on a
+    /// chip drawn before the intent carried it, which takes back the latest.
+    @Parameter(title: "Act ID", default: "")
+    var actID: String
+
+    init() {}
+
+    init(actID: UUID?) {
+        self.actID = actID?.uuidString ?? ""
+    }
 
     @MainActor
     func perform() async throws -> some IntentResult {
@@ -168,8 +181,9 @@ struct UndoCheckOffIntent: AppIntent {
         guard WidgetLock.letsTapThrough() else { return .result() }
         let store = AnchorStore(container: try AnchorPersistence.makeContainer())
         let now = Date.now
-        try store.undoLatestAct(at: now)
+        let undone = try store.undoLatestAct(UUID(uuidString: actID), at: now)
         WidgetCenter.shared.reloadAllTimelines()
+        guard undone != nil else { return .result() }
         await ReminderScheduler.refreshAndWait(store: store, askPermission: false)
         await WidgetUpload.shared.send(from: store, changedSince: now)
         return .result()

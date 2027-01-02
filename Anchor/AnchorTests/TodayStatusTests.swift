@@ -134,6 +134,28 @@ struct TodayStatusTests {
         #expect(status.next?.name == "Fiber")
     }
 
+    @Test func undoIDIsTheActThatUndoNameNames() throws {
+        let everyDay: Set<Int> = [1, 2, 3, 4, 5, 6, 7]
+        let store = try makeStore()
+        let fiber = try store.createHabit(name: "Fiber", now: date(6, 1))
+        let vitamins = try store.createHabit(name: "Vitamins", now: date(6, 2))
+        #expect(try store.todayStatus(at: date(10), workDays: everyDay).undoID == nil)
+
+        let checkOff = try #require(try store.checkOff(habitID: fiber.id, at: date(10, 8), workDays: everyDay))
+        let done = try store.todayStatus(at: date(10, 9), workDays: everyDay)
+        #expect(done.undoName == "Fiber")
+        #expect(done.undoID == checkOff.id)
+
+        let skip = try #require(try store.skip(habitID: vitamins.id, at: date(10, 10)))
+        let skipped = try store.todayStatus(at: date(10, 11), workDays: everyDay)
+        #expect(skipped.undoName == "Vitamins")
+        #expect(skipped.undoID == skip.id)
+
+        try store.undoLatestAct(at: date(10, 12), workDays: everyDay)
+        try store.undoLatestAct(at: date(10, 12), workDays: everyDay)
+        #expect(try store.todayStatus(at: date(10, 13), workDays: everyDay).undoID == nil)
+    }
+
     // MARK: Streak and 30-day percentage
 
     @Test func eachHabitCarriesItsStreakAndThirtyDayPercentage() throws {
