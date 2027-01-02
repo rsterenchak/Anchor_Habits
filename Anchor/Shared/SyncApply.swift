@@ -3,8 +3,8 @@
 //  Shared (Anchor app and AnchorWidgetExtension)
 //
 //  Carries a download out: the only sync code that writes to the store, in
-//  the app's process and in the widget's. The rules for what to add, change
-//  and retire are in `SyncDownload.plan`.
+//  the app's process and in the widget's. The rules for what to add, change,
+//  retire and shorten are in `SyncDownload.plan`.
 //
 
 import Foundation
@@ -20,6 +20,8 @@ extension AnchorStore {
     /// - A changed record takes every value of its row, `updatedAt` and
     ///   `deletedAt` included, and keeps its `ownerID` and `createdAt`.
     /// - A retired record is soft-deleted at `now`.
+    /// - A shortened pause takes its new last day, and `now` as its
+    ///   `updatedAt`.
     ///
     /// Relationships are joined by id to a record in the rows or the store.
     /// No record is ever removed, and none the plan does not name is touched.
@@ -122,7 +124,7 @@ extension AnchorStore {
             override.dayTypeRaw = row.dayType
         }
 
-        _ = try write(rows.pauses, plan.pauses, now: now) { row in
+        let pauses = try write(rows.pauses, plan.pauses, now: now) { row in
             HabitPause(
                 firstDay: row.firstDay, lastDay: row.lastDay, coversAllHabits: row.coversAllHabits,
                 ownerID: row.localOwnerID, id: row.id, now: row.createdAt
@@ -133,6 +135,10 @@ extension AnchorStore {
             pause.reasonRaw = row.reason
             pause.coversAllHabits = row.coversAllHabits
             pause.habitIDs = row.habitIDs
+        }
+        for (id, lastDay) in plan.pauses.shortened {
+            pauses[id]?.lastDay = lastDay
+            pauses[id]?.updatedAt = now
         }
 
         _ = try write(rows.skips, plan.skips, now: now) { row in

@@ -235,6 +235,10 @@ nonisolated extension SyncDownload {
         /// the download so that it uploads. One can also be in `added` or
         /// `changed`.
         var retired: Set<UUID> = []
+        /// Live pauses that end earlier, each with its new last day, stamped
+        /// like a retired record. Only `pauses` has any. One can also be in
+        /// `added` or `changed`, and never in `retired`.
+        var shortened: [UUID: String] = [:]
         /// Rows whose record the store has as new or newer.
         var held = 0
         /// Check-offs and skips whose habit is nowhere to be found.
@@ -254,7 +258,11 @@ nonisolated extension SyncDownload {
 
         private var tables: [TablePlan] { [anchors, habits, completions, dayOverrides, pauses, skips] }
         var totalAdded: Int { tables.reduce(0) { $0 + $1.added.count } }
-        var totalChanged: Int { tables.reduce(0) { $0 + $1.changed.count } }
+        /// The shortened pauses included, except one that is new on the phone
+        /// and already counted as added.
+        var totalChanged: Int {
+            tables.reduce(0) { $0 + $1.changed.union($1.shortened.keys).subtracting($1.added).count }
+        }
         var totalRetired: Int { tables.reduce(0) { $0 + $1.retired.count } }
         var totalSkipped: Int { tables.reduce(0) { $0 + $1.skipped } }
         var changesRecords: Bool { totalAdded + totalChanged + totalRetired > 0 }
@@ -270,7 +278,8 @@ nonisolated extension SyncDownload {
     /// Two phones can each make a record of which one phone keeps only one:
     /// the same habit checked off on both, say. So the plan also retires all
     /// but one, over what the store would hold afterwards, and by rules that
-    /// choose the same record on both phones.
+    /// choose the same record on both phones. Of pauses that overlap, the
+    /// others are shortened instead when they have days of their own before.
     static func plan(
         _ rows: Rows, into store: DataExport, lastSent: SyncLedger.Settings?, calendar: Calendar = .current
     ) -> Plan {
@@ -299,9 +308,9 @@ nonisolated extension SyncDownload {
             merged(rows.dayOverrides, over: store.dayOverrides.map { SyncDayOverrideRow($0, accountID: $0.ownerID) }, plan.dayOverrides)
         )
         let clock = DayClock(calendar: calendar, dayStartMinutes: store.dayStartMinutes ?? 0)
-        plan.pauses.retired = overlappingPauses(
+        (plan.pauses.retired, plan.pauses.shortened) = overlappingPauses(
             merged(rows.pauses, over: store.pauses.map { SyncPauseRow($0, accountID: $0.ownerID) }, plan.pauses),
-            today: clock.dayKey(for: store.exportedAt)
+            today: clock.dayKey(for: store.exportedAt), clock: clock
         )
 
         if let row = rows.settings {
@@ -378,25 +387,36 @@ nonisolated extension SyncDownload {
         return Set(live.sorted { first($0, $1, by: \.updatedAt, >) }.filter { !seen.insert($0.day).inserted }.map(\.id))
     }
 
-    /// Of pauses whose days overlap, all but the one updated last. A pause
-    /// that overlaps only a retired one stays.
+    /// Of pauses whose days overlap, the one updated last stays as it is. Each
+    /// other one keeps its days from before that one and is given a new last
+    /// day, or is retired when it has none. Its days after that one are
+    /// dropped, since the store keeps one coming pause. A pause that overlaps
+    /// only a retired one, or only the dropped days of another, stays.
     ///
     /// Only pauses whose last day is `today` or later count, the ones the
     /// store keeps one of. One phone can start a pause on the last day of a
     /// pause that has ended, and then both are right.
-    private static func overlappingPauses(_ live: [SyncPauseRow], today: String) -> Set<UUID> {
+    private static func overlappingPauses(
+        _ live: [SyncPauseRow], today: String, clock: DayClock
+    ) -> (retired: Set<UUID>, shortened: [UUID: String]) {
         // `DayKey` strings sort in date order.
         let notEnded = live.filter { $0.lastDay >= today }
         var staying: [SyncPauseRow] = []
         var retired: Set<UUID> = []
-        for row in notEnded.sorted(by: { first($0, $1, by: \.updatedAt, >) }) {
-            if staying.contains(where: { $0.firstDay <= row.lastDay && row.firstDay <= $0.lastDay }) {
-                retired.insert(row.id)
-            } else {
-                staying.append(row)
+        var shortened: [UUID: String] = [:]
+        for var row in notEnded.sorted(by: { first($0, $1, by: \.updatedAt, >) }) {
+            let overlapped = staying.filter { $0.firstDay <= row.lastDay && row.firstDay <= $0.lastDay }
+            if let start = overlapped.map(\.firstDay).min() {
+                guard row.firstDay < start, let dayBefore = clock.day(start, plus: -1) else {
+                    retired.insert(row.id)
+                    continue
+                }
+                row.lastDay = dayBefore
+                shortened[row.id] = dayBefore
             }
+            staying.append(row)
         }
-        return retired
+        return (retired, shortened)
     }
 
     /// Whether `a` sorts before `b`. In milliseconds, because the other phone

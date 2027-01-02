@@ -70,13 +70,17 @@ nonisolated struct SyncLedger: Codable, Equatable, Sendable {
 
     /// Records the rows a download read whose record the store, exported as
     /// `store` after it, holds as it was read, so they are not sent back. A
-    /// record the download retired is left out, so that its deletion is sent.
+    /// record the download retired is left out, so that its deletion is sent,
+    /// and so is a pause it shortened.
     mutating func record(_ rows: SyncDownload.Rows, heldIn store: DataExport, plan: SyncDownload.Plan) {
         record(rows.anchors, heldIn: store.anchors.map { ($0.id, $0.updatedAt) }, except: plan.anchors.retired)
         record(rows.habits, heldIn: store.habits.map { ($0.id, $0.updatedAt) }, except: plan.habits.retired)
         record(rows.completions, heldIn: store.completions.map { ($0.id, $0.updatedAt) }, except: plan.completions.retired)
         record(rows.dayOverrides, heldIn: store.dayOverrides.map { ($0.id, $0.updatedAt) }, except: plan.dayOverrides.retired)
-        record(rows.pauses, heldIn: store.pauses.map { ($0.id, $0.updatedAt) }, except: plan.pauses.retired)
+        record(
+            rows.pauses, heldIn: store.pauses.map { ($0.id, $0.updatedAt) },
+            except: plan.pauses.retired.union(plan.pauses.shortened.keys)
+        )
         record(rows.skips, heldIn: (store.skips ?? []).map { ($0.id, $0.updatedAt) }, except: plan.skips.retired)
         if let row = rows.settings {
             let account = Settings(workDays: row.workDays, dayStartMinutes: row.dayStartMinutes)
