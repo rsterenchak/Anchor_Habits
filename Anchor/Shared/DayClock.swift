@@ -245,9 +245,14 @@ nonisolated struct DayClock: Sendable {
     }
 
     /// The midnight `days` calendar days after the midnight `midnight`.
+    ///
+    /// A "midnight" is the real start of its date: 1:00 AM where the clocks
+    /// go forward at midnight. Counting on from that date keeps 1:00 AM, so
+    /// the result is moved to its own date's start.
     private func adding(_ days: Int, to midnight: Date) -> Date {
         guard days != 0 else { return midnight }
-        return calendar.date(byAdding: .day, value: days, to: midnight) ?? midnight
+        guard let date = calendar.date(byAdding: .day, value: days, to: midnight) else { return midnight }
+        return calendar.startOfDay(for: date)
     }
 
     /// The midnight of each of the seven calendar dates in the calendar week
@@ -255,6 +260,6 @@ nonisolated struct DayClock: Sendable {
     private func weekNamedDates(of moment: Date) -> [Date] {
         let named = namedDate(for: moment)
         guard let week = calendar.dateInterval(of: .weekOfYear, for: named) else { return [named] }
-        return (0..<7).compactMap { calendar.date(byAdding: .day, value: $0, to: week.start) }
+        return (0..<7).map { adding($0, to: week.start) }
     }
 }

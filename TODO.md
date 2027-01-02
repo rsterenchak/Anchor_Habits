@@ -813,7 +813,7 @@
   - Unattended: yes
   <!-- id: 62cb7ed3-7866-4edb-97b9-d00f7055e365 -->
 
-- [ ] **[LOW]** Keep days right where the clocks change at midnight
+- [x] **[LOW]** Keep days right where the clocks change at midnight — Completed: 2027-01-02
   - Type: bug
   - Description: In some places, such as Cuba, Chile, Lebanon and Egypt, the clocks go forward at midnight, so one day a year starts at 1:00. Counting on from that day, `adding(_:to:)` in `DayClock.swift` gives 1:00 on the next day too, where the day starts at 0:00. So the day before the one asked about seems to end an hour late, and with a later day start the same hour can land in the wrong day. `weekNamedDates(of:)` counts on from the week's first day in the same way.
   - Behavior:

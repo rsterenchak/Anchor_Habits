@@ -189,6 +189,110 @@ struct DayClockTests {
         #expect(clock.dayKey(for: utc("2026-11-01T06:15:00Z")) == "2026-11-01")
     }
 
+    // MARK: Clocks that go forward at midnight
+
+    /// A week in which the clocks go forward, Sunday first. The moments are
+    /// written in UTC.
+    struct ClockChange: Sendable {
+        let timeZone: String
+        /// The week's days, by their `DayKey`.
+        let week: [String]
+        /// When each of them starts with a day start of midnight, and when
+        /// the last one ends.
+        let midnights: [String]
+
+        var calendar: Calendar {
+            var calendar = Calendar(identifier: .gregorian)
+            calendar.timeZone = TimeZone(identifier: timeZone)!
+            calendar.firstWeekday = 1
+            return calendar
+        }
+    }
+
+    /// On Sunday, September 5, 2027 the clocks in Santiago go from midnight
+    /// to 1:00 AM, as they do in Havana on Sunday, March 10, 2024.
+    nonisolated static let midnightChanges = [
+        ClockChange(
+            timeZone: "America/Santiago",
+            week: (5...11).map { String(format: "2027-09-%02d", $0) },
+            midnights: ["2027-09-05T04:00:00Z"] + (6...12).map { String(format: "2027-09-%02dT03:00:00Z", $0) }
+        ),
+        ClockChange(
+            timeZone: "America/Havana",
+            week: (10...16).map { String(format: "2024-03-%02d", $0) },
+            midnights: ["2024-03-10T05:00:00Z"] + (11...17).map { String(format: "2024-03-%02dT04:00:00Z", $0) }
+        ),
+    ]
+
+    /// In New York they go from 2:00 to 3:00 AM on Sunday, March 14, 2027.
+    nonisolated static let changeAtTwo = ClockChange(
+        timeZone: "America/New_York",
+        week: (14...20).map { String(format: "2027-03-%02d", $0) },
+        midnights: ["2027-03-14T05:00:00Z"] + (15...21).map { String(format: "2027-03-%02dT04:00:00Z", $0) }
+    )
+
+    @Test(arguments: midnightChanges + [changeAtTwo])
+    func countingFromTheDayTheClocksChangeGivesEachDatesRealStart(change: ClockChange) throws {
+        let clock = DayClock(calendar: change.calendar)
+        let midnights = change.midnights.map(utc)
+
+        for (index, day) in change.week.enumerated() {
+            #expect(clock.start(ofDay: day) == midnights[index])
+            #expect(clock.end(ofDay: day) == midnights[index + 1])
+            #expect(clock.endOfDay(for: midnights[index]) == midnights[index + 1])
+            // On from the day of the change, and back from the week's end.
+            #expect(clock.startOfDay(midnights[0], plus: index) == midnights[index])
+            #expect(clock.startOfDay(midnights[7], plus: index - 7) == midnights[index])
+            #expect(clock.weekDayKeys(of: midnights[index]) == change.week)
+            #expect(clock.weekDays(of: midnights[index]) == Array(midnights.prefix(7)))
+        }
+    }
+
+    @Test(arguments: midnightChanges + [changeAtTwo], [0, 3 * 60, 20 * 60])
+    func everyMomentIsInOneDayAroundAClockChange(change: ClockChange, dayStart: Int) throws {
+        let clock = DayClock(calendar: change.calendar, dayStartMinutes: dayStart)
+        let firstDay = try #require(change.week.first)
+
+        // Three days before the change to three days after it.
+        for offset in -3...3 {
+            let day = try #require(clock.day(firstDay, plus: offset))
+            let next = try #require(clock.day(firstDay, plus: offset + 1))
+            let start = try #require(clock.start(ofDay: day))
+            let end = try #require(clock.end(ofDay: day))
+            #expect(day < next)
+            #expect(end == clock.start(ofDay: next))
+
+            var moment = start
+            while moment < end {
+                #expect(clock.dayKey(for: moment) == day)
+                #expect(clock.startOfDay(for: moment) == start)
+                #expect(clock.endOfDay(for: moment) == end)
+                moment += 30 * 60
+            }
+            #expect(clock.dayKey(for: end) == next)
+        }
+
+        let week = clock.weekDayKeys(of: try #require(clock.start(ofDay: firstDay)))
+        #expect(week == change.week)
+        #expect(Set(week).count == 7)
+    }
+
+    @Test(arguments: midnightChanges)
+    func halfPastMidnightOnTheDayAfterIsInThatDay(change: ClockChange) {
+        let moment = utc(change.midnights[1]) + 30 * 60
+
+        let midnight = DayClock(calendar: change.calendar)
+        #expect(midnight.dayKey(for: moment) == change.week[1])
+        #expect(midnight.startOfDay(for: moment) <= moment)
+        // The day of the change is over by then.
+        #expect(midnight.endOfDay(for: utc(change.midnights[0])) <= moment)
+
+        // With a 3:00 AM start it is still the night of the day before, and
+        // with an 8:00 PM start the day began the evening before.
+        #expect(DayClock(calendar: change.calendar, dayStartMinutes: 3 * 60).dayKey(for: moment) == change.week[0])
+        #expect(DayClock(calendar: change.calendar, dayStartMinutes: 20 * 60).dayKey(for: moment) == change.week[1])
+    }
+
     // MARK: Stored day-start time
 
     @Test func theStoredDayStartDefaultsToMidnight() throws {
