@@ -769,3 +769,18 @@
   - File: `Anchor/Shared/HabitStats.swift`, `Anchor/AnchorTests/HabitStatsTests.swift`, `project.md`
   - Unattended: yes
   <!-- id: 869388df-2b81-428b-894e-01c0f715e786 -->
+
+- [ ] **[MEDIUM]** Write no backup from a phone that has no habits, even after its day type was switched
+  - Type: bug
+  - Description: On a phone with no habits yet, switch today to a free day and pick the backup folder another phone already uses. Anchor writes a backup with no habits in it under today's name, so it replaces the other phone's good backup of that day. `BackupFolder.isWorthWriting(_:)` counts any record, and the switch on Today, on Stats or on the widget stores a day override. It also takes one of the seven places, so a week of this would push out every good backup.
+  - Behavior:
+    1. With no habit and no check-off in the store, no backup is written, none is deleted, and the row keeps saying "no backup yet", also when the store holds day overrides, anchors, pauses or skips.
+    2. The backup stays due, and is written at the next opening once a habit exists.
+    3. A store with a habit or a check-off backs up as now, also when every habit in it was deleted.
+    4. Exporting by hand and restoring stay as they are.
+  - Implementation notes: change only `isWorthWriting(_:)` and its comment, and the line about it at the top of `BackupFolder.swift`. Also bring three lines of `CLAUDE.md`, under "Reminders", in step with today's code: the plan covers 7 days, or up to 7 days past the end of a live or coming pause (`ReminderScheduler.planDays`); an ordinary reload of the widget plans the reminders again too, without asking for permission; and for a notification's buttons it is the completion handler that is called once the refresh is done, since the method itself returns at once. Change nothing else there.
+  - Tests: in `BackupFolderTests.swift`: a store that holds only a day override leaves a folder with today's good backup as it is, and the next opening with a habit writes one. `anExportWithOneRecordOfAnyKindIsWorthWriting` expects the old rule, so change it: a check-off alone still counts, and a day override, an anchor, a pause or a skip alone does not. Say so in the pull request. The other existing tests pass unchanged. Do not render the app during the run.
+  - Out of scope: a message on the row, how many backups are kept, and telling two phones' backups apart.
+  - File: `Anchor/Anchor/BackupFolder.swift`, `Anchor/AnchorTests/BackupFolderTests.swift`, `CLAUDE.md`
+  - Unattended: yes
+  <!-- id: b57319f0-d24a-45c3-b146-f6d35857c191 -->
