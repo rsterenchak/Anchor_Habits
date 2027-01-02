@@ -26,13 +26,13 @@ Personal habit tracker for iPhone: a SwiftUI app plus a WidgetKit home-screen wi
 
 ## Reminders
 
-- Reminders are local notifications. `ReminderPlan` decides which ones are due and schedules nothing; `ReminderScheduler` makes the pending notifications match the plan for the next 7 days.
+- Reminders are local notifications. `ReminderPlan` decides which ones are due and schedules nothing; `ReminderScheduler` makes the pending notifications match the plan for the next 7 days, or up to 7 days past the last day of a live or coming pause (`ReminderScheduler.planDays`).
 - Anything that writes a habit, a completion, a skip, a day override or the work days refreshes the reminders afterwards, the same places that call `WidgetCenter.shared.reloadAllTimelines()`. Without the refresh a habit that is done keeps its follow-ups.
 - iOS keeps only 64 pending local notifications per app. The plan stops at 60; do not raise it.
 - The widget's process can read and change the app's pending notifications. Robert checked this on the simulator on 2026-12-09: a check-off on the widget with the app stopped cancelled that habit's reminder. It has not been checked on a real iPhone.
-- Each widget intent awaits `ReminderScheduler.refreshAndWait(store:askPermission:)` with `askPermission: false` after it writes, before it returns. The widget never shows the permission prompt; only the app asks.
+- Each widget intent awaits `ReminderScheduler.refreshAndWait(store:askPermission:)` with `askPermission: false` after it writes, before it returns. An ordinary reload of the widget, one not held off after a tap or a change in the app, plans the reminders again the same way. The widget never shows the permission prompt; only the app asks.
 - The follow-up, last call, snooze and free-day last check are marked Time Sensitive so they break through a Focus; the nudge, second chance, free-day nudge and pause ending are not. `PlannedReminder.Kind.isTimeSensitive` decides it. It depends on the app's Time Sensitive Notifications capability: without it iOS delivers them at the normal level. It has not been seen on a phone.
-- A notification's Done and Snooze buttons run in the app, launched in the background. Their handler awaits the refresh before it returns, because the system suspends the app once it does.
+- A notification's Done and Snooze buttons run in the app, launched in the background. The delegate method that receives them returns at once; its completion handler is called only once the refresh is done, because the system suspends the app after that call.
 
 ## Stored data
 

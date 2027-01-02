@@ -9,8 +9,9 @@
 //  The folder is kept as a security-scoped bookmark in the App Group's
 //  UserDefaults. Files are written through file coordination so an iCloud
 //  Drive folder works. A failed backup is recorded for the row to show and
-//  never stops the app. A store with no record in it is not backed up, so a
-//  new phone never replaces a good backup with an empty one.
+//  never stops the app. A store with no habit and no check-off in it is not
+//  backed up, so a new phone never replaces a good backup with one that holds
+//  no habits.
 //
 //  Writing to the folder from a background launch, as a reminder's Done
 //  button does, has not been confirmed to work.
@@ -33,16 +34,13 @@ enum BackupFolder {
         return !calendar.isDate(lastBackup, inSameDayAs: now)
     }
 
-    /// Whether an export holds any record, soft-deleted ones included. One
-    /// with none is not worth writing: it would replace the day's good backup
-    /// from another phone, and in time push the other good ones out.
+    /// Whether an export holds a habit or a check-off, soft-deleted ones
+    /// included. One with neither is not worth writing, whatever else it
+    /// holds: a phone with no habits yet stores a day override when its day
+    /// type is switched, and its backup would replace the day's good one from
+    /// another phone, and in time push the other good ones out.
     nonisolated static func isWorthWriting(_ export: DataExport) -> Bool {
-        !(export.habits.isEmpty
-            && export.anchors.isEmpty
-            && export.completions.isEmpty
-            && export.dayOverrides.isEmpty
-            && export.pauses.isEmpty
-            && (export.skips ?? []).isEmpty)
+        !export.habits.isEmpty || !export.completions.isEmpty
     }
 
     /// "Anchor backup 2026-12-12.json", with the local day of `date`.
