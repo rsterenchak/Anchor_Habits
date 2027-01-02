@@ -74,6 +74,11 @@ nonisolated enum DayMark: Equatable, Sendable {
 ///
 /// A frozen day still counts as missed in the 30-day percentage.
 ///
+/// A deleted habit keeps its part in the pool up to the day it was deleted, so
+/// deleting one changes no other streak. Pass those as `deletedHabits`, which
+/// only the replay reads. On the day it was deleted a check-off counts and a
+/// missing one does not; after it the habit is not due.
+///
 /// A day inside one of `pauses` that covers a habit is not due for it, as
 /// `DaySchedule.dueHabits` decides, unless it was checked off that day: it
 /// neither adds to the streak nor breaks it, spends no freeze, and is left
@@ -84,6 +89,8 @@ nonisolated struct HabitStats {
 
 
     let habits: [Habit]
+    /// The soft-deleted habits, for the freeze replay alone.
+    private let deletedHabits: [Habit]
     let pauses: [HabitPause]
     let date: Date
     /// Turns moments into days. Each day below is the moment it starts.
@@ -107,6 +114,7 @@ nonisolated struct HabitStats {
 
     init(
         habits: [Habit],
+        deletedHabits: [Habit] = [],
         completions: [Completion],
         pauses: [HabitPause],
         date: Date,
@@ -114,6 +122,7 @@ nonisolated struct HabitStats {
         dayType: @escaping (Date) -> DayType
     ) {
         self.habits = habits
+        self.deletedHabits = deletedHabits
         self.pauses = pauses.filter { $0.deletedAt == nil }
         self.date = date
         self.clock = clock
@@ -138,10 +147,11 @@ nonisolated struct HabitStats {
         self.replay = replayFreezes()
     }
 
-    /// `init(habits:completions:pauses:date:clock:dayType:)` with days
-    /// starting at midnight.
+    /// `init(habits:deletedHabits:completions:pauses:date:clock:dayType:)`
+    /// with days starting at midnight.
     init(
         habits: [Habit],
+        deletedHabits: [Habit] = [],
         completions: [Completion],
         pauses: [HabitPause],
         date: Date,
@@ -150,6 +160,7 @@ nonisolated struct HabitStats {
     ) {
         self.init(
             habits: habits,
+            deletedHabits: deletedHabits,
             completions: completions,
             pauses: pauses,
             date: date,
@@ -420,16 +431,26 @@ nonisolated struct HabitStats {
 
     /// Walks every day from the earliest habit start to `date`, counting
     /// day streaks and earning and spending freezes as described on the type.
+    ///
+    /// The deleted habits take part up to the day they were deleted. Their
+    /// streaks are left out of the result.
     private func replayFreezes() -> FreezeReplay {
         var result = FreezeReplay()
-        let starts = Dictionary(habits.map { ($0.id, startDay(of: $0)) }, uniquingKeysWith: min)
+        let replayed = habits + deletedHabits
+        let starts = Dictionary(replayed.map { ($0.id, startDay(of: $0)) }, uniquingKeysWith: min)
+        let deletedDays = Dictionary(
+            deletedHabits.compactMap { habit in habit.deletedAt.map { (habit.id, clock.startOfDay(for: $0)) } },
+            uniquingKeysWith: min
+        )
         let today = clock.startOfDay(for: date)
         guard var day = starts.values.min() else { return result }
 
         while day <= today {
             let key = clock.dayKey(for: day)
-            let tracked = habits.filter { habit in
-                (starts[habit.id].map { $0 <= day } ?? false) && !habit.rule(on: key).isTimesPerWeek
+            let tracked = replayed.filter { habit in
+                (starts[habit.id].map { $0 <= day } ?? false)
+                    && (deletedDays[habit.id].map { day <= $0 } ?? true)
+                    && !habit.rule(on: key).isTimesPerWeek
             }
             let due = DaySchedule.dueHabits(
                 tracked,
@@ -447,7 +468,7 @@ nonisolated struct HabitStats {
                     if streak % 7 == 0 {
                         result.banked = min(Self.maxFreezes, result.banked + 1)
                     }
-                } else if day != today {
+                } else if day != today && day != deletedDays[habit.id] {
                     missed.append(habit)
                 }
             }
@@ -468,6 +489,7 @@ nonisolated struct HabitStats {
             guard next > day else { break }
             day = next
         }
+        for habit in deletedHabits { result.streaks[habit.id] = nil }
         return result
     }
 

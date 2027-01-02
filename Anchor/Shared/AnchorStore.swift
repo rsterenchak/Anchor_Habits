@@ -48,7 +48,8 @@ nonisolated enum TodayAct {
 }
 
 /// Reads and writes Anchor's records. Every write stamps `ownerID` and
-/// `updatedAt`, and every read leaves out soft-deleted records.
+/// `updatedAt`, and every read leaves out soft-deleted records, but for
+/// `deletedHabits()` and `allRecords(_:)`.
 @MainActor
 final class AnchorStore {
     /// Held so the container outlives its main context.
@@ -154,6 +155,15 @@ final class AnchorStore {
         return Habit.inRoutineOrder(try context.fetch(descriptor))
     }
 
+    /// The soft-deleted habits, which count toward the shared freezes up to
+    /// the day they were deleted and show nowhere.
+    func deletedHabits() throws -> [Habit] {
+        try context.fetch(FetchDescriptor<Habit>(
+            predicate: #Predicate { $0.deletedAt != nil },
+            sortBy: [SortDescriptor(\.createdAt)]
+        ))
+    }
+
     /// Sets the routine order to `habitIDs`, as the reorder sheet's Done
     /// does: the habit with the first id gets `routineOrder` 0, the next 1,
     /// and so on. Ids of no live habit are skipped. A habit whose order
@@ -207,8 +217,9 @@ final class AnchorStore {
     }
 
     /// Deletes a habit by setting `deletedAt`, so a later sync can propagate
-    /// the removal. Its completions stay on disk but drop out of every read,
-    /// including today's undo history.
+    /// the removal. Its completions stay on disk for the freezes of the days
+    /// before, which `HabitStats` works out, and drop out of everything
+    /// shown, including today's undo history.
     func deleteHabit(_ habit: Habit, now: Date = .now) throws {
         guard habit.deletedAt == nil else { return }
         habit.deletedAt = now
@@ -481,9 +492,9 @@ final class AnchorStore {
     /// `old` to `new`, so the change counts from the day `now` falls in.
     /// Call it before the new work days are saved.
     ///
-    /// Each day from the first day of any live habit up to yesterday that has
-    /// no live override, and whose type the change would turn, gets an
-    /// override with the type it had. A day that has an override keeps it.
+    /// Each day up to yesterday that `countedDays()` covers, that has no live
+    /// override, and whose type the change would turn, gets an override with
+    /// the type it had. A day that has an override keeps it.
     ///
     /// Everything is saved at once; if anything throws, the context is rolled
     /// back and nothing is written. `beforeSave` runs after the overrides are
@@ -494,7 +505,9 @@ final class AnchorStore {
         now: Date = .now,
         beforeSave: () throws -> Void = {}
     ) throws {
-        guard old != new, let first = try firstHabitMoment() else { return }
+        guard old != new else { return }
+        let counted = try countedDays()
+        guard let first = counted.map(\.lowerBound).min() else { return }
         let live = try context.fetch(FetchDescriptor<DayOverride>(predicate: #Predicate { $0.deletedAt == nil }))
         let overridden = Set(live.map(\.day))
         func dayType(_ day: Date, _ workDays: Set<Int>) -> DayType {
@@ -502,12 +515,12 @@ final class AnchorStore {
         }
 
         let today = dayClock.startOfDay(for: now)
-        var day = dayClock.startOfDay(for: first)
+        var day = first
         do {
             while day < today {
                 let key = dayClock.dayKey(for: day)
                 let kept = dayType(day, old)
-                if kept != dayType(day, new), !overridden.contains(key) {
+                if kept != dayType(day, new), !overridden.contains(key), counted.contains(where: { $0.contains(day) }) {
                     context.insert(DayOverride(day: key, dayType: kept, ownerID: ownerID, now: now))
                 }
                 let next = dayClock.startOfDay(day, plus: 1)
@@ -522,13 +535,20 @@ final class AnchorStore {
         }
     }
 
-    /// The earliest moment in the history of any live habit: when it was
-    /// created or first checked off, as `HabitStats` starts a habit's
-    /// history. Nil when there is no live habit.
-    private func firstHabitMoment() throws -> Date? {
-        let created = try habits().map(\.createdAt)
-        let done = try liveCompletions().filter { $0.habit.map { $0.deletedAt == nil } ?? false }.map(\.completedAt)
-        return (created + done).min()
+    /// The days `HabitStats` counts each habit on, by the moments they start:
+    /// from the day it was created or first checked off, with no end for a
+    /// live habit, and up to the day it was deleted for a deleted one.
+    private func countedDays() throws -> [ClosedRange<Date>] {
+        var firstDone: [UUID: Date] = [:]
+        for completion in try liveCompletions() {
+            guard let id = completion.habit?.id else { continue }
+            firstDone[id] = min(firstDone[id] ?? completion.completedAt, completion.completedAt)
+        }
+        return try (habits() + deletedHabits()).map { habit in
+            let first = dayClock.startOfDay(for: min(habit.createdAt, firstDone[habit.id] ?? habit.createdAt))
+            let last = habit.deletedAt.map { dayClock.startOfDay(for: $0) } ?? .distantFuture
+            return first...max(first, last)
+        }
     }
 
     // MARK: Pauses
@@ -553,7 +573,9 @@ final class AnchorStore {
     /// is one, otherwise adding a new pause. `firstDay` and `lastDay` are
     /// `DayKey` strings. A last day before the first day is moved to the
     /// first day, and one more than `maxPauseDays` after it is moved back to
-    /// that limit. `habitIDs` is stored only when `coversAllHabits` is false.
+    /// that limit. `habitIDs` is stored only when `coversAllHabits` is false,
+    /// with the deleted habits the updated pause names, so their days before
+    /// they were deleted stay paused.
     @discardableResult
     func setPause(
         firstDay: String,
@@ -567,8 +589,12 @@ final class AnchorStore {
         if let limit = dayKey(firstDay, plus: Self.maxPauseDays), last > limit {
             last = limit
         }
-        let covered = coversAllHabits ? [] : habitIDs
+        var covered = coversAllHabits ? [] : habitIDs
         if let existing = try livePause(at: now) {
+            if !coversAllHabits {
+                let deleted = Set(try deletedHabits().map(\.id)).subtracting(habitIDs)
+                covered += existing.habitIDs.filter(deleted.contains)
+            }
             existing.firstDay = firstDay
             existing.lastDay = last
             existing.reason = reason

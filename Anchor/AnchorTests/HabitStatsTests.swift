@@ -322,6 +322,128 @@ struct HabitStatsTests {
         #expect(shared.bankedFreezes == 2)
     }
 
+    // MARK: Deleted habits
+
+    /// The days from Nov 1, 2026 with these numbers, so 31 is Dec 1.
+    func check(_ store: AnchorStore, _ habit: Habit, _ days: [Int]) throws {
+        for day in days {
+            try store.recordCompletion(of: habit, slot: .primary, at: date(day, month: 11, hour: 9))
+        }
+    }
+
+    /// The store's own numbers, with every day a routine day.
+    func storeStats(_ store: AnchorStore, on day: Int) throws -> HabitStats {
+        try store.habitStats(at: date(day, month: 11, hour: 20), workDays: Set(1...7))
+    }
+
+    @Test func deletingAHabitLeavesTheStreakItsFreezeSaved() throws {
+        let store = try makeStore()
+        // Walk banks the only freeze on Nov 7. It covers Fiber's miss on Nov 8,
+        // when Fiber's streak is 3 and Walk is done.
+        let walk = try store.createHabit(name: "Walk", now: date(1, month: 11))
+        let fiber = try store.createHabit(name: "Fiber", now: date(5, month: 11))
+        try check(store, walk, Array(1...10))
+        try check(store, fiber, [5, 6, 7, 9, 10])
+        let before = try storeStats(store, on: 10)
+        #expect(before.streak(for: fiber) == 5)
+        #expect(before.bankedFreezes == 0)
+
+        try store.deleteHabit(walk, now: date(10, month: 11))
+
+        let after = try storeStats(store, on: 10)
+        #expect(after.streak(for: fiber) == 5)
+        #expect(after.bankedFreezes == 0)
+
+        // A month on Fiber has banked at 7, 14, 21, 28 and 35, and the pool is full.
+        try check(store, fiber, Array(11...40))
+        let later = try storeStats(store, on: 40)
+        #expect(later.streak(for: fiber) == 35)
+        #expect(later.bankedFreezes == HabitStats.maxFreezes)
+    }
+
+    @Test func deletingAHabitHandsOutNoneOfTheFreezesItSpent() throws {
+        let store = try makeStore()
+        // Fiber banks a freeze on Nov 7 that Walk's miss spends on Nov 8, so
+        // Fiber's own miss on Nov 9 breaks its streak.
+        let fiber = try store.createHabit(name: "Fiber", now: date(1, month: 11))
+        let walk = try store.createHabit(name: "Walk", now: date(5, month: 11))
+        try check(store, fiber, [1, 2, 3, 4, 5, 6, 7, 8, 10, 11])
+        try check(store, walk, [5, 6, 7, 9, 10, 11])
+        #expect(try storeStats(store, on: 11).streak(for: fiber) == 2)
+
+        try store.deleteHabit(walk, now: date(11, month: 11))
+
+        let after = try storeStats(store, on: 11)
+        #expect(after.streak(for: fiber) == 2)
+        #expect(after.bankedFreezes == 0)
+
+        // Its first freeze since then comes on Nov 16, and no miss of Walk's
+        // after the delete takes it.
+        try check(store, fiber, Array(12...17))
+        #expect(try storeStats(store, on: 18).streak(for: fiber) == 8)
+        #expect(try storeStats(store, on: 18).bankedFreezes == 1)
+        try check(store, fiber, Array(18...41))
+        let later = try storeStats(store, on: 41)
+        #expect(later.streak(for: fiber) == 32)
+        #expect(later.bankedFreezes == HabitStats.maxFreezes)
+    }
+
+    /// Deleted on Nov 7, done that day or not. A check-off of that day has
+    /// already banked its freeze, and an open day is no miss.
+    @Test(arguments: [true, false])
+    func deletingAHabitKeepsWhatItDidThatDay(doneThatDay: Bool) throws {
+        let store = try makeStore()
+        let walk = try store.createHabit(name: "Walk", now: date(1, month: 11))
+        let fiber = try store.createHabit(name: "Fiber", now: date(5, month: 11))
+        try check(store, walk, Array(1...(doneThatDay ? 7 : 6)))
+        try check(store, fiber, [5, 6, 7, 9])
+        let banked = doneThatDay ? 1 : 0
+        #expect(try storeStats(store, on: 7).bankedFreezes == banked)
+
+        try store.deleteHabit(walk, now: date(7, month: 11))
+
+        #expect(try storeStats(store, on: 7).bankedFreezes == banked)
+        #expect(try storeStats(store, on: 8).bankedFreezes == banked)
+        // The freeze covers Fiber's miss on Nov 8.
+        #expect(try storeStats(store, on: 9).streak(for: fiber) == (doneThatDay ? 4 : 1))
+    }
+
+    /// Fiber banks a freeze the day before Walk, with a streak of its own, is
+    /// deleted without being done that day.
+    @Test func theDayAHabitIsDeletedIsNoMissOfIts() throws {
+        let store = try makeStore()
+        let fiber = try store.createHabit(name: "Fiber", now: date(1, month: 11))
+        let walk = try store.createHabit(name: "Walk", now: date(5, month: 11))
+        try check(store, fiber, Array(1...9))
+        try check(store, walk, [5, 6, 7])
+
+        try store.deleteHabit(walk, now: date(8, month: 11))
+
+        #expect(try storeStats(store, on: 8).bankedFreezes == 1)
+        #expect(try storeStats(store, on: 9).bankedFreezes == 1)
+        #expect(try storeStats(store, on: 10).bankedFreezes == 1)
+    }
+
+    @Test func aDeletedHabitIsInNoScoreAndHasNoStreak() throws {
+        let store = try makeStore()
+        let walk = try store.createHabit(name: "Walk", now: date(1, month: 11))
+        let fiber = try store.createHabit(name: "Fiber", now: date(1, month: 11))
+        try check(store, walk, Array(1...9))
+        try check(store, fiber, [1, 2, 3, 4, 5, 6, 8, 9])
+        try store.deleteHabit(walk, now: date(10, month: 11))
+
+        let stats = try storeStats(store, on: 10)
+        #expect(stats.habits.map(\.id) == [fiber.id])
+        #expect(stats.streak(for: walk) == 0)
+        // Sunday Nov 1 to Saturday Nov 7, and Nov 8 to today.
+        #expect(stats.weekDailyScores(inWeekOf: date(1, month: 11)) == (1...7).map { DailyScore(done: $0 == 7 ? 0 : 1, due: 1) })
+        #expect(stats.weekPercentage(inWeekOf: date(1, month: 11)) == 6.0 / 7.0)
+        #expect(stats.dailyScore() == DailyScore(done: 0, due: 1))
+        let status = try store.todayStatus(at: date(10, month: 11, hour: 20), workDays: Set(1...7))
+        #expect(status.habits.map(\.id) == [fiber.id])
+        #expect(status.bankedFreezes == stats.bankedFreezes)
+    }
+
     // MARK: Changed work days
 
     /// Saturday added to Monday to Friday, and Friday taken out, each with

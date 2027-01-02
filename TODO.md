@@ -827,7 +827,7 @@
   - Unattended: yes
   <!-- id: da182d46-0ba5-47cc-9158-9d1462150197 -->
 
-- [ ] **[HIGH]** Keep the other habits' streaks when a habit is deleted
+- [x] **[HIGH]** Keep the other habits' streaks when a habit is deleted — Completed: 2027-01-02
   - Type: bug
   - Description: Freezes are shared by all habits: every seventh day of any streak banks one, and a missed day spends one. `replayFreezes` in `HabitStats.swift` works them out afresh each time from the habits that still exist. Delete a habit whose streak banked a freeze that later saved another habit's missed day, and that other habit's streak breaks in the past, perhaps from 40 days to 3. It goes the other way too: deleting a habit that spent freezes can hand them to others.
   - Behavior:
