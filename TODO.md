@@ -770,7 +770,7 @@
   - Unattended: yes
   <!-- id: 869388df-2b81-428b-894e-01c0f715e786 -->
 
-- [ ] **[MEDIUM]** Write no backup from a phone that has no habits, even after its day type was switched
+- [x] **[MEDIUM]** Write no backup from a phone that has no habits, even after its day type was switched — Completed: 2027-01-02
   - Type: bug
   - Description: On a phone with no habits yet, switch today to a free day and pick the backup folder another phone already uses. Anchor writes a backup with no habits in it under today's name, so it replaces the other phone's good backup of that day. `BackupFolder.isWorthWriting(_:)` counts any record, and the switch on Today, on Stats or on the widget stores a day override. It also takes one of the seven places, so a week of this would push out every good backup.
   - Behavior:
