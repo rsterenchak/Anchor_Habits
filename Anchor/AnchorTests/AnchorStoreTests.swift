@@ -671,6 +671,90 @@ struct AnchorStoreTests {
         #expect(vitamins.deletedAt == date(7, 10))
     }
 
+    /// A store where Walk banked the freeze that covered Fiber's miss on
+    /// Dec 8, and was then deleted on Dec 10. Fiber's streak is 5 and no
+    /// freeze is banked.
+    func storeWithADeletedHabit() throws -> AnchorStore {
+        let store = try makeStore()
+        let walk = try store.createHabit(name: "Walk", now: date(1, 8))
+        let fiber = try store.createHabit(name: "Fiber", now: date(5, 8))
+        for day in 1...10 { try store.recordCompletion(of: walk, slot: .primary, at: date(day, 9)) }
+        for day in [5, 6, 7, 9, 10] { try store.recordCompletion(of: fiber, slot: .primary, at: date(day, 9)) }
+        try store.deleteHabit(walk, now: date(10, 12))
+        return store
+    }
+
+    /// Settings of their own, so nothing is written to the App Group.
+    func makeDefaults() throws -> UserDefaults {
+        let name = "AnchorStoreTests"
+        let defaults = try #require(UserDefaults(suiteName: name))
+        defaults.removePersistentDomain(forName: name)
+        return defaults
+    }
+
+    func expectFiberKeepsItsStreak(
+        _ store: AnchorStore, sourceLocation: SourceLocation = #_sourceLocation
+    ) throws {
+        let fiber = try #require(try store.habits().first, sourceLocation: sourceLocation)
+        let stats = try store.habitStats(at: date(10, 20), workDays: Set(1...7))
+        #expect(stats.habits.map(\.name) == ["Fiber"], sourceLocation: sourceLocation)
+        #expect(stats.streak(for: fiber) == 5, sourceLocation: sourceLocation)
+        #expect(stats.bankedFreezes == 0, sourceLocation: sourceLocation)
+    }
+
+    @Test func aRestoreGivesTheStreaksOfTheStoreAHabitWasDeletedFrom() throws {
+        let store = try storeWithADeletedHabit()
+        try expectFiberKeepsItsStreak(store)
+
+        let file = try DataExport.decoded(from: try store.dataExport(at: date(10, 13), workDays: Set(1...7)).encoded())
+        let restored = try makeStore()
+        try restored.restore(file, settings: try makeDefaults())
+
+        try expectFiberKeepsItsStreak(restored)
+    }
+
+    @Test func aDownloadGivesTheStreaksOfThePhoneAHabitWasDeletedOn() throws {
+        let store = try storeWithADeletedHabit()
+        let export = try store.dataExport(at: date(10, 13), workDays: Set(1...7))
+        let account = UUID()
+        let rows = SyncDownload.Rows(
+            habits: export.habits.map { SyncHabitRow($0, accountID: account) },
+            completions: export.completions.map { SyncCompletionRow($0, accountID: account) }
+        )
+        let other = try makeStore()
+        try other.applyDownload(rows, lastSent: nil, now: date(10, 14), settings: try makeDefaults())
+
+        try expectFiberKeepsItsStreak(other)
+    }
+
+    /// Walk's pause from Dec 7 to 9 is what keeps those days from spending
+    /// Fiber's freeze.
+    @Test func changingAPauseKeepsTheDeletedHabitsItCovered() throws {
+        let store = try makeStore()
+        let fiber = try store.createHabit(name: "Fiber", now: date(1, 8))
+        let walk = try store.createHabit(name: "Walk", now: date(5, 8))
+        let read = try store.createHabit(name: "Read", now: date(10, 8))
+        for day in 1...10 { try store.recordCompletion(of: fiber, slot: .primary, at: date(day, 9)) }
+        for day in 5...6 { try store.recordCompletion(of: walk, slot: .primary, at: date(day, 9)) }
+        func pause(until last: Int) throws -> HabitPause {
+            try store.setPause(
+                firstDay: key(7), lastDay: key(last), coversAllHabits: false,
+                habitIDs: try store.habits().map(\.id).filter { $0 != fiber.id }, now: date(10, 10)
+            )
+        }
+        func banked() throws -> Int {
+            try store.habitStats(at: date(10, 20), workDays: Set(1...7)).bankedFreezes
+        }
+        _ = try pause(until: 12)
+        #expect(try banked() == 1)
+        try store.deleteHabit(walk, now: date(10, 11))
+        #expect(try banked() == 1)
+
+        let changed = try pause(until: 14)
+        #expect(Set(changed.habitIDs) == [read.id, walk.id])
+        #expect(try banked() == 1)
+    }
+
     @Test func appendAnchorGoesAfterEveryExistingAnchor() throws {
         let store = try makeStore()
         let first = try store.appendAnchor(name: "Before shower")
@@ -837,6 +921,23 @@ struct AnchorStoreTests {
         try store.recordCompletion(of: fiber, slot: .primary, at: moment(10, in: store))
         try change()
         #expect(try overrides(store) == [key(12): .free])
+    }
+
+    /// A deleted habit still counts toward the freezes up to the day it was
+    /// deleted, so those days keep their type, and the days between it and
+    /// the first live habit do not need to.
+    @Test(arguments: dayStarts)
+    func aChangeOfWorkDaysKeepsTheDaysOfADeletedHabit(dayStart: Int) throws {
+        let store = try makeStore(dayStartMinutes: dayStart)
+        let old = try store.createHabit(name: "Old", now: moment(3, in: store))
+        try store.deleteHabit(old, now: moment(7, in: store))
+        try store.createHabit(name: "Fiber", now: moment(17, in: store))
+
+        try store.keepPastDayTypes(
+            changingWorkDaysFrom: WorkDays.standard, to: Self.withSaturday, now: moment(21, in: store)
+        )
+
+        #expect(try overrides(store) == [key(5): .free, key(19): .free])
     }
 
     @Test func pastDaysThatCannotBeWrittenLeaveNothingBehind() throws {

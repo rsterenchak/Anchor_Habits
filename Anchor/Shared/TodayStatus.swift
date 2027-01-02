@@ -333,10 +333,12 @@ extension AnchorStore {
     }
 
     /// Streaks, freezes, percentages and heatmaps as of `date`, over every
-    /// live habit, not only today's, since they share one freeze pool.
+    /// live habit, not only today's, since they share one freeze pool. The
+    /// deleted habits count in that pool up to the day they were deleted.
     func habitStats(at date: Date = .now, workDays: Set<Int> = WorkDays.current()) throws -> HabitStats {
         HabitStats(
             habits: try habits(),
+            deletedHabits: try deletedHabits(),
             completions: try liveCompletions(),
             pauses: try pauses(),
             date: date,
@@ -345,7 +347,8 @@ extension AnchorStore {
         )
     }
 
-    /// Every live completion, for the streaks and percentages.
+    /// Every live completion, those of deleted habits included, for the
+    /// streaks and percentages.
     func liveCompletions() throws -> [Completion] {
         try context.fetch(FetchDescriptor<Completion>(predicate: #Predicate { $0.deletedAt == nil }))
     }
