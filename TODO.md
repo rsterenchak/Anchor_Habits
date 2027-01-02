@@ -826,3 +826,18 @@
   - File: `Anchor/Shared/DayClock.swift`, `Anchor/AnchorTests/DayClockTests.swift`
   - Unattended: yes
   <!-- id: da182d46-0ba5-47cc-9158-9d1462150197 -->
+
+- [ ] **[HIGH]** Keep the other habits' streaks when a habit is deleted
+  - Type: bug
+  - Description: Freezes are shared by all habits: every seventh day of any streak banks one, and a missed day spends one. `replayFreezes` in `HabitStats.swift` works them out afresh each time from the habits that still exist. Delete a habit whose streak banked a freeze that later saved another habit's missed day, and that other habit's streak breaks in the past, perhaps from 40 days to 3. It goes the other way too: deleting a habit that spent freezes can hand them to others.
+  - Behavior:
+    1. Deleting a habit changes no other habit's streak and not the number of freezes banked.
+    2. The deleted habit counts in the replay up to the day it was deleted, with its own check-offs, and not after. It shows nowhere else: not in the scores, the heatmaps, the lists or the widget.
+    3. A restore from an export, and a second phone after a sync, give the same streaks and freezes as the phone where the habit was deleted.
+    4. Streaks that an earlier delete already changed can move once after the update, back to what they were before that delete.
+  - Implementation notes: hand `HabitStats` the soft-deleted habits separately, and use them in `replayFreezes` alone, due only on days before the day of `deletedAt`. Their check-offs are still stored; check that deleting a habit, the export, the restore and the sync all keep them. Nothing new is stored and no sync code changes.
+  - Tests: in `HabitStatsTests.swift`: one habit banks a freeze that saves another; deleting the first leaves the second's streak and the freezes as they were, on that day and a month later. The same with a habit that spent freezes. The deleted habit is in no score. The existing tests pass unchanged. Do not render the app during the run.
+  - Out of scope: how freezes are earned and spent, and bringing a deleted habit back.
+  - File: `Anchor/Shared/HabitStats.swift`, `Anchor/Shared/TodayStatus.swift`, `Anchor/Shared/AnchorStore.swift`, `Anchor/AnchorTests/HabitStatsTests.swift`, `Anchor/AnchorTests/AnchorStoreTests.swift`
+  - Unattended: yes
+  <!-- id: c0d601f0-00b3-4511-8804-ee76fc307440 -->
