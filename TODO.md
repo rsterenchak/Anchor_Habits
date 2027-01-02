@@ -784,3 +784,18 @@
   - File: `Anchor/Anchor/BackupFolder.swift`, `Anchor/AnchorTests/BackupFolderTests.swift`, `CLAUDE.md`
   - Unattended: yes
   <!-- id: b57319f0-d24a-45c3-b146-f6d35857c191 -->
+
+- [ ] **[MEDIUM]** Make a second quick tap on the widget's Undo take nothing more back
+  - Type: bug
+  - Description: Check off Fiber and then Vitamins, and tap "Undo Vitamins" on the widget twice, as one does when the first tap seems to do nothing. Both are taken back: the first tap undoes Vitamins, and the second, made while the chip still says "Undo Vitamins", undoes Fiber. `UndoCheckOffIntent` in `WidgetIntents.swift` carries no record of what its chip named, and `undoLatestAct` takes back whatever is latest when it runs.
+  - Behavior:
+    1. The chip takes back only the check-off or skip it names. If that one is no longer the latest act of today, or was already taken back, the tap changes nothing and only draws the widget afresh.
+    2. Once the widget has drawn again, the chip names the act before it, and a tap takes that one back. So stepping back through the day works as now.
+    3. This holds on a routine day and on a free day, for a check-off and for a skip.
+    4. A widget drawn before the update, whose chip carries no record, works as now.
+  - Implementation notes: give the intent a parameter with the act's id, empty by default, and pass the id from `latestAct` through `TodayStatus` and the free-day cell to the chip. `undoLatestAct(at:workDays:)` takes an optional id and does nothing when it doesn't match. Keep `latestAct` the one place that decides what Undo means, as `CLAUDE.md` says. No stored type and no sync code changes.
+  - Tests: in `HabitSkipTests.swift`: with two check-offs, undoing with the later one's id twice leaves the earlier one; the same with a skip as the latest; without an id it steps back as now. In `TodayStatusTests.swift`: the status holds the id of what its name names, and none when there is nothing to undo. The existing tests pass unchanged. Do not render the app during the run.
+  - Out of scope: the other widget buttons, and the look and words of the chip.
+  - File: `Anchor/AnchorWidget/WidgetIntents.swift`, `Anchor/AnchorWidget/AnchorWidget.swift`, `Anchor/Shared/TodayStatus.swift`, `Anchor/Shared/AnchorStore.swift`, `Anchor/AnchorTests/HabitSkipTests.swift`, `Anchor/AnchorTests/TodayStatusTests.swift`
+  - Unattended: yes
+  <!-- id: a5d8aa78-ebf2-4160-bdb9-e27fadb05da5 -->
