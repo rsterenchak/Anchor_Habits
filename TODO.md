@@ -841,3 +841,18 @@
   - File: `Anchor/Shared/HabitStats.swift`, `Anchor/Shared/TodayStatus.swift`, `Anchor/Shared/AnchorStore.swift`, `Anchor/AnchorTests/HabitStatsTests.swift`, `Anchor/AnchorTests/AnchorStoreTests.swift`
   - Unattended: yes
   <!-- id: c0d601f0-00b3-4511-8804-ee76fc307440 -->
+
+- [ ] **[MEDIUM]** Keep the days already paused when two phones each have a pause and they overlap
+  - Type: bug
+  - Description: Pause from Monday on one phone. On another that hasn't synced yet, start a pause on Thursday. At the next sync only the pause changed last stays and the other one is deleted whole (`overlappingPauses` in `SyncDownload.swift`), so Monday to Wednesday are no longer paused: they turn into missed days, and streaks break or spend freezes.
+  - Behavior:
+    1. Of two pauses that overlap, the one changed last stays as it is. The other keeps its days from before that one starts, and ends the day before it.
+    2. When none of its days lie before, it is deleted as now.
+    3. Both phones end up with the same pauses, whichever syncs first, and a second sync changes nothing.
+    4. Pauses that don't overlap, and ones that have ended, stay as they are.
+  - Implementation notes: the plan needs a way to shorten a pause next to deleting one; the phone applies it and sends it as its own change, as it does for a deletion. No new column and no new table. Days of the shortened pause that lie after the kept one ends are dropped, since the app keeps one coming pause.
+  - Tests: in `SyncDownloadTests.swift`: the Monday and Thursday case in both orders, one pause inside another, and three that overlap. In `SyncApplyTests.swift`: the shortened pause is stored and sent, and a second download changes nothing. A test that expects the older pause to be deleted whole expects the old rule; change it and say so in the pull request. The other existing tests pass unchanged. Do not render the app during the run.
+  - Out of scope: pauses on one phone, which can't overlap, and which habits a pause covers.
+  - File: `Anchor/Shared/SyncDownload.swift`, `Anchor/Shared/SyncApply.swift`, `Anchor/Shared/SyncLedger.swift`, `Anchor/AnchorTests/SyncDownloadTests.swift`, `Anchor/AnchorTests/SyncApplyTests.swift`
+  - Unattended: yes
+  <!-- id: ef19a0ff-f901-439d-ae02-e46518dde1f9 -->
